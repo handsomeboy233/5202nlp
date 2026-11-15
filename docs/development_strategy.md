@@ -4,30 +4,43 @@
 
 ## 接入边界
 
-5202 课程公告指定 DeepSeek 或 HKGAI。5102 的接入说明使用 HKUST GenAI 网关和 gpt-5-mini，不能直接据此认定满足 5202 要求。HKGAI 适配保留在 Provider 接口之后；收到课程 API Information 正文后再确定端点、鉴权和模型，不猜测参数。
+5202 课程公告指定 DeepSeek 或 HKGAI。Canvas API Information 现已给出 HKGAI base URL `https://api1.hkgai.net`、chat endpoint `/v1/chat/completions` 和模型 `t2_hkgai-v3_fp8_1m_e7`。课程协调者已用 Bearer 和 `max_tokens=8` 完成一次最小请求：HTTP 200、返回 `choices`，usage 为 prompt=87 / completion=8 / total=95。真实密钥只保存在课程/本地私有位置，未写入仓库或文档。
 
-Provider.respond(messages, tools) 是现有可替换接口。离线 demo 是确定性测试替身；其结果只证明工程流程，不代表模型能力或课程正式评测成绩。
+已验证范围仅限一次最小连通请求：HKGAI 工具调用（tool calling）尚未测试，HKGAI 配额未提供。5102 的 HKUST GenAI 网关使用 `https://hkust.azure-api.net/hkust-genai/v1` 和 `api-key` header，其 `gpt-5-mini` 默认值不会自动用于 5202。`SchoolProvider` 保留 `api-key` 模式兼容 HKUST，HKGAI 使用 `bearer`；模型必须显式配置，没有自动回退。
+
+`Provider.respond(messages, tools)` 仍是可替换接口。离线 demo、file-demo 和 replay 只证明工程流程，不代表模型能力或课程正式评测成绩。
 
 ## 费用规则依据
 
 HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度，每月 1 日上午 8 点自动更新，与 HKUST GenAI 网页平台共享。该规则不是每周额度，也不能推导本地密钥当前余额或某个课程的专用额度。
 
+**该每月规则仅适用于 HKUST GenAI 服务，与 HKGAI 是独立服务；HKGAI 配额未知，不能套用 HKD 8 规则。**
+
 来源：https://itso.hkust.edu.hk/services/it-infrastructure/hkust-genai-api-service
+
+## 已实现的费用与接入控制
+
+1. 默认 Provider 仍是离线 `demo`；`file-demo` 和 `replay` 也完全离线。没有 live 开关时不会访问网络。
+2. `deepseek` 和 `school` 必须显式传 `--allow-live`。检查发生在创建工作区和发起网络请求之前；配置不完整直接失败，不回退到其他模型。
+3. 每个网络 Provider 使用 `CallBudget`：正数 `max_calls` / `max_output_tokens` / `timeout`。请求前检查，失败尝试计数，本轮不自动重试。图默认调用上限收敛到 Provider 预算。
+4. CLI 提供 `--max-model-calls`、`--max-output-tokens`、`--timeout`，输出 `provider_requests` 和聚合 `usage`。缺失 usage 保持 `null` 并记录 `unknown_calls`，不造假为 0。
+5. DeepSeek 请求使用 `max_tokens` 并关闭 thinking；学校请求根据 `SCHOOL_TOKEN_PARAMETER` 选择 `max_tokens` 或 `max_completion_tokens`，payload 不含 thinking。
+6. 学校传输只接受 HTTPS base URL，拒绝 URL 凭据、query/fragment 和重定向。`SCHOOL_AUTH_MODE=api-key|bearer`，默认 `api-key`；非法值在请求前失败，且每次只发送一个鉴权 header（`api-key` 或 `Authorization: Bearer`）。不设置默认模型，不自动读取私人凭据文件。
+7. `ReplayProvider` 用 canonical JSON 精确匹配 messages 和 tools，不匹配或耗尽即失败，绝不偷偷转向付费 API。合成夹具只含测试数据，不含密钥或私有用户资料。
 
 ## 开发策略
 
-1. 实现工作交给 dsh；按小范围、明确验收条件派发，完成后独立审查和复跑。
-2. 默认使用离线 fixture、临时目录和模拟 HTTP 响应完成单元与集成测试。应用测试当前没有调用真实模型 API。
-3. 后续增加脱敏回放 Provider，按请求匹配固定响应；不得伪造真实模型成功记录，不在回放文件保存密钥或私有用户资料。
-4. 真实 API 测试显式启用，先验证最小请求和单个工具回传，再做小规模集成。正式评测仍使用课程允许的模型和真实执行结果。
-5. 并行运行两个 dsh 仍消耗模型额度；本地模型也有部署成本和课程适用性问题。当前不引入额外模型栈。
-6. 密钥只存被 Git 忽略的本地文件或环境变量。example 模板仅保留空值；不复制 5102 的凭据或默认模型到提交材料。
+1. 默认使用离线 fixture、临时目录和模拟 HTTP 响应完成单元与集成测试；自动化测试不调用真实模型 API。课程协调者的一次最小 HKGAI 连通请求是独立人工验证，不进入 pytest。
+2. 真实 API 测试必须显式 `--allow-live`。HKGAI 最小请求及单个工具调用/回传已验证；下一步做小规模协作集成，并在批量运行前确认额度/费用。
+3. 费用控制优先于便利性：不自动重试、不跨 Provider 回退、不使用未声明的默认模型，不在回放夹具保存密钥。
+4. 密钥只存被 Git 忽略的本地文件或环境变量。`.env.example` 只保留空占位；不复制 5102 的凭据或默认模型到提交材料。
+5. 并行运行多个 agent 仍消耗模型额度；本地模型也有部署成本与课程适用性问题。当前不引入额外模型栈。
 
 ## 下一轮目标与验收
 
-- 增加显式 live 开关、最大输出 token、累计调用上限、有限重试和 usage 统计；离线测试断言超预算不会再发网络请求。
-- 增加可替换的回放 Provider，验证请求不匹配时明确失败，不偷偷转向付费 API。
-- 未取得 HKGAI 接入资料前不执行该服务的真实调用。
-- 之后完成 Docker 隔离和最小双 Agent 委派，分别用越界测试和任务事件记录验收。
+- HKGAI 单工具调用与回传已验证，详细 usage 见 progress.md；后续优先离线验证协作，再做最小真实集成。
+- 在确认 HKGAI 配额/费用前保持小请求，不自动重试、不批量跑。
+- Docker/容器隔离和最小双 Agent 委派，分别用越界测试和任务事件记录验收。
+- 在多 Agent 流程稳定后，再评估有限重试、HITL 持久化和批量评测；不能把规划当作已实现能力。
 
-当前只有图循环的模型调用次数及单轮工具调用数限制；输出 token 上限、usage 统计与 live 开关属于下一轮工作，不能把本规划当作已实现能力。
+当前已实现调用次数、输出 token、超时、usage、显式 live 开关和 `api-key` / `bearer` 二选一鉴权；已验证 HKGAI 单工具调用与回传；HKGAI 配额未知，也未实现自动重试或模型自动选择。

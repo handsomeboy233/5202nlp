@@ -1,0 +1,320 @@
+{
+  "version": 1,
+  "exchanges": [
+    {
+      "request": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use count_words when asked to count words."
+          },
+          {
+            "role": "user",
+            "content": "Write offline note."
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "count_words",
+              "description": "Count whitespace-separated words in a text.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Text to count."
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_text",
+              "description": "Read an .md or .txt file from this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_text",
+              "description": "Create or overwrite an .md or .txt file in this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Full UTF-8 text content."
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "update_text",
+              "description": "Replace the contents of an existing .md or .txt file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Full UTF-8 text content."
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "delete_file",
+              "description": "Delete an existing .md or .txt file from this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "list_files",
+              "description": "List .md and .txt files in this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "response": {
+        "role": "assistant",
+        "content": null,
+        "tool_calls": [
+          {
+            "id": "replay-write-1",
+            "type": "function",
+            "function": {
+              "name": "write_text",
+              "arguments": "{\"path\": \"replay/note.md\", \"content\": \"replay content\\n\"}"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "request": {
+        "messages": [
+          {
+            "role": "system",
+            "content": "Use count_words when asked to count words."
+          },
+          {
+            "role": "user",
+            "content": "Write offline note."
+          },
+          {
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [
+              {
+                "id": "replay-write-1",
+                "type": "function",
+                "function": {
+                  "name": "write_text",
+                  "arguments": "{\"path\": \"replay/note.md\", \"content\": \"replay content\\n\"}"
+                }
+              }
+            ]
+          },
+          {
+            "role": "tool",
+            "tool_call_id": "replay-write-1",
+            "content": "{\"path\": \"replay/note.md\", \"size_bytes\": 15, \"created\": true}"
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "function": {
+              "name": "count_words",
+              "description": "Count whitespace-separated words in a text.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "text": {
+                    "type": "string",
+                    "description": "Text to count."
+                  }
+                },
+                "required": [
+                  "text"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "read_text",
+              "description": "Read an .md or .txt file from this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "write_text",
+              "description": "Create or overwrite an .md or .txt file in this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Full UTF-8 text content."
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "update_text",
+              "description": "Replace the contents of an existing .md or .txt file.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  },
+                  "content": {
+                    "type": "string",
+                    "description": "Full UTF-8 text content."
+                  }
+                },
+                "required": [
+                  "path",
+                  "content"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "delete_file",
+              "description": "Delete an existing .md or .txt file from this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {
+                  "path": {
+                    "type": "string",
+                    "description": "Relative path to an .md or .txt file inside this agent workspace."
+                  }
+                },
+                "required": [
+                  "path"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          {
+            "type": "function",
+            "function": {
+              "name": "list_files",
+              "description": "List .md and .txt files in this agent workspace.",
+              "parameters": {
+                "type": "object",
+                "properties": {},
+                "required": [],
+                "additionalProperties": false
+              }
+            }
+          }
+        ]
+      },
+      "response": {
+        "role": "assistant",
+        "content": "Saved offline note."
+      }
+    }
+  ]
+}

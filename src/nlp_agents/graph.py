@@ -38,6 +38,11 @@ def build_graph(
         raise ValueError("max_model_calls must be positive")
     if max_tool_calls < 1:
         raise ValueError("max_tool_calls must be positive")
+    provider_budget = getattr(provider, "budget", None)
+    provider_max_calls = getattr(provider_budget, "max_calls", None)
+    if isinstance(provider_max_calls, int) and provider_max_calls > 0:
+        # A graph default must not exceed the provider's own call budget.
+        max_model_calls = min(max_model_calls, provider_max_calls)
 
     def model(state: State):
         if state["model_calls"] >= max_model_calls:

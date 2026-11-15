@@ -3,7 +3,7 @@ import json
 import pytest
 
 from nlp_agents.graph import TOOLS, build_graph, execute_tool
-from nlp_agents.providers import DemoProvider
+from nlp_agents.providers import CallBudget, DemoProvider
 from nlp_agents.workspace import Workspace
 
 
@@ -27,6 +27,40 @@ def test_budget_stops_loop():
                 "model_calls": 0,
             }
         )
+
+
+def test_graph_default_is_clamped_to_provider_budget():
+    class BudgetProvider:
+        def __init__(self):
+            self.budget = CallBudget(max_calls=1, max_output_tokens=10, timeout=5)
+            self.calls = 0
+
+        def respond(self, messages: list[dict], tools: list[dict]) -> dict:
+            self.calls += 1
+            return {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "count-1",
+                        "type": "function",
+                        "function": {
+                            "name": "count_words",
+                            "arguments": json.dumps({"text": "one two"}),
+                        },
+                    }
+                ],
+            }
+
+    provider = BudgetProvider()
+    with pytest.raises(RuntimeError, match="budget exhausted"):
+        build_graph(provider).invoke(
+            {
+                "messages": [{"role": "user", "content": "hello"}],
+                "model_calls": 0,
+            }
+        )
+    assert provider.calls == 1
 
 
 def test_invalid_tool_input_is_observation():

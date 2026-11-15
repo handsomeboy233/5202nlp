@@ -1,13 +1,110 @@
-"""Offline fixture and explicit DeepSeek HTTP adapter. No automatic fallback."""
+"""Offline replay/demo providers and explicit live HTTP transports.
+
+No provider retries or falls back to another provider. Live transports are only
+selected by the CLI when ``--allow-live`` is present.
+"""
+
+from __future__ import annotations
 
 import json
 import os
+from copy import deepcopy
+from pathlib import Path
+from urllib.parse import urlsplit
 
 import httpx
+
+DEFAULT_MAX_CALLS = 6
+DEFAULT_MAX_OUTPUT_TOKENS = 512
+DEFAULT_TIMEOUT_SECONDS = 60.0
+SCHOOL_AUTH_MODES = ("api-key", "bearer")
+SCHOOL_TOKEN_PARAMETERS = ("max_tokens", "max_completion_tokens")
 
 
 class ProviderError(RuntimeError):
     """A model provider failure with a message safe to show in CLI output."""
+
+
+class ReplayFixtureError(ValueError):
+    """An invalid replay fixture with a message that never echoes its contents."""
+
+
+def _positive_int(name: str, value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"{name} must be a positive integer")
+    return value
+
+
+def _positive_timeout(value: object) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        raise ValueError("timeout must be a positive number")
+    return float(value)
+
+
+class CallBudget:
+    """Per-provider limits plus attempt and token-usage accounting."""
+
+    def __init__(
+        self,
+        max_calls: int = DEFAULT_MAX_CALLS,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+    ):
+        self.max_calls = _positive_int("max_calls", max_calls)
+        self.max_output_tokens = _positive_int("max_output_tokens", max_output_tokens)
+        self.timeout = _positive_timeout(timeout)
+        self.request_count = 0
+        self.prompt_tokens = 0
+        self.completion_tokens = 0
+        self.total_tokens = 0
+        self.usage_unknown_calls = 0
+        self._prompt_known = 0
+        self._completion_known = 0
+        self._total_known = 0
+
+    def start_request(self) -> None:
+        """Count an attempt, or fail before any network request is made."""
+        if self.request_count >= self.max_calls:
+            raise ProviderError("Model-call budget exhausted")
+        self.request_count += 1
+
+    def record_usage(self, usage: object) -> None:
+        """Add valid nonnegative integer counters; mark absent/invalid usage unknown."""
+        if not isinstance(usage, dict):
+            self.usage_unknown_calls += 1
+            return
+        found = False
+        for key, attribute, known_attribute in (
+            ("prompt_tokens", "prompt_tokens", "_prompt_known"),
+            ("completion_tokens", "completion_tokens", "_completion_known"),
+            ("total_tokens", "total_tokens", "_total_known"),
+        ):
+            value = usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                setattr(self, attribute, getattr(self, attribute) + value)
+                setattr(self, known_attribute, getattr(self, known_attribute) + 1)
+                found = True
+        if not found:
+            self.usage_unknown_calls += 1
+
+    @property
+    def usage(self) -> dict:
+        """Aggregate usage; unknown metrics stay ``None`` instead of a fake zero."""
+        return {
+            "prompt_tokens": self.prompt_tokens if self._prompt_known else None,
+            "completion_tokens": self.completion_tokens if self._completion_known else None,
+            "total_tokens": self.total_tokens if self._total_known else None,
+            "unknown_calls": self.usage_unknown_calls,
+        }
+
+    def snapshot(self) -> dict:
+        return {
+            "max_calls": self.max_calls,
+            "max_output_tokens": self.max_output_tokens,
+            "timeout": self.timeout,
+            "request_count": self.request_count,
+            "usage": self.usage,
+        }
 
 
 class DemoProvider:
@@ -32,44 +129,274 @@ class DemoProvider:
         }
 
 
+def _canonical(value: object) -> str:
+    return json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _validate_tool_calls(value: object) -> list[dict]:
+    if not isinstance(value, list):
+        raise ReplayFixtureError("Replay response tool_calls must be a list")
+    for call in value:
+        if not isinstance(call, dict):
+            raise ReplayFixtureError("Replay response tool call must be an object")
+        call_id = call.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            raise ReplayFixtureError("Replay response tool call needs a non-empty id")
+        if call.get("type") != "function":
+            raise ReplayFixtureError("Replay response tool call type must be 'function'")
+        function = call.get("function")
+        if not isinstance(function, dict):
+            raise ReplayFixtureError("Replay response tool call needs a function object")
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            raise ReplayFixtureError("Replay response tool call needs a function name")
+        arguments = function.get("arguments")
+        if not isinstance(arguments, str):
+            raise ReplayFixtureError("Replay response tool arguments must be a JSON string")
+        try:
+            parsed = json.loads(arguments)
+        except json.JSONDecodeError as exc:
+            raise ReplayFixtureError("Replay response tool arguments are not valid JSON") from exc
+        if not isinstance(parsed, dict):
+            raise ReplayFixtureError("Replay response tool arguments must be a JSON object")
+    return deepcopy(value)
+
+
+def _validate_response(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise ReplayFixtureError("Replay response must be an object")
+    if value.get("role") != "assistant":
+        raise ReplayFixtureError("Replay response role must be 'assistant'")
+    tool_calls = value.get("tool_calls")
+    if tool_calls is not None and not isinstance(tool_calls, list):
+        raise ReplayFixtureError("Replay response tool_calls must be a list")
+    content = value.get("content")
+    if content is not None and not isinstance(content, str):
+        raise ReplayFixtureError("Replay response content must be a string or null")
+    if content is None and not tool_calls:
+        raise ReplayFixtureError("Replay response needs content or tool_calls")
+    response = {"role": "assistant", "content": content}
+    if tool_calls:
+        response["tool_calls"] = _validate_tool_calls(tool_calls)
+    return response
+
+
+def _validate_request(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise ReplayFixtureError("Replay request must be an object")
+    messages = value.get("messages")
+    tools = value.get("tools")
+    if not isinstance(messages, list) or not all(
+        isinstance(message, dict) and isinstance(message.get("role"), str) for message in messages
+    ):
+        raise ReplayFixtureError("Replay request messages must be a list of role objects")
+    if not isinstance(tools, list) or not all(isinstance(tool, dict) for tool in tools):
+        raise ReplayFixtureError("Replay request tools must be a list of objects")
+    try:
+        _canonical(messages)
+        _canonical(tools)
+    except (TypeError, ValueError) as exc:
+        raise ReplayFixtureError("Replay request must contain JSON values") from exc
+    return {"messages": deepcopy(messages), "tools": deepcopy(tools)}
+
+
+def _load_exchanges(source: str | Path | dict | list) -> list[dict]:
+    if isinstance(source, (str, Path)):
+        try:
+            raw = Path(source).read_text(encoding="utf-8")
+        except OSError as exc:
+            raise ReplayFixtureError("Replay fixture could not be read") from exc
+        try:
+            data = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise ReplayFixtureError("Replay fixture is not valid JSON") from exc
+    else:
+        data = source
+
+    if isinstance(data, dict):
+        if "exchanges" not in data:
+            raise ReplayFixtureError("Replay fixture object must contain 'exchanges'")
+        data = data["exchanges"]
+    if not isinstance(data, list):
+        raise ReplayFixtureError("Replay fixture exchanges must be a list")
+
+    exchanges: list[dict] = []
+    for index, item in enumerate(data, start=1):
+        if not isinstance(item, dict):
+            raise ReplayFixtureError(f"Replay exchange {index} must be an object")
+        request = item.get("request")
+        if request is None and "messages" in item and "tools" in item:
+            request = item
+        if request is None:
+            raise ReplayFixtureError(f"Replay exchange {index} needs a request")
+        if "response" not in item:
+            raise ReplayFixtureError(f"Replay exchange {index} needs a response")
+        exchanges.append(
+            {
+                "request": _validate_request(request),
+                "response": _validate_response(item["response"]),
+            }
+        )
+    return exchanges
+
+
+class ReplayProvider:
+    """Ordered, exact-match fixture provider. It never performs network I/O."""
+
+    def __init__(
+        self,
+        fixture: str | Path | dict | list,
+        budget: CallBudget | None = None,
+    ):
+        self.exchanges = _load_exchanges(fixture)
+        self.budget = budget
+        self.position = 0
+
+    def respond(self, messages: list[dict], tools: list[dict]) -> dict:
+        if self.budget is not None:
+            self.budget.start_request()
+        if self.position >= len(self.exchanges):
+            raise ProviderError("Replay fixture exhausted")
+        exchange = self.exchanges[self.position]
+        if _canonical(messages) != _canonical(exchange["request"]["messages"]):
+            raise ProviderError(f"Replay request messages mismatch at exchange {self.position + 1}")
+        if _canonical(tools) != _canonical(exchange["request"]["tools"]):
+            raise ProviderError(f"Replay request tools mismatch at exchange {self.position + 1}")
+        self.position += 1
+        return deepcopy(exchange["response"])
+
+
+def _portable_reply(payload: object, provider_name: str) -> dict:
+    try:
+        reply = payload["choices"][0]["message"]  # type: ignore[index]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise ProviderError(f"{provider_name} response did not contain a message") from exc
+    if not isinstance(reply, dict):
+        raise ProviderError(f"{provider_name} response message was not an object")
+    if reply.get("role", "assistant") != "assistant":
+        raise ProviderError(f"{provider_name} response role was not assistant")
+    if "tool_calls" in reply and not isinstance(reply["tool_calls"], list):
+        raise ProviderError(f"{provider_name} response tool_calls was not a list")
+    # Keep wire messages portable; do not retain unrelated provider metadata.
+    return {k: reply[k] for k in ("role", "content", "tool_calls") if k in reply}
+
+
+def _post_chat(
+    provider_name: str,
+    url: str,
+    headers: dict,
+    body: dict,
+    budget: CallBudget,
+) -> dict:
+    budget.start_request()
+    try:
+        with httpx.Client(timeout=budget.timeout, follow_redirects=False) as client:
+            response = client.post(url, headers=headers, json=body)
+    except httpx.HTTPError as exc:
+        budget.record_usage(None)
+        # The exception type is useful; request headers and bodies are not.
+        raise ProviderError(f"{provider_name} transport failure ({type(exc).__name__})") from exc
+
+    status_code = getattr(response, "status_code", None)
+    is_error = getattr(response, "is_error", None)
+    if is_error is True or (isinstance(status_code, int) and status_code >= 400):
+        # Do not echo request headers, URLs or provider bodies into public logs.
+        budget.record_usage(None)
+        label = status_code if status_code is not None else "error"
+        raise ProviderError(f"{provider_name} returned HTTP {label}")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        budget.record_usage(None)
+        raise ProviderError(f"{provider_name} returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        budget.record_usage(None)
+        raise ProviderError(f"{provider_name} returned a non-object JSON response")
+    budget.record_usage(payload.get("usage"))
+    return _portable_reply(payload, provider_name)
+
+
 class DeepSeekProvider:
     """Call only the official DeepSeek endpoint; model name must be supplied."""
 
-    def __init__(self):
+    ENDPOINT = "https://api.deepseek.com/chat/completions"
+
+    def __init__(self, budget: CallBudget | None = None):
         self.api_key = os.environ.get("DEEPSEEK_API_KEY")
         self.model = os.environ.get("DEEPSEEK_MODEL")
         if not self.api_key or not self.model:
             raise ValueError("Set DEEPSEEK_API_KEY and DEEPSEEK_MODEL first")
+        self.budget = budget or CallBudget()
 
     def respond(self, messages: list[dict], tools: list[dict]) -> dict:
-        try:
-            with httpx.Client(timeout=60, follow_redirects=False) as client:
-                response = client.post(
-                    "https://api.deepseek.com/chat/completions",
-                    headers={"Authorization": f"Bearer {self.api_key}"},
-                    json={
-                        "model": self.model,
-                        "messages": messages,
-                        "tools": tools,
-                        "thinking": {"type": "disabled"},
-                    },
-                )
-        except httpx.HTTPError as exc:
-            # The exception type is useful; request headers and bodies are not.
-            raise ProviderError(f"DeepSeek transport failure ({type(exc).__name__})") from exc
+        return _post_chat(
+            "DeepSeek",
+            self.ENDPOINT,
+            {"Authorization": f"Bearer {self.api_key}"},
+            {
+                "model": self.model,
+                "messages": messages,
+                "tools": tools,
+                "max_tokens": self.budget.max_output_tokens,
+                "thinking": {"type": "disabled"},
+            },
+            self.budget,
+        )
 
-        if response.is_error:
-            # Do not echo request headers or provider bodies into public logs.
-            raise ProviderError(f"DeepSeek returned HTTP {response.status_code}")
-        try:
-            payload = response.json()
-        except ValueError as exc:
-            raise ProviderError("DeepSeek returned invalid JSON") from exc
-        try:
-            reply = payload["choices"][0]["message"]
-        except (KeyError, IndexError, TypeError) as exc:
-            raise ProviderError("DeepSeek response did not contain a message") from exc
-        if not isinstance(reply, dict):
-            raise ProviderError("DeepSeek response message was not an object")
-        # Keep wire messages portable; do not retain unrelated provider metadata.
-        return {k: reply[k] for k in ("role", "content", "tool_calls") if k in reply}
+
+def _validate_school_base_url(value: str) -> str:
+    parsed = urlsplit(value)
+    if parsed.scheme != "https":
+        raise ValueError("SCHOOL_API_BASE_URL must use HTTPS")
+    if not parsed.hostname:
+        raise ValueError("SCHOOL_API_BASE_URL must include a host")
+    if parsed.username or parsed.password:
+        raise ValueError("SCHOOL_API_BASE_URL must not contain credentials")
+    if parsed.query or parsed.fragment:
+        raise ValueError("SCHOOL_API_BASE_URL must not contain a query or fragment")
+    base = value.rstrip("/")
+    if base.endswith("/chat/completions"):
+        return base
+    return f"{base}/chat/completions"
+
+
+class SchoolProvider:
+    """Generic school-gateway transport for HKUST ``api-key`` or HKGAI bearer auth.
+
+    The model must be supplied explicitly; this adapter has no fallback model.
+    """
+
+    def __init__(self, budget: CallBudget | None = None):
+        base_url = os.environ.get("SCHOOL_API_BASE_URL")
+        self.api_key = os.environ.get("SCHOOL_API_KEY")
+        self.model = os.environ.get("SCHOOL_MODEL")
+        if not base_url or not self.api_key or not self.model:
+            raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
+        self.endpoint = _validate_school_base_url(base_url)
+        auth_mode = os.environ.get("SCHOOL_AUTH_MODE") or "api-key"
+        if auth_mode not in SCHOOL_AUTH_MODES:
+            raise ValueError("SCHOOL_AUTH_MODE must be api-key or bearer")
+        self.auth_mode = auth_mode
+        token_parameter = os.environ.get("SCHOOL_TOKEN_PARAMETER") or "max_tokens"
+        if token_parameter not in SCHOOL_TOKEN_PARAMETERS:
+            raise ValueError("SCHOOL_TOKEN_PARAMETER must be max_tokens or max_completion_tokens")
+        self.token_parameter = token_parameter
+        self.budget = budget or CallBudget()
+
+    def respond(self, messages: list[dict], tools: list[dict]) -> dict:
+        if self.auth_mode == "bearer":
+            headers = {"Authorization": f"Bearer {self.api_key}"}
+        else:
+            headers = {"api-key": self.api_key}
+        return _post_chat(
+            "School",
+            self.endpoint,
+            headers,
+            {
+                "model": self.model,
+                "messages": messages,
+                "tools": tools,
+                self.token_parameter: self.budget.max_output_tokens,
+            },
+            self.budget,
+        )
