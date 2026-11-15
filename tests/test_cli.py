@@ -296,3 +296,107 @@ def test_invalid_agent_id_has_failure_exit_status(tmp_path, capsys):
     result = json.loads(capsys.readouterr().err)
     assert result["status"] == "error"
     assert result["error_type"] == "WorkspaceError"
+
+
+def test_collaboration_demo_requires_explicit_docker_sandbox(tmp_path, capsys):
+    code = cli.main(
+        [
+            "--provider",
+            "collaboration-demo",
+            "--workspace",
+            str(tmp_path / "runs"),
+        ]
+    )
+
+    assert code == 1
+    result = json.loads(capsys.readouterr().err)
+    assert result["status"] == "error"
+    assert result["error_type"] == "ValueError"
+    assert "--sandbox docker" in result["error"]
+    assert not (tmp_path / "runs").exists()
+
+
+def test_collaboration_demo_cli_uses_two_private_workspaces(tmp_path, monkeypatch, capsys):
+    captured = {}
+
+    def fake_demo(coordinator, coder, sandbox, task):
+        captured["coordinator"] = coordinator
+        captured["coder"] = coder
+        captured["sandbox"] = sandbox
+        captured["task"] = task
+        return {
+            "demo": "two-agent-fixture",
+            "fixture": True,
+            "autonomous": False,
+            "provider": "collaboration-demo",
+            "mode": "offline",
+            "offline": True,
+            "verified": True,
+            "status": "ok",
+            "events": [],
+            "artifacts": {},
+            "task": task,
+            "task_id": "task-1",
+            "model_calls": 2,
+        }
+
+    monkeypatch.setattr(cli, "run_two_agent_demo", fake_demo)
+
+    code = cli.main(
+        [
+            "--provider",
+            "collaboration-demo",
+            "--sandbox",
+            "docker",
+            "--docker-image",
+            "python:3.12-slim",
+            "--workspace",
+            str(tmp_path / "runs"),
+            "--task",
+            "make a result",
+        ]
+    )
+
+    assert code == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["status"] == "ok"
+    assert payload["fixture"] is True
+    assert payload["autonomous"] is False
+    assert payload["coordinator_agent_id"] == "coordinator"
+    assert payload["coder_agent_id"] == "coder"
+    assert captured["coordinator"].agent_id == "coordinator"
+    assert captured["coder"].agent_id == "coder"
+    assert captured["sandbox"].image == "python:3.12-slim"
+    assert captured["task"] == "make a result"
+    assert not (tmp_path / "runs" / "coordinator" / "result.txt").exists()
+    assert not (tmp_path / "runs" / "coder" / "summary.md").exists()
+
+
+def test_demo_cli_accepts_explicit_docker_sandbox_without_executing_code(tmp_path, capsys):
+    code = cli.main(
+        [
+            "--provider",
+            "demo",
+            "--sandbox",
+            "docker",
+            "--docker-image",
+            "python:3.12-slim",
+            "--task",
+            "hello LangGraph world",
+            "--workspace",
+            str(tmp_path / "runs"),
+            "--agent-id",
+            "sandbox-demo",
+        ]
+    )
+
+    assert code == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["status"] == "ok"
+    assert result["sandbox"] == {
+        "backend": "docker",
+        "image": "python:3.12-slim",
+        "timeout_seconds": 10.0,
+        "max_output_bytes": 16384,
+    }
+    assert json.loads(result["messages"][-1]["content"]) == {"word_count": 3}

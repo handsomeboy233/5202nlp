@@ -1,10 +1,11 @@
 import json
 
+from nlp_agents.sandbox import SandboxError
 from nlp_agents.tools import TOOL_REGISTRY, execute_tool, tool_definitions
 from nlp_agents.workspace import Workspace
 
 
-def observation(name, arguments, call_id="call-1", workspace=None):
+def observation(name, arguments, call_id="call-1", workspace=None, sandbox=None):
     return execute_tool(
         {
             "id": call_id,
@@ -12,6 +13,7 @@ def observation(name, arguments, call_id="call-1", workspace=None):
             "function": {"name": name, "arguments": json.dumps(arguments)},
         },
         workspace,
+        sandbox,
     )
 
 
@@ -133,3 +135,83 @@ def test_boundary_and_size_errors_are_structured_tool_observations(tmp_path):
         observation("write_text", {"path": "big.md", "content": "12345"}, workspace=workspace)
     )
     assert oversized["code"] == "file_too_large"
+
+
+class FakeSandbox:
+    image = "fake:latest"
+
+    def __init__(self, result=None):
+        self.calls = []
+        self.result = result or {
+            "exit_code": 0,
+            "stdout": "ok\n",
+            "stderr": "",
+            "timed_out": False,
+            "truncated": False,
+        }
+
+    def run(self, code):
+        self.calls.append(code)
+        return self.result
+
+
+def test_code_execution_tool_is_absent_without_explicit_sandbox():
+    assert "execute_python" not in TOOL_REGISTRY
+    assert all(
+        definition["function"]["name"] != "execute_python" for definition in tool_definitions()
+    )
+    result = observation("execute_python", {"code": "print(1)"})
+    assert payload(result)["code"] == "unknown_tool"
+
+
+def test_code_execution_tool_appears_only_with_sandbox(tmp_path):
+    workspace = Workspace(tmp_path / "runs", "agent-a")
+    sandbox = FakeSandbox()
+
+    definitions = tool_definitions(sandbox)
+    names = {definition["function"]["name"] for definition in definitions}
+    assert "execute_python" in names
+    assert names >= {
+        "count_words",
+        "read_text",
+        "write_text",
+        "update_text",
+        "delete_file",
+        "list_files",
+    }
+
+    result = observation(
+        "execute_python",
+        {"code": "print('sandbox')"},
+        workspace=workspace,
+        sandbox=sandbox,
+    )
+    assert payload(result)["exit_code"] == 0
+    assert sandbox.calls == ["print('sandbox')"]
+
+
+def test_code_execution_tool_rejects_non_string_and_bounds_errors(tmp_path):
+    workspace = Workspace(tmp_path / "runs", "agent-a")
+    sandbox = FakeSandbox()
+    wrong_type = observation(
+        "execute_python",
+        {"code": 42},
+        workspace=workspace,
+        sandbox=sandbox,
+    )
+    assert payload(wrong_type)["code"] == "invalid_arguments"
+
+    class OversizedSandbox(FakeSandbox):
+        def run(self, code):
+            raise SandboxError("code exceeds 4 bytes", code="code_too_large")
+
+    structured = observation(
+        "execute_python",
+        {"code": "12345"},
+        workspace=workspace,
+        sandbox=OversizedSandbox(),
+    )
+    assert payload(structured) == {
+        "error": "code exceeds 4 bytes",
+        "code": "code_too_large",
+    }

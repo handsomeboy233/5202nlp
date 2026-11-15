@@ -1,10 +1,12 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 课程项目。当前为第三阶段：在 LangGraph 模型/工具循环、按 Agent 隔离的文本工作区之上，加入**脱敏回放 Provider、per-provider 调用预算、显式 live 开关、可配置的学校 API 传输适配器及 HKGAI bearer 鉴权**。默认仍是完全离线。
+ARIN5202 / MAIE5221 课程项目。当前为第四阶段（迭代 4）：在 LangGraph 模型/工具循环、按 Agent 隔离的文本工作区和离线回放之上，加入**显式启用的 Docker Python 执行沙箱**，以及一个**离线、确定性的最小双 Agent 委派 demo**。默认仍是完全离线；未提供 `--sandbox docker` 时没有代码执行工具。
+
+本阶段不是完整自主多 Agent 系统：没有模型自主协商、群聊、HITL 持久化、个人记忆、动态路由或批量评测。双 Agent demo 是 scripted fixture，不是模型自主协作。
 
 ## 启动
 
-需要 Python 3.12+ 和 uv。在仓库根目录执行：
+需要 Python 3.12+、uv 和（仅代码执行时需要）Docker。在仓库根目录执行：
 
 ```bash
 uv sync --locked
@@ -17,11 +19,112 @@ uv run pytest
 uv run ruff check .
 ```
 
+Docker 沙箱默认镜像为 `python:3.12-slim`。首次使用前显式准备镜像（程序不会自动 pull）：
+
+```bash
+docker pull python:3.12-slim
+```
+
+之后可显式启用沙箱：
+
+```bash
+uv run nlp-agents --provider demo --sandbox docker \
+  --docker-image python:3.12-slim --task 'hello sandbox'
+```
+
+运行最小双 Agent 委派 fixture：
+
+```bash
+uv run nlp-agents --provider collaboration-demo --sandbox docker \
+  --docker-image python:3.12-slim --workspace runs/collab
+```
+
 `demo` 是明确标记的离线测试替身，不调用大模型。它调用真实的 `count_words` 工具，再经 LangGraph 将工具结果回传，预期 `word_count` 为 3、`model_calls` 为 2。
 
 `file-demo` 也是确定性离线演示，不调用模型。它通过工具注册表依次执行 write -> read -> update -> read -> delete，再读取已删除文件并列出目录，以实际结果生成 `checks` 和 `verified`。这不是 AI 自主完成任务，只验证工具层与工作区边界。
 
 `replay` 读取 JSON 测试夹具，按顺序精确匹配请求并返回固定 assistant 响应，不发起任何网络请求。仓库内的合成夹具覆盖一次 `write_text` 文件工具调用及其工具结果后的最终响应；它只是测试数据，不是真实模型运行记录。
+
+## Docker Python 沙箱
+
+`DockerSandbox` 绑定一个 `Workspace`，只把该 Agent 的私有目录挂载到容器 `/workspace`。Python 源码作为**字符串经 stdin** 传入，容器命令固定为 `python -`；源码不会进入 argv，也不经过宿主 shell。
+
+执行的 Docker CLI 使用 `subprocess` 参数列表，关键约束包括：
+
+- `--network none`；
+- `--cap-drop ALL`、`--security-opt no-new-privileges`；
+- `--user UID:GID` 映射当前用户；若当前用户是 root，则使用 `65534:65534`，不额外授予 root；
+- `--read-only` 根文件系统，`/tmp` 使用受限 tmpfs；
+- `--memory` / `--memory-swap`、`--cpus`、`--pids-limit`；
+- 单次执行超时（默认 10 秒），超时后用唯一容器名显式 `docker rm --force` 清理；
+- stdout/stderr 分别有界读取（默认每路 16 KiB），超出部分丢弃并标记截断；
+- 只允许一个 bind mount：当前 Agent 的 `agent_dir` -> `/workspace`；不挂载 Docker socket、父目录或其他 Agent 目录；
+- 不转发宿主环境变量（不注入 API key），只设置无敏感的 `HOME=/tmp`、`PYTHONUNBUFFERED=1`；
+- 使用 `--pull=never`。镜像不在本地时返回结构化 `image_unavailable`，并给出 `docker pull <image>`，不会在常规执行中静默拉取。
+
+构造容器前会重新检查 Agent 目录：拒绝目录本身是符号链接、解析后逃出 workspace root、或与创建 `Workspace` 时解析结果不一致的路径。
+
+`run()` 返回 `exit_code`、`stdout`、`stderr`、`timed_out`、`stdout_truncated` / `stderr_truncated`、`duration_seconds`、`ok` 等字段；超时返回 `code=timeout`，本地镜像缺失返回 `code=image_unavailable`。源代码类型和大小（默认 64 KiB）、镜像引用、内存/CPU/PID/输出限制都会被校验。
+
+**边界说明：Docker 沙箱提供进程、文件系统和网络层面的额外约束，但不是“完全保护”。** 容器共享宿主内核，Docker daemon 本身是高权限宿主服务，工作区仍可写，镜像与依赖供应链也未审计。不要在没有独立威胁模型的情况下运行真正不可信的代码。
+
+## 代码执行工具
+
+工具注册表默认仍只有原有六个文件/文本工具。只有在调用方**显式传入 `sandbox`** 时，才增加：
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `execute_python` | `code` | 在该 Agent 的 Docker 沙箱中经 stdin 执行 Python，工作目录 `/workspace` |
+
+没有显式 sandbox 的图、`file-demo`、replay 夹具和普通进程模式都不会注册或执行代码工具。CLI 使用 `--sandbox docker` 明确启用，并可配置：
+
+```text
+--docker-image             默认 python:3.12-slim
+--sandbox-timeout          默认 10 秒
+--sandbox-memory           默认 128m
+--sandbox-cpus             默认 0.5
+--sandbox-pids-limit       默认 64
+--sandbox-max-output-bytes 默认 16384（每路）
+--sandbox-max-code-bytes   默认 65536
+```
+
+结构化工具错误包括非字符串代码、代码过大、镜像不可用、Docker 不可用、工作区逃逸和超时等。
+
+## 最小双 Agent 委派
+
+`collaboration.py` 实现一个隔离的、可测试的双 Agent 路径：
+
+1. Coordinator 通过 `CollaborationBus.delegate_task` 向 Coder 分配一个具体 task；
+2. Coder 使用自己的 `Workspace` 和 Docker 沙箱调用 `execute_python`，在 `/workspace/result.txt` 生成结果，同时留下一个不发布的私有文件；
+3. Coder 只发布 `result.txt` 的描述符（owner、相对 path、text 类型、size、sha256、授权 importer）；
+4. Coordinator 只导入 `imports/result.txt` 这一个 artifact，不复制目录；校验 size/sha256 和词数后，在自己的 workspace 写 `summary.md`。
+
+事件是带类型的 dict，包含 `type`、`sender`、`recipient`、`task_id`、`status`。`delegate_task` 会拒绝未知 Agent、自委派、循环链、超过深度/跳数上限的任务。消息只进入 recipient 的私有 inbox；发布/导入需要显式授权，路径、后缀、大小、符号链接逃逸和 descriptor 篡改都会被拒绝。Coordinator 与 Coder 的私有 provider 历史不共享，事件 trace 只包含任务、状态和 artifact 描述符。
+
+CLI 输出包含 `events`、`inboxes`、`artifacts`、`checks` 和 `verified`。该 demo 固定标记为：
+
+```text
+fixture=true, autonomous=false, provider=collaboration-demo
+```
+
+它**不是模型自主协作、协商或群聊**，只是验证委派、隔离、授权和 artifact 导入管线。
+
+## 文件工具与边界
+
+工具注册表默认包含：
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `count_words` | `text` | 统计空白分隔词数 |
+| `read_text` | `path` | 读取工作区内的 `.md` / `.txt` |
+| `write_text` | `path`, `content` | 创建或覆盖 `.md` / `.txt` |
+| `update_text` | `path`, `content` | 仅替换已存在文件的完整内容，不会静默创建 |
+| `delete_file` | `path` | 删除已存在文件 |
+| `list_files` | 无 | 递归列出工作区内的 `.md` / `.txt` |
+
+每个 Agent 的根目录是 `<workspace>/<agent-id>`。实现会拒绝绝对路径、`..` 穿越、反斜杠路径、符号链接逃逸、非法 Agent ID、非文本后缀、超过 64 KiB 的文件和非法 UTF-8 文本。
+
+普通文件工具仍是当前进程内的文件系统路径约束；只有显式 `--sandbox docker` 才提供容器代码执行。不能把进程内路径检查当作容器隔离。
 
 ## 回放夹具
 
@@ -38,24 +141,7 @@ uv run ruff check .
 }
 ```
 
-每次 `respond(messages, tools)` 都会用 canonical JSON 同时比较 `messages` 和 `tools`，并拒绝顺序不匹配、响应耗尽、非法顶层结构、非 assistant 响应或损坏的 tool call 结构。夹具只保存测试输入/输出，不保存密钥或个人凭据。
-
-## 文件工具与边界
-
-工具注册表包含：
-
-| 工具 | 参数 | 行为 |
-| --- | --- | --- |
-| `count_words` | `text` | 统计空白分隔词数 |
-| `read_text` | `path` | 读取工作区内的 `.md` / `.txt` |
-| `write_text` | `path`, `content` | 创建或覆盖 `.md` / `.txt` |
-| `update_text` | `path`, `content` | 仅替换已存在文件的完整内容，不会静默创建 |
-| `delete_file` | `path` | 删除已存在文件 |
-| `list_files` | 无 | 递归列出工作区内的 `.md` / `.txt` |
-
-每个 Agent 的根目录是 `<workspace>/<agent-id>`。实现会拒绝绝对路径、`..` 穿越、反斜杠路径、符号链接逃逸、非法 Agent ID、非文本后缀、超过 64 KiB 的文件和非法 UTF-8 文本。
-
-文件工具不能读取任意宿主文件，也不提供 shell、Python 或代码执行。**边界说明：这是当前进程内的文件系统路径约束，不是 Docker、容器或操作系统级安全沙箱。** 它不隔离进程、网络、系统权限或恶意代码。课程要求的独立 Docker 沙箱仍未实现。
+每次 `respond(messages, tools)` 都会用 canonical JSON 同时比较 `messages` 和 `tools`，并拒绝顺序不匹配、响应耗尽、非法顶层结构、非 assistant 响应或损坏的 tool call 结构。夹具只保存测试输入/输出，不保存密钥或个人凭据。默认无 sandbox 时工具列表保持原样；显式启用 sandbox 会改变工具列表，因此需要匹配的夹具。
 
 ## 调用预算与用量
 
@@ -105,28 +191,48 @@ HKUST GenAI 网关仍兼容：设置 `SCHOOL_API_BASE_URL='https://hkust.azure-a
 
 程序不自动读取 `.env`；`.env.example` 仅是变量占位模板。不要提交密钥或本地凭据文件。
 
+## 测试与验收
+
+默认测试：
+
+```bash
+uv run ruff format .
+uv run ruff check .
+uv run pytest -q
+```
+
+默认 `pytest` 不运行真实 Docker 用例；Docker 集成测试是显式 opt-in，且**不会自动 pull 镜像**：
+
+```bash
+docker pull python:3.12-slim   # 仅首次需要
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+```
+
+真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，5 项真实 Docker 测试通过。
+
 ## CLI 输出与退出码
 
-成功时输出 JSON，包含 `status`、`provider`、`mode`（`offline` / `live`）、`offline`、`agent_id`、`elapsed_seconds`、`model_calls`、`provider_requests`、`usage` 等字段。`demo`、`file-demo`、`replay` 明确标记为离线。
+成功时输出 JSON，包含 `status`、`provider`、`mode`（`offline` / `live`）、`offline`、`agent_id`、`elapsed_seconds`、`model_calls`、`provider_requests`、`usage` 等字段。`demo`、`file-demo`、`replay`、`collaboration-demo` 明确标记为离线；显式 sandbox 时增加 `sandbox` 元数据。
 
-校验、工作区或图预算失败返回 1；Provider 传输失败、回放不匹配/耗尽或 Provider 调用预算耗尽返回 2；参数用法错误由 argparse 返回 2。失败信息以 JSON 写到 stderr，错误文本不包含响应正文、密钥、请求头或 URL query。
+校验、工作区、图预算或沙箱失败返回 1；Provider 传输失败、回放不匹配/耗尽或 Provider 调用预算耗尽返回 2；参数用法错误由 argparse 返回 2。失败信息以 JSON 写到 stderr，错误文本不包含响应正文、密钥、请求头或 URL query。
 
 ## 已实现与待完成
 
-- 已实现：真实 LangGraph 模型/工具循环；六种工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；CLI JSON 输出和失败退出码；对应离线及 mocked HTTP 测试。
-- 待实现：多 Agent 动态路由与委派、私聊/群聊、HITL 持久化恢复、独立 Docker 容器隔离、个人记忆、搜索/代码/Git 工具、批量评测及课程其余交付物。
-- HKGAI 已完成一次最小连通请求，但工具调用尚未测试且配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture 通过不代表模型能力或课程正式评测成绩。
+- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；对应离线、mocked 和 opt-in Docker 测试。
+- 待实现：模型自主协商、动态多 Agent 路由、私聊/群聊、HITL 持久化恢复、个人记忆、搜索/代码/Git 的完整工具集、批量评测及课程其余交付物。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture 通过不代表模型能力、自主协作或课程正式评测成绩。
 
 ## 结构
 
-- `src/nlp_agents/graph.py`：LangGraph 状态图、模型/工具循环与预算收敛。
-- `src/nlp_agents/tools.py`：工具注册表、schema、运行时校验和结构化观察。
+- `src/nlp_agents/graph.py`：LangGraph 状态图、模型/工具循环、预算收敛与可选 sandbox 绑定。
+- `src/nlp_agents/tools.py`：默认工具注册表、schema、运行时校验和结构化观察；sandbox 存在时才加入 `execute_python`。
+- `src/nlp_agents/sandbox.py`：绑定 Workspace 的 Docker 命令构造、流式有界输出、超时清理和镜像错误处理。
 - `src/nlp_agents/workspace.py`：按 Agent 隔离的文本工作区及边界检查。
+- `src/nlp_agents/collaboration.py`：最小双 Agent 委派、私有 inbox、artifact publish/import 授权和离线 fixture 图。
 - `src/nlp_agents/file_demo.py`：确定性离线文件工具演示。
 - `src/nlp_agents/providers.py`：demo、replay、DeepSeek、学校传输、CallBudget 和 usage 统计。
-- `src/nlp_agents/cli.py`：命令行入口、live 开关、限制参数、JSON 输出与退出码。
+- `src/nlp_agents/cli.py`：命令行入口、sandbox/委派开关、限制参数、JSON 输出与退出码。
 - `tests/fixtures/replay/file_tools.json`：覆盖文件工具调用的合成回放夹具。
-- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP 和 CLI 测试。
+- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP、sandbox、委派和 opt-in Docker 测试。
 - `docs/progress.md`：阶段记录、证据边界与下一步。
 
 参考官方文档：[LangGraph Quickstart](https://docs.langchain.com/oss/python/langgraph/quickstart)、[DeepSeek Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/)。框架依赖版本由 uv.lock 固定。

@@ -21,3 +21,8 @@ line-length = 100
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/nlp_agents"]
+
+[tool.pytest.ini_options]
+markers = [
+    "docker: opt-in real Docker tests; set NLP_DOCKER_TESTS=1 and cache the image",
+]

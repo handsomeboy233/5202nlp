@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.workspace import Workspace, WorkspaceError
 
 
@@ -58,6 +59,15 @@ def _list_files(workspace: Workspace | None, args: dict) -> dict:
     return _require_workspace(workspace).list_files()
 
 
+def _execute_python(sandbox: DockerSandbox | None, args: dict) -> dict:
+    if sandbox is None:
+        raise ToolCallError(
+            "No Docker sandbox is configured for code execution",
+            code="sandbox_unavailable",
+        )
+    return sandbox.run(args["code"])
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     name: str
@@ -81,6 +91,13 @@ _PATH = {
     "description": "Relative path to an .md or .txt file inside this agent workspace.",
 }
 _CONTENT = {"type": "string", "description": "Full UTF-8 text content."}
+_CODE = {
+    "type": "string",
+    "description": (
+        "Complete Python source passed to the sandbox through stdin. "
+        "The sandbox workspace is /workspace."
+    ),
+}
 
 TOOL_SPECS = (
     ToolSpec(
@@ -123,11 +140,42 @@ TOOL_SPECS = (
     ),
 )
 TOOL_REGISTRY = {spec.name: spec for spec in TOOL_SPECS}
+SANDBOX_TOOL_NAME = "execute_python"
 
 
-def tool_definitions() -> list[dict]:
-    """Return provider-facing tool definitions."""
-    return [spec.definition() for spec in TOOL_SPECS]
+def sandbox_tool_spec(sandbox: DockerSandbox) -> ToolSpec:
+    """Build the execution tool around one explicitly supplied sandbox."""
+
+    def handler(_workspace: Workspace | None, args: dict) -> dict:
+        return _execute_python(sandbox, args)
+
+    return ToolSpec(
+        name=SANDBOX_TOOL_NAME,
+        description=(
+            "Execute Python code in this agent's isolated Docker sandbox. "
+            "The private workspace is mounted at /workspace; there is no network."
+        ),
+        parameters=_object_schema({"code": _CODE}, ["code"]),
+        handler=handler,
+    )
+
+
+def tool_specs(sandbox: DockerSandbox | None = None) -> tuple[ToolSpec, ...]:
+    """Return the default file tools, plus execution only for an explicit sandbox."""
+    if sandbox is None:
+        return TOOL_SPECS
+    return (*TOOL_SPECS, sandbox_tool_spec(sandbox))
+
+
+def tool_registry(sandbox: DockerSandbox | None = None) -> dict[str, ToolSpec]:
+    if sandbox is None:
+        return TOOL_REGISTRY
+    return {spec.name: spec for spec in tool_specs(sandbox)}
+
+
+def tool_definitions(sandbox: DockerSandbox | None = None) -> list[dict]:
+    """Return provider-facing tool definitions for the selected registry."""
+    return [spec.definition() for spec in tool_specs(sandbox)]
 
 
 def _validate_arguments(schema: dict, args: object) -> dict:
@@ -149,7 +197,11 @@ def _validate_arguments(schema: dict, args: object) -> dict:
     return args
 
 
-def execute_tool(call: dict, workspace: Workspace | None = None) -> dict:
+def execute_tool(
+    call: dict,
+    workspace: Workspace | None = None,
+    sandbox: DockerSandbox | None = None,
+) -> dict:
     """Execute a tool call and always return a structured tool observation.
 
     Unknown tools, malformed JSON, schema violations and workspace rejections
@@ -168,7 +220,7 @@ def execute_tool(call: dict, workspace: Workspace | None = None) -> dict:
         name = function.get("name")
         if not isinstance(name, str) or not name:
             raise ToolCallError("Tool call is missing a function name")
-        spec = TOOL_REGISTRY.get(name)
+        spec = tool_registry(sandbox).get(name)
         if spec is None:
             raise ToolCallError(f"Unknown tool: {name}", code="unknown_tool")
 
@@ -186,6 +238,8 @@ def execute_tool(call: dict, workspace: Workspace | None = None) -> dict:
         if not isinstance(result, dict):
             raise ToolCallError("Tool returned a non-object result", code="tool_error")
     except WorkspaceError as exc:
+        result = {"error": str(exc), "code": exc.code}
+    except SandboxError as exc:
         result = {"error": str(exc), "code": exc.code}
     except ToolCallError as exc:
         result = {"error": str(exc), "code": exc.code}

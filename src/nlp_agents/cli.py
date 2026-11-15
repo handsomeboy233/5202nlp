@@ -5,6 +5,8 @@ import json
 import sys
 import time
 
+from nlp_agents.collaboration import DEFAULT_TASK as DEFAULT_COLLAB_TASK
+from nlp_agents.collaboration import run_two_agent_demo
 from nlp_agents.file_demo import run_file_demo
 from nlp_agents.graph import build_graph
 from nlp_agents.providers import (
@@ -14,6 +16,16 @@ from nlp_agents.providers import (
     ProviderError,
     ReplayProvider,
     SchoolProvider,
+)
+from nlp_agents.sandbox import (
+    DEFAULT_CPUS,
+    DEFAULT_DOCKER_IMAGE,
+    DEFAULT_MAX_CODE_BYTES,
+    DEFAULT_MAX_OUTPUT_BYTES,
+    DEFAULT_MEMORY,
+    DEFAULT_PIDS_LIMIT,
+    DEFAULT_TIMEOUT_SECONDS,
+    DockerSandbox,
 )
 from nlp_agents.workspace import Workspace, WorkspaceError
 
@@ -60,18 +72,40 @@ def _failure(
     return exit_code
 
 
+def _build_sandbox(workspace: Workspace, args: argparse.Namespace) -> DockerSandbox:
+    return DockerSandbox(
+        workspace,
+        image=args.docker_image,
+        timeout=args.sandbox_timeout,
+        max_code_bytes=args.sandbox_max_code_bytes,
+        max_output_bytes=args.sandbox_max_output_bytes,
+        memory=args.sandbox_memory,
+        cpus=args.sandbox_cpus,
+        pids_limit=args.sandbox_pids_limit,
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="LangGraph NLP agent platform")
     parser.add_argument(
         "--provider",
-        choices=["demo", "file-demo", "replay", "deepseek", "school"],
+        choices=[
+            "demo",
+            "file-demo",
+            "replay",
+            "collaboration-demo",
+            "deepseek",
+            "school",
+        ],
         default="demo",
         help=(
-            "demo/file-demo/replay: offline fixtures; deepseek/school: network transports "
-            "requiring --allow-live"
+            "demo/file-demo/replay/collaboration-demo: offline fixtures; "
+            "deepseek/school: network transports requiring --allow-live"
         ),
     )
-    parser.add_argument("--task", help="User task (required except for file-demo)")
+    parser.add_argument(
+        "--task", help="User task (required except for file-demo/collaboration-demo)"
+    )
     parser.add_argument(
         "--replay-file",
         help="JSON replay fixture (required for --provider replay)",
@@ -109,9 +143,58 @@ def main(argv: list[str] | None = None) -> int:
         default="default",
         help="Workspace agent directory name (default: default)",
     )
+    parser.add_argument(
+        "--sandbox",
+        choices=["docker"],
+        default=None,
+        help=(
+            "Explicitly enable Docker code execution. Without this flag no code-execution "
+            "tool is registered."
+        ),
+    )
+    parser.add_argument(
+        "--docker-image",
+        default=DEFAULT_DOCKER_IMAGE,
+        help=f"Docker image used by the sandbox (default: {DEFAULT_DOCKER_IMAGE})",
+    )
+    parser.add_argument(
+        "--sandbox-timeout",
+        type=float,
+        default=DEFAULT_TIMEOUT_SECONDS,
+        help=f"Per-execution timeout in seconds (default: {DEFAULT_TIMEOUT_SECONDS:g})",
+    )
+    parser.add_argument(
+        "--sandbox-memory",
+        default=DEFAULT_MEMORY,
+        help=f"Container memory limit (default: {DEFAULT_MEMORY})",
+    )
+    parser.add_argument(
+        "--sandbox-cpus",
+        type=float,
+        default=DEFAULT_CPUS,
+        help=f"Container CPU limit (default: {DEFAULT_CPUS:g})",
+    )
+    parser.add_argument(
+        "--sandbox-pids-limit",
+        type=int,
+        default=DEFAULT_PIDS_LIMIT,
+        help=f"Container PID limit (default: {DEFAULT_PIDS_LIMIT})",
+    )
+    parser.add_argument(
+        "--sandbox-max-output-bytes",
+        type=int,
+        default=DEFAULT_MAX_OUTPUT_BYTES,
+        help=f"Bounded stdout/stderr bytes per stream (default: {DEFAULT_MAX_OUTPUT_BYTES})",
+    )
+    parser.add_argument(
+        "--sandbox-max-code-bytes",
+        type=int,
+        default=DEFAULT_MAX_CODE_BYTES,
+        help=f"Maximum Python source bytes (default: {DEFAULT_MAX_CODE_BYTES})",
+    )
     args = parser.parse_args(argv)
-    if args.provider != "file-demo" and not args.task:
-        parser.error("--task is required unless --provider file-demo is used")
+    if args.provider not in {"file-demo", "collaboration-demo"} and not args.task:
+        parser.error("--task is required unless --provider file-demo/collaboration-demo is used")
     if args.provider == "replay" and not args.replay_file:
         parser.error("--replay-file is required for --provider replay")
 
@@ -135,6 +218,34 @@ def main(argv: list[str] | None = None) -> int:
             provider = SchoolProvider()
             provider.budget = budget
 
+        if args.provider == "collaboration-demo":
+            if args.sandbox != "docker":
+                raise ValueError(
+                    "--provider collaboration-demo requires --sandbox docker "
+                    "(Coder executes Python in a container)"
+                )
+            coordinator = Workspace(args.workspace, "coordinator")
+            coder = Workspace(args.workspace, "coder")
+            sandbox = _build_sandbox(coder, args)
+            demo = run_two_agent_demo(
+                coordinator,
+                coder,
+                sandbox,
+                task=args.task or DEFAULT_COLLAB_TASK,
+            )
+            payload = {
+                "agent_id": coordinator.agent_id,
+                "coordinator_agent_id": coordinator.agent_id,
+                "coder_agent_id": coder.agent_id,
+                "workspace_root": str(coordinator.root),
+                "elapsed_seconds": time.perf_counter() - start,
+                "provider_requests": 0,
+                "usage": None,
+                **demo,
+            }
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+            return 0 if demo["verified"] else 1
+
         workspace = Workspace(args.workspace, args.agent_id)
         if args.provider == "file-demo":
             demo = run_file_demo(workspace)
@@ -154,10 +265,12 @@ def main(argv: list[str] | None = None) -> int:
             print(json.dumps(payload, ensure_ascii=False, indent=2))
             return 0 if demo["verified"] else 1
 
+        sandbox = _build_sandbox(workspace, args) if args.sandbox == "docker" else None
         result = build_graph(
             provider,
             max_model_calls=args.max_model_calls,
             workspace=workspace,
+            sandbox=sandbox,
         ).invoke(
             {
                 "messages": [
@@ -180,6 +293,14 @@ def main(argv: list[str] | None = None) -> int:
             "model_calls": result["model_calls"],
             "provider_requests": provider_requests,
             "usage": usage,
+            "sandbox": {
+                "backend": "docker",
+                "image": sandbox.image,
+                "timeout_seconds": sandbox.timeout,
+                "max_output_bytes": sandbox.max_output_bytes,
+            }
+            if sandbox is not None
+            else None,
             "messages": result["messages"],
         }
     except ProviderError as exc:

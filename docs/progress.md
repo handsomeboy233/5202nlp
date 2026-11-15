@@ -64,10 +64,58 @@ uv run pytest -q         # 77 passed in 0.33s
 
 ### 尚未完成
 
-多 Agent 动态路由与委派、私聊/群聊、HITL 持久化恢复、独立 Docker 容器隔离、个人记忆、搜索/代码/Git 工具、批量评测及课程其余交付物仍未实现。HKGAI 已完成一次最小连通请求，但工具调用尚未测试且配额未知；DeepSeek 真实工具调用仍需单独验证。当前工作区边界不能替代课程要求的容器隔离。
+多 Agent 动态路由与委派、私聊/群聊、HITL 持久化恢复、独立 Docker 容器隔离、个人记忆、搜索/代码/Git 工具、批量评测及课程其余交付物仍未实现。HKGAI 已完成一次最小连通请求，但工具调用尚未测试且配额未知；DeepSeek 真实工具调用仍需单独验证。当前工作区边界不能替代课程要求的容器隔离（第五步已补充 Docker 沙箱与最小双 Agent 委派，见下）。
 
 每名组员应持续提交自己实际负责的代码，并保存阶段验收记录。不要将资料、凭据或本地运行缓存提交到代码仓库。
 
 ## 独立验收：HKGAI 真实工具回传
 
 2026-11-15：独立复跑 ruff 与 pytest，77 项测试通过。HKGAI 使用课程模型与 Bearer 鉴权，最多两次请求、每次 max_tokens=256，不自动重试。模型实际发出一次 count_words 调用，输入 hello world，本地真实工具返回 word_count=2，回传后收到最终 assistant 内容。服务返回两次合计 prompt_tokens=1635、completion_tokens=94、total_tokens=1729，unknown_calls=0。此前独立最小连通请求消耗 95 tokens；本次已知真实验证合计 1824 tokens。上述计量为 API 返回的 token 数，不推导价格或余额。没有执行批量评测，HKGAI 配额仍未知。
+
+## 2026-11-15：第五步，Docker 沙箱与最小双 Agent 委派
+
+- 新增 `DockerSandbox`：绑定单个 `Workspace`，Python 源码只经 stdin 传入，Docker CLI 以参数列表调用，不经过宿主 shell。固定使用 `--network none`、`--cap-drop ALL`、`--security-opt no-new-privileges`、当前 UID/GID（root 时降为 65534:65534）、`--read-only`、受限 tmpfs `/tmp`、memory/memory-swap、cpus、pids 限制和超时。
+- 仅挂载当前 Agent 的私有目录到 `/workspace`；不挂载 Docker socket、父目录或其他 Agent 目录，不转发宿主环境变量/API key。构造挂载前重新解析 Agent 目录，拒绝被替换为符号链接、逃出 workspace root 或解析结果变化的路径。
+- 输出采用流式有界读取（默认每路 16 KiB），超限标记截断；结果报告 `exit_code`、`stdout`、`stderr`、`timed_out`、截断标志、`duration_seconds`、`container_name` 和清理状态。超时后用唯一生成的容器名显式 `docker rm --force`。
+- 镜像默认 `python:3.12-slim`，执行固定 `--pull=never`；本地缺失返回 `image_unavailable` 并给出 `docker pull <image>`，常规执行绝不静默拉取。提供 `docker_pull_command` / `setup_command` 作为单独显式准备路径；文档要求首次 `docker pull python:3.12-slim`。
+- 新增 `execute_python` 工具，但只在调用方显式传入 sandbox 时注册；默认六工具、file-demo、replay 夹具和普通进程模式保持原行为。CLI 增加 `--sandbox docker`、`--docker-image`、超时/内存/CPU/PID/输出/代码大小参数。
+- 新增 `collaboration.py`：Coordinator 通过 `delegate_task` 指派任务，Coder 在自己的 Docker 沙箱运行 Python 创建 `result.txt` 并留下不发布的私有文件；Coder 只发布单个 artifact 描述符，Coordinator 只导入 `imports/result.txt`，校验 size/sha256 和词数后在自己的 workspace 写 `summary.md`。
+- 事件带 `type`、`sender`、`recipient`、`task_id`、`status`；消息只进入 recipient 的 private inbox。实现未知 Agent、自委派、循环链、深度/跳数上限、发布/导入授权、artifact path/后缀/大小/symlink/descriptor 校验。Coordinator 与 Coder 不共享完整私有历史。
+- 新增 `--provider collaboration-demo`，要求显式 `--sandbox docker`；输出事件 trace、inboxes、artifact、checks 和 `verified`，并明确标记 `fixture=true`、`autonomous=false`。这是确定性 scripted fixture，不是模型自主协商、群聊或完整协作系统。
+- 新增默认离线/mocked 测试：Docker 命令构造、镜像校验、挂载隔离、symlink 替换、超时清理、输出截断、缺失镜像、Docker 不可用、`execute_python` 仅显式 sandbox、委派边界/未知 Agent/循环/跳数、artifact 授权/路径逃逸/篡改/大小。新增 opt-in 真实 Docker 测试（`NLP_DOCKER_TESTS=1`，marker `docker`），不会自动 pull。
+
+### 验证（第五步）
+
+```text
+uv run ruff format .     # 20 files left unchanged
+uv run ruff check .      # All checks passed!
+uv run pytest -q         # 115 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+                         # 5 passed, 115 deselected
+```
+
+真实 Docker 测试实际覆盖：tiny Python 执行；无网络；只读根文件系统与可写 `/tmp`；两个 Agent 工作区隔离；代码超时后容器清理。Docker 版本为 `28.5.2+dfsg4`。首次检查本地仅有 `pgvector` 镜像；本轮未执行 `docker pull`，后续运行真实测试前确认 `python:3.12-slim` 已缓存，因此执行了真实测试，未由测试或程序拉取镜像。
+
+既有三个离线 demo 各执行一次：
+
+```text
+demo       status=ok mode=offline model_calls=2 provider_requests=0 word_count=3
+file-demo  status=ok mode=offline model_calls=0 provider_requests=0 verified=true
+replay     status=ok mode=offline model_calls=2 provider_requests=2
+           last assistant content="Saved offline note."
+```
+
+真实 Docker 双 Agent demo 执行一次：
+
+```text
+provider=collaboration-demo status=ok verified=true fixture=true autonomous=false
+events=task, artifact_published, message, artifact_imported, message
+coordinator: imports/result.txt + summary.md
+coder: result.txt + private-coder-note.txt (private file not imported)
+```
+
+未执行任何真实模型调用；未读取 `.env*`、`env.student*` 或凭据文件；未提交或推送。Docker 沙箱提高了隔离强度，但仍共享宿主内核且依赖 Docker daemon，不能声称提供完整防护。
+
+### 本阶段边界
+
+已实现 Docker 代码执行隔离和一条最小双 Agent 委派 fixture。未实现模型自主协商/路由、群聊、HITL 持久化、个人记忆、完整工具集或批量评测；离线 fixture 通过不代表模型能力或课程正式评测成绩。
