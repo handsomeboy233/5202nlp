@@ -1,0 +1,199 @@
+"""Tool registry with JSON schemas, runtime validation and structured errors."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from dataclasses import dataclass
+
+from nlp_agents.workspace import Workspace, WorkspaceError
+
+
+class ToolCallError(ValueError):
+    """A malformed or unsupported tool call that should become an observation."""
+
+    def __init__(self, message: str, code: str = "invalid_tool_call"):
+        super().__init__(message)
+        self.code = code
+
+
+def _object_schema(properties: dict, required: list[str]) -> dict:
+    return {
+        "type": "object",
+        "properties": properties,
+        "required": required,
+        "additionalProperties": False,
+    }
+
+
+def _count_words(workspace: Workspace | None, args: dict) -> dict:
+    return {"word_count": len(args["text"].split())}
+
+
+def _require_workspace(workspace: Workspace | None) -> Workspace:
+    if workspace is None:
+        raise ToolCallError(
+            "No workspace is configured for file tools", code="workspace_unavailable"
+        )
+    return workspace
+
+
+def _read_text(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).read_text(args["path"])
+
+
+def _write_text(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).write_text(args["path"], args["content"])
+
+
+def _update_text(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).update_text(args["path"], args["content"])
+
+
+def _delete_file(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).delete_file(args["path"])
+
+
+def _list_files(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).list_files()
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    name: str
+    description: str
+    parameters: dict
+    handler: Callable[[Workspace | None, dict], dict]
+
+    def definition(self) -> dict:
+        return {
+            "type": "function",
+            "function": {
+                "name": self.name,
+                "description": self.description,
+                "parameters": self.parameters,
+            },
+        }
+
+
+_PATH = {
+    "type": "string",
+    "description": "Relative path to an .md or .txt file inside this agent workspace.",
+}
+_CONTENT = {"type": "string", "description": "Full UTF-8 text content."}
+
+TOOL_SPECS = (
+    ToolSpec(
+        name="count_words",
+        description="Count whitespace-separated words in a text.",
+        parameters=_object_schema(
+            {"text": {"type": "string", "description": "Text to count."}}, ["text"]
+        ),
+        handler=_count_words,
+    ),
+    ToolSpec(
+        name="read_text",
+        description="Read an .md or .txt file from this agent workspace.",
+        parameters=_object_schema({"path": _PATH}, ["path"]),
+        handler=_read_text,
+    ),
+    ToolSpec(
+        name="write_text",
+        description="Create or overwrite an .md or .txt file in this agent workspace.",
+        parameters=_object_schema({"path": _PATH, "content": _CONTENT}, ["path", "content"]),
+        handler=_write_text,
+    ),
+    ToolSpec(
+        name="update_text",
+        description="Replace the contents of an existing .md or .txt file.",
+        parameters=_object_schema({"path": _PATH, "content": _CONTENT}, ["path", "content"]),
+        handler=_update_text,
+    ),
+    ToolSpec(
+        name="delete_file",
+        description="Delete an existing .md or .txt file from this agent workspace.",
+        parameters=_object_schema({"path": _PATH}, ["path"]),
+        handler=_delete_file,
+    ),
+    ToolSpec(
+        name="list_files",
+        description="List .md and .txt files in this agent workspace.",
+        parameters=_object_schema({}, []),
+        handler=_list_files,
+    ),
+)
+TOOL_REGISTRY = {spec.name: spec for spec in TOOL_SPECS}
+
+
+def tool_definitions() -> list[dict]:
+    """Return provider-facing tool definitions."""
+    return [spec.definition() for spec in TOOL_SPECS]
+
+
+def _validate_arguments(schema: dict, args: object) -> dict:
+    if not isinstance(args, dict):
+        raise ToolCallError("Tool arguments must be a JSON object", code="invalid_arguments")
+
+    properties = schema.get("properties", {})
+    required = schema.get("required", [])
+    extra = sorted(set(args) - set(properties))
+    if extra:
+        raise ToolCallError(f"Unexpected argument(s): {', '.join(extra)}", code="invalid_arguments")
+    missing = [name for name in required if name not in args]
+    if missing:
+        raise ToolCallError(f"Missing argument(s): {', '.join(missing)}", code="invalid_arguments")
+    for name, value in args.items():
+        expected = properties[name].get("type")
+        if expected == "string" and not isinstance(value, str):
+            raise ToolCallError(f"Argument {name!r} must be a string", code="invalid_arguments")
+    return args
+
+
+def execute_tool(call: dict, workspace: Workspace | None = None) -> dict:
+    """Execute a tool call and always return a structured tool observation.
+
+    Unknown tools, malformed JSON, schema violations and workspace rejections
+    become ``{"error": ..., "code": ...}`` observations instead of exceptions.
+    """
+    call_id = call.get("id") if isinstance(call, dict) else None
+    if not isinstance(call_id, str) or not call_id:
+        call_id = "unknown"
+
+    try:
+        if not isinstance(call, dict):
+            raise ToolCallError("Tool call must be an object", code="invalid_tool_call")
+        function = call.get("function")
+        if not isinstance(function, dict):
+            raise ToolCallError("Tool call is missing a function object")
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            raise ToolCallError("Tool call is missing a function name")
+        spec = TOOL_REGISTRY.get(name)
+        if spec is None:
+            raise ToolCallError(f"Unknown tool: {name}", code="unknown_tool")
+
+        raw_arguments = function.get("arguments", "{}")
+        if not isinstance(raw_arguments, str):
+            raise ToolCallError("Tool arguments must be a JSON string", code="invalid_arguments")
+        try:
+            arguments = json.loads(raw_arguments)
+        except json.JSONDecodeError as exc:
+            raise ToolCallError(
+                f"Invalid JSON arguments at column {exc.colno}", code="invalid_arguments"
+            ) from exc
+        _validate_arguments(spec.parameters, arguments)
+        result = spec.handler(workspace, arguments)
+        if not isinstance(result, dict):
+            raise ToolCallError("Tool returned a non-object result", code="tool_error")
+    except WorkspaceError as exc:
+        result = {"error": str(exc), "code": exc.code}
+    except ToolCallError as exc:
+        result = {"error": str(exc), "code": exc.code}
+    except (OSError, TypeError, ValueError, UnicodeError) as exc:
+        result = {"error": str(exc), "code": "tool_error"}
+
+    return {
+        "role": "tool",
+        "tool_call_id": call_id,
+        "content": json.dumps(result, ensure_ascii=False),
+    }

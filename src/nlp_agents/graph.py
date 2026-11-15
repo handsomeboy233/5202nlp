@@ -1,9 +1,11 @@
 """A bounded LangGraph model/tool loop, independent of a specific model SDK."""
 
-import json
 from typing import Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
+
+from nlp_agents.tools import execute_tool, tool_definitions
+from nlp_agents.workspace import Workspace
 
 
 class Provider(Protocol):
@@ -15,42 +17,27 @@ class State(TypedDict):
     model_calls: int
 
 
-TOOLS = [
-    {
-        "type": "function",
-        "function": {
-            "name": "count_words",
-            "description": "Count whitespace-separated words in a text.",
-            "parameters": {
-                "type": "object",
-                "properties": {"text": {"type": "string"}},
-                "required": ["text"],
-                "additionalProperties": False,
-            },
-        },
-    }
-]
+# Kept as a module-level alias for earlier callers; the registry is the source.
+TOOLS = tool_definitions()
+
+__all__ = ["TOOLS", "Provider", "State", "build_graph", "execute_tool"]
 
 
-def execute_tool(call: dict) -> dict:
-    """Return structured errors as observations, rather than crashing the loop."""
-    try:
-        args = json.loads(call["function"]["arguments"])
-        if call["function"]["name"] != "count_words":
-            raise ValueError("Unknown tool")
-        if not isinstance(args, dict) or set(args) != {"text"}:
-            raise ValueError("Expected only the text argument")
-        if not isinstance(args["text"], str):
-            raise TypeError("text must be a string")
-        result = {"word_count": len(args["text"].split())}
-    except (ValueError, KeyError, TypeError) as exc:
-        result = {"error": str(exc)}
-    return {"role": "tool", "tool_call_id": call["id"], "content": json.dumps(result)}
+def build_graph(
+    provider: Provider,
+    max_model_calls: int = 6,
+    workspace: Workspace | None = None,
+    max_tool_calls: int = 8,
+):
+    """Build the model/tool loop.
 
-
-def build_graph(provider: Provider, max_model_calls: int = 6):
+    File tools are bound to ``workspace``. Without one they still exist in the
+    registry and return a structured ``workspace_unavailable`` observation.
+    """
     if max_model_calls < 1:
         raise ValueError("max_model_calls must be positive")
+    if max_tool_calls < 1:
+        raise ValueError("max_tool_calls must be positive")
 
     def model(state: State):
         if state["model_calls"] >= max_model_calls:
@@ -59,10 +46,17 @@ def build_graph(provider: Provider, max_model_calls: int = 6):
         return {"messages": [*state["messages"], reply], "model_calls": state["model_calls"] + 1}
 
     def tool(state: State):
-        calls = state["messages"][-1]["tool_calls"]
-        if len(calls) > 8:
+        calls = state["messages"][-1].get("tool_calls") or []
+        if not isinstance(calls, list):
+            raise TypeError("tool_calls must be a list")
+        if len(calls) > max_tool_calls:
             raise ValueError("Too many tool calls in one turn")
-        return {"messages": [*state["messages"], *(execute_tool(c) for c in calls)]}
+        return {
+            "messages": [
+                *state["messages"],
+                *(execute_tool(call, workspace) for call in calls),
+            ]
+        }
 
     builder = StateGraph(State)
     builder.add_node("model", model)
