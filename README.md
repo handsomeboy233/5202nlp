@@ -1,8 +1,8 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 课程项目。当前为第七阶段（迭代 7，2026-11-16）：在第六阶段经验记忆和人工任务验收之上，加入**有界公开网页研究**和**宿主服务控制的 Git snapshot/commit/push**。网页研究通过独立网络服务（位于 Docker 之外）执行，默认关闭；Git 服务只操作会话服务目录中的独立 bare 仓库，绝不进入 Agent 工作区运行 Git。所有 push 默认需要人工审批，凭据只从宿主环境显式读取，不持久化。
+ARIN5202 / MAIE5221 课程项目。当前为第八阶段（迭代 8，2026-11-16）：在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
 
-现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的新服务开关默认关闭。本阶段仍没有任务级 HTML exporter、批量评测或官方成绩；scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力。
+现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的 HTML 任务列表默认为空。scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力或课程官方成绩。
 
 ## 启动
 
@@ -97,7 +97,7 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 新增 `remember_experience(lesson, keywords, evidence)` 工具：模型只能提出**候选**记忆，候选不会因模型声称成功而被信任或检索。每个 Agent 的候选/已验证/已撤销记录存放在 session 同级 `memory/<agent-id>.json`，与其他 Agent 的历史和 workspace 分开。人工 `memory validate` 要求源任务已被 `accept-task` 接受，或已被 `reject-task` 拒绝且给出实际失败原因；不会因任务验收而批量自动提升。只有 validated 记录会按当前任务文本的确定性关键词重叠检索，最多 3 条 lesson+evidence，仅注入**所属 Agent** 的 provider system context，不永久追加到历史，也不会进入其他 Agent 上下文或群聊事件。`memory revoke` 立即停止检索。导出 Markdown 包含群聊、逐角色明确标注的私有对话、人工/管理员动作、完整事件日志、artifact manifest（size + sha256）、usage、计数、wall/active 时间，以及 accepted/rejected/unreviewed 计数和明确的顶层任务分母；这些是人工 verdict 统计，不是官方完成率。
 
-课程 Scenario 3 Task 2 要求 HTML slides，而当前通用文件工具仍严格只允许 `.md`/`.txt`。该 HTML 例外**尚未实现**，只在未来任务级 HTML exporter 中允许；不能把当前通用文件工具偷偷扩展为 `.html`。
+课程 Scenario 3 Task 2 要求 HTML slides，因此新增一个**任务级例外**：`init --allow-html-task 2` 只对真实任务 id 生效，且只在该任务为 active task 时向模型暴露 `render_html_slides(source_path, output_path, title)`。通用 `read_text`/`write_text`/`list_files` 仍只接受和列出 `.md`/`.txt`，不会因为输出文件存在而变成通用 `.html` 工具。人类/管理员也可以在相同 gate 下运行 `render-slides`（不构造 provider，不调用模型）。详见下文第八阶段。
 
 细节与限制见 `docs/midtest_requirements.md`。
 
@@ -144,7 +144,52 @@ DNS 检查是 best-effort SSRF 防护，不是加固代理。`public-doh` 可兼
 
 - 研究工具只抓取公开 HTTP(S) 文本，不做浏览器渲染、Cookie 会话、搜索 API 配额管理或加固 SSRF 代理。
 - Git 服务只支持一个固定 GitHub 远端和固定分支；没有 merge、branch 管理、PR、force push、delete 或任意 refspec。
-- 任务级 HTML slide exporter、批量评测/官方完成率/性能报告、UI 和记忆消融实验仍未实现。Scenario 3 Task 2 的 HTML 要求继续保留为未来专门 exporter 的例外。
+- UI 和记忆消融实验仍未实现。HTML slide 只在显式启用的任务中出现；报告是本地 harness 指标，不是官方成绩。
+
+## 第八阶段：任务级 HTML slides 与六任务报告
+
+### 任务级 HTML slide exporter
+
+HTML 是单一、显式的任务例外。`slides.py` 只读取所属 Agent workspace 内的有界 `.md`/`.txt` source，按**显式 `---` 行**分页，用标准库渲染简单标题、项目符号和段落；所有 source/title 内容都经过 HTML escaping，不支持 raw HTML、外部脚本/样式/图片或远程 fetch。生成的单个 `.html` 是 standalone 文件，内含固定 CSS/JS：键盘左右键、可见 Previous/Next 按钮、slide counter，以及无 JavaScript 时顺序显示全部 slide 的 fallback。
+
+```bash
+uv run nlp-team init \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --scenario scenario_3_securities_fund \
+  --session runs/midtest/fund/session.json --provider school \
+  --allow-html-task 2
+# 只启用 task 2；task 1 没有该工具，也不会出现 magic scenario 触发。
+uv run nlp-team start-task --session runs/midtest/fund/session.json --task 1
+uv run nlp-team start-task --session runs/midtest/fund/session.json --task 2
+```
+
+人类/管理员可直接渲染，使用同样的 per-task gate，且不构造 provider：
+
+```bash
+uv run nlp-team render-slides \
+  --session runs/midtest/fund/session.json \
+  --agent-id marketing --task-id 2 \
+  --source slides.md --output task2-slides.html --title 'Semiconductor Industry'
+```
+
+输入 source、slide 数、输出字节都有上限；source/output 的绝对路径、`..`、隐藏路径、符号链接逃逸和错误后缀都会被拒绝。写完后工具会重新读取实际文件并校验大小与 SHA-256，只有文件存在且 hash 匹配才报告成功。导出 descriptor 持久化在 session 中；`export` 的 artifact manifest 会列出授权 HTML 输出并标记 `exists`/`hash_matches`，但通用 `list_files` 仍只返回 `.md`/`.txt`。没有实际非空内容时不会生成“完成”的 HTML。当前没有 PDF/PPT 导出，也没有自动化浏览器视觉 QA；测试只检查离线 HTML 结构、转义和 hash。
+
+### 六任务 mid-test 报告
+
+`nlp-evaluate` 只读取**外部** `--scenario-dir` 和已保存的 `--session` 文件，写 Markdown（`--output` 可选，缺省 stdout），不构造 provider、不访问网络、不读取凭据，也不会花 API 额度。它用场景 loader 定义 3 个 stable scenario / 6 个 task，按 stable scenario id 匹配 session；未知/重复 scenario session 或与外部 source prompt/task 不一致的 session 会被拒绝，而不是混合比较。
+
+状态语义：没有 session 或任务从未开始是 `NOT_RUN`；`finish_task` 后未人工 review 是 `UNREVIEWED`；只有显式 `accept-task` 才是 `ACCEPTED`，显式 `reject-task` 是 `REJECTED`；错误、超时和预算耗尽分别报告。主完成率固定为 accepted / 6，另给 accepted / evaluated 的次级比率并写明精确分母。缺失任务不会被删除，也不会从 `finish_task` 推断成功。
+
+```bash
+uv run nlp-evaluate \
+  --scenario-dir /home/yhkail/5202/course-project-materials/mid-test \
+  --session runs/midtest/software/session.json \
+  --session runs/midtest/news/session.json \
+  --session runs/midtest/fund/session.json \
+  --output runs/midtest/report.md
+```
+
+报告记录 scenario/task source fingerprints、session path/id、provider offline/live、可用的 model label（不读环境）、init 时记录的 historical code commit 与当前 report code commit 的区别、每任务 started/terminal 时间、实际 request/reply 可归因的 human wait、ongoing wait、event/dialogue 计数、artifact path/hash/existence、人工 acceptance evidence 和 failure。没有足够 timestamp 时标为 unavailable；per-task active time 没有可靠来源，因此不把 session active total 摊分。同一 session 的两个 task 只计一次 session 级 usage/wait。默认不输出 private transcript 内容；完整对话仍只能通过显式 `nlp-team export` 管理操作获得。subtask acceptance rate 标为 unavailable，因为当前只有 delegation events，尚无 subtask acceptance 定义。报告始终声明不是官方质量基准。
 
 ## Docker Python 沙箱
 
@@ -309,7 +354,7 @@ docker pull python:3.12-slim   # 仅首次需要
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ```
 
-真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，默认测试为 `166 passed, 5 skipped`，5 项真实 Docker 测试通过。
+真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`；第八阶段默认测试与 opt-in Docker 测试结果见进度记录。
 
 ## CLI 输出与退出码
 
@@ -319,8 +364,8 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 
 ## 已实现与待完成
 
-- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 待实现：任务级 HTML slide exporter（未来仅该任务允许 HTML）、批量评测/官方完成率与性能报告、Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke 通过不代表模型能力、自主协作、完整任务成功或课程正式评测成绩。
+- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
+- 待实现：Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
 
 ## 结构
 
@@ -335,7 +380,9 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 - `src/nlp_agents/scenario.py`：外部 mid-test Markdown 场景发现、严格解析和路径约束。
 - `src/nlp_agents/web_research.py`：有界 DuckDuckGo HTML 搜索、公开目标检查、流式文本抓取、全局持久化 web 请求预算和 WebResearch 工具定义。
 - `src/nlp_agents/git_service.py`：独立 bare 仓库、安全文件快照、受控 index/plumbing commit、固定远端/分支 push 和 token 环境注入。
-- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入、服务工具路由与导出。
+- `src/nlp_agents/slides.py`：任务级 standalone HTML slides、显式 `---` 分页、标准库 Markdown 渲染、HTML escaping、边界/hash 校验。
+- `src/nlp_agents/evaluation.py`：外部三场景/六任务报告、session 匹配/拒绝、状态分类、fingerprints、usage/timing/artifact metrics 和 `nlp-evaluate` CLI。
+- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入、服务工具路由、HTML gate 与导出。
 - `src/nlp_agents/experience.py`：按 Agent 隔离的 JSON 经验记忆、路径/符号链接校验、候选/验证/撤销和确定性关键词检索。
 - `src/nlp_agents/team_cli.py`：新增 `nlp-team` 子命令及 web/Git 服务开关。
 - `tests/fixtures/replay/file_tools.json`：覆盖文件工具调用的合成回放夹具。

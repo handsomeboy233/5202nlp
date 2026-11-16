@@ -8,6 +8,7 @@ dependencies = ["langgraph>=1,<2", "httpx>=0.28,<1"]
 [project.scripts]
 nlp-agents = "nlp_agents.cli:main"
 nlp-team = "nlp_agents.team_cli:main"
+nlp-evaluate = "nlp_agents.evaluation:main"
 
 [build-system]
 requires = ["hatchling"]

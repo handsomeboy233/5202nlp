@@ -1,0 +1,890 @@
+"""Reusable six-task mid-test report over external scenarios and saved sessions.
+
+The report is deliberately a small local evaluation view, not an official
+benchmark scorer.  It reads persisted session JSON and artifact metadata only;
+it never constructs a provider, reads credentials or copies private transcript
+content into the report.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import re
+import subprocess
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
+from nlp_agents.team import (
+    TeamError,
+    _atomic_write_text,
+    _validate_state,
+    resolve_session_path,
+)
+
+REPORT_TITLE = "Mid-test Six-Task Report"
+EXPECTED_SCENARIOS = 3
+EXPECTED_TASKS = 6
+TEXT_SUFFIXES = frozenset({".md", ".txt"})
+TERMINAL_STATUSES = frozenset(
+    {"ACCEPTED", "REJECTED", "UNREVIEWED", "FAILED", "TIMEOUT", "BUDGET_EXHAUSTED"}
+)
+WAITING_STATUSES = frozenset({"RUNNING", "WAITING_HUMAN"})
+STATUSES = (
+    "ACCEPTED",
+    "REJECTED",
+    "UNREVIEWED",
+    "FAILED",
+    "TIMEOUT",
+    "BUDGET_EXHAUSTED",
+    "WAITING_HUMAN",
+    "RUNNING",
+    "NOT_RUN",
+)
+_ISO_KEYS = ("started_at", "finished_at", "created_at")
+_HASH_RE = re.compile(r"[0-9a-f]{64}\Z")
+
+
+class EvaluationError(ValueError):
+    """A rejected report input with a stable machine-readable code."""
+
+    def __init__(self, message: str, code: str = "evaluation_error"):
+        super().__init__(message)
+        self.code = code
+
+
+def _md(value: object) -> str:
+    """Escape a value for one Markdown table cell or list line."""
+    text = "" if value is None else str(value)
+    text = text.replace("\r", " ").replace("\n", " ")
+    text = text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    for character in ("\\", "`", "|", "[", "]", "*"):
+        text = text.replace(character, f"\\{character}")
+    return text
+
+
+def _parse_time(value: object) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed.astimezone(UTC)
+
+
+def _seconds(start: datetime | None, end: datetime | None) -> float | None:
+    if start is None or end is None:
+        return None
+    return round(max(0.0, (end - start).total_seconds()), 6)
+
+
+def _current_commit() -> tuple[str | None, str]:
+    root = Path(__file__).resolve().parents[2]
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        candidate = completed.stdout.strip()
+        if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", candidate):
+            return candidate, "git_rev_parse"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None, "unavailable"
+
+
+def _canonical_hash(value: object) -> str:
+    encoded = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode(
+        "utf-8"
+    )
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _scenario_payload(scenario: Scenario) -> dict:
+    return {
+        "scenario_id": scenario.scenario_id,
+        "roles": [
+            {"agent_id": role.agent_id, "role": role.role, "prompt": role.prompt}
+            for role in scenario.roles
+        ],
+        "tasks": [
+            {"task_id": task.task_id, "title": task.title, "text": task.text}
+            for task in scenario.tasks
+        ],
+    }
+
+
+def _scenario_fingerprint(scenario: Scenario) -> str:
+    return _canonical_hash(_scenario_payload(scenario))
+
+
+def _task_fingerprint(scenario: Scenario, task_id: str) -> str:
+    task = next(item for item in scenario.tasks if item.task_id == task_id)
+    return _canonical_hash(
+        {
+            "scenario_id": scenario.scenario_id,
+            "task_id": task.task_id,
+            "title": task.title,
+            "text": task.text,
+        }
+    )
+
+
+def _session_payload(state: dict) -> dict:
+    return {
+        "scenario_id": state["scenario"].get("scenario_id"),
+        "roles": [
+            {
+                "agent_id": role.get("agent_id"),
+                "role": role.get("role"),
+                "prompt": role.get("prompt"),
+            }
+            for role in state["scenario"].get("roles", [])
+        ],
+        "tasks": [
+            {
+                "task_id": task.get("task_id"),
+                "title": task.get("title"),
+                "text": task.get("text"),
+            }
+            for task in state["scenario"].get("tasks", [])
+        ],
+    }
+
+
+def _load_session(path: str | Path) -> tuple[Path, dict]:
+    resolved = resolve_session_path(path)
+    if resolved.is_symlink():
+        raise EvaluationError("Session path must not be a symlink", "symlink_escape")
+    try:
+        raw = resolved.read_text(encoding="utf-8")
+    except FileNotFoundError as exc:
+        raise EvaluationError(f"Session does not exist: {path}", "session_missing") from exc
+    except OSError as exc:
+        raise EvaluationError("Session could not be read", "session_unreadable") from exc
+    try:
+        state = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise EvaluationError("Session is not valid JSON", "invalid_state") from exc
+    try:
+        _validate_state(state)
+    except TeamError as exc:
+        raise EvaluationError(str(exc), exc.code) from exc
+    return resolved, state
+
+
+def _timeout_like(error: object) -> bool:
+    if not isinstance(error, dict):
+        return False
+    if str(error.get("code") or "").casefold() in {"timeout", "timed_out"}:
+        return True
+    text = f"{error.get('type', '')} {error.get('message', '')}".casefold()
+    return "timeout" in text or "timed out" in text
+
+
+def _event_for_task(state: dict, task_id: str, types: set[str]) -> dict | None:
+    matches = [
+        event
+        for event in state.get("event_log", [])
+        if event.get("task_id") == task_id and event.get("type") in types
+    ]
+    return matches[-1] if matches else None
+
+
+def _task_status(task: dict, verdict: str) -> str:
+    if task.get("delivered"):
+        if verdict == "accepted":
+            return "ACCEPTED"
+        if verdict == "rejected":
+            return "REJECTED"
+        return "UNREVIEWED"
+    status = task.get("status")
+    if status == "budget_exhausted":
+        return "BUDGET_EXHAUSTED"
+    if status == "failed":
+        return "TIMEOUT" if _timeout_like(task.get("error")) else "FAILED"
+    if status == "waiting_human":
+        return "WAITING_HUMAN"
+    if status == "running":
+        return "RUNNING"
+    return "NOT_RUN"
+
+
+def _human_waits(state: dict, generated: datetime) -> dict:
+    requests: dict[str, dict] = {}
+    replies: dict[str, dict] = {}
+    for event in state.get("event_log", []):
+        request_id = event.get("request_id")
+        if not isinstance(request_id, str):
+            continue
+        if event.get("type") in {"human_request", "approval_request"}:
+            requests[request_id] = event
+        elif event.get("type") == "human_reply":
+            replies[request_id] = event
+    per_task: dict[str, float] = {}
+    total = 0.0
+    ongoing = 0.0
+    for request_id, request in requests.items():
+        start = _parse_time(request.get("timestamp"))
+        reply = replies.get(request_id)
+        task_id = request.get("task_id")
+        if reply is not None:
+            duration = _seconds(start, _parse_time(reply.get("timestamp")))
+            if duration is not None:
+                total += duration
+                if isinstance(task_id, str):
+                    per_task[task_id] = per_task.get(task_id, 0.0) + duration
+        elif start is not None:
+            ongoing += max(0.0, (generated - start).total_seconds())
+    return {
+        "total_seconds": round(total, 6),
+        "ongoing_seconds": round(ongoing, 6),
+        "per_task": {key: round(value, 6) for key, value in per_task.items()},
+    }
+
+
+def _safe_workspace_path(agent_dir: Path, relative: object) -> Path | None:
+    if not isinstance(relative, str) or not relative or "\x00" in relative or "\\" in relative:
+        return None
+    if relative.startswith("/"):
+        return None
+    parts = relative.split("/")
+    if any(part in {"", ".", ".."} for part in parts):
+        return None
+    candidate = agent_dir.joinpath(*parts)
+    try:
+        resolved = candidate.resolve(strict=False)
+    except (OSError, RuntimeError):
+        return None
+    if not resolved.is_relative_to(agent_dir.resolve(strict=False)):
+        return None
+    return resolved
+
+
+def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]:
+    root = session_path.parent / state["workspace_root"]
+    manifest: dict[str, list[dict]] = {}
+    for agent_id in state["agents"]:
+        agent_dir = root / agent_id
+        entries: list[dict] = []
+        if agent_dir.is_dir() and not agent_dir.is_symlink():
+            try:
+                candidates = sorted(agent_dir.rglob("*"))
+            except OSError:
+                candidates = []
+            for candidate in candidates:
+                try:
+                    resolved = candidate.resolve(strict=True)
+                except (OSError, RuntimeError):
+                    continue
+                if (
+                    not resolved.is_file()
+                    or not resolved.is_relative_to(agent_dir.resolve(strict=False))
+                    or candidate.suffix.lower() not in TEXT_SUFFIXES
+                    or resolved.suffix.lower() not in TEXT_SUFFIXES
+                ):
+                    continue
+                try:
+                    data = resolved.read_bytes()
+                except OSError:
+                    continue
+                entries.append(
+                    {
+                        "path": candidate.relative_to(agent_dir).as_posix(),
+                        "format": "text",
+                        "size_bytes": len(data),
+                        "sha256": hashlib.sha256(data).hexdigest(),
+                        "exists": True,
+                        "hash_matches": True,
+                    }
+                )
+        for descriptor in state.get("exports", []):
+            if descriptor.get("agent_id") != agent_id:
+                continue
+            resolved = _safe_workspace_path(agent_dir, descriptor.get("path"))
+            actual = None
+            if resolved is not None and resolved.is_file() and resolved.suffix.lower() == ".html":
+                try:
+                    actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                except OSError:
+                    actual = None
+            recorded = descriptor.get("sha256")
+            entries.append(
+                {
+                    "path": descriptor.get("path"),
+                    "format": "html",
+                    "task_id": descriptor.get("task_id"),
+                    "source_path": descriptor.get("source_path"),
+                    "size_bytes": descriptor.get("size_bytes"),
+                    "sha256": recorded,
+                    "actual_sha256": actual,
+                    "exists": actual is not None,
+                    "hash_matches": isinstance(recorded, str)
+                    and actual is not None
+                    and actual == recorded,
+                }
+            )
+        manifest[agent_id] = entries
+    return manifest
+
+
+def _session_record(
+    path: Path,
+    state: dict,
+    scenario: Scenario,
+    generated: datetime,
+) -> dict:
+    usage = state["budget"].get("usage", {})
+    waits = _human_waits(state, generated)
+    return {
+        "path": str(path),
+        "session_id": state.get("session_id"),
+        "scenario_id": scenario.scenario_id,
+        "provider": state["provider"].get("name"),
+        "live": bool(state["provider"].get("live")),
+        "mode": "live" if state["provider"].get("live") else "offline",
+        "model_label": (
+            state["provider"].get("model")
+            if isinstance(state["provider"].get("model"), str)
+            and state["provider"].get("model").strip()
+            else None
+        ),
+        "historical_code": state.get("code") if isinstance(state.get("code"), dict) else {},
+        "scenario_fingerprint": _scenario_fingerprint(scenario),
+        "session_scenario_fingerprint": _canonical_hash(_session_payload(state)),
+        "requests_used": state["budget"].get("requests_used"),
+        "max_requests": state["budget"].get("max_requests"),
+        "steps_used": state["budget"].get("steps_used"),
+        "max_steps": state["budget"].get("max_steps"),
+        "usage": {
+            key: usage.get(key) if isinstance(usage.get(key), int) else None
+            for key in ("prompt_tokens", "completion_tokens", "total_tokens")
+        }
+        | {"unknown_calls": usage.get("unknown_calls", 0)},
+        "active_seconds": state["timing"].get("active_seconds"),
+        "human_wait_seconds": waits["total_seconds"],
+        "ongoing_human_wait_seconds": waits["ongoing_seconds"],
+        "event_count": len(state.get("event_log", [])),
+        "dialogue_messages": sum(
+            len(agent.get("messages", [])) for agent in state["agents"].values()
+        ),
+        "agent_message_counts": {
+            agent_id: len(agent.get("messages", [])) for agent_id, agent in state["agents"].items()
+        },
+        "artifacts": _artifact_manifest(state, path),
+        "waits": waits,
+        "state": state,
+    }
+
+
+def _task_metric(
+    scenario: Scenario,
+    task_id: str,
+    session: dict | None,
+    generated: datetime,
+) -> dict:
+    fingerprint = _task_fingerprint(scenario, task_id)
+    base = {
+        "scenario_id": scenario.scenario_id,
+        "task_id": task_id,
+        "source_fingerprint": fingerprint,
+        "status": "NOT_RUN",
+        "delivered": False,
+        "verdict": "unreviewed",
+        "session_id": None,
+        "session_path": None,
+        "started_at": None,
+        "terminal_at": None,
+        "wall_seconds": None,
+        "ongoing": False,
+        "active_seconds": None,
+        "active_time": "unavailable",
+        "human_wait_seconds": None,
+        "human_wait_ongoing_seconds": None,
+        "evidence": None,
+        "failure": None,
+    }
+    if session is None:
+        return base
+    state = session["state"]
+    task = state["tasks"].get(task_id)
+    if task is None:
+        return base
+    acceptance = state["acceptance"].get(task_id, {})
+    verdict = acceptance.get("verdict", "unreviewed")
+    status = _task_status(task, verdict)
+    if status == "NOT_RUN":
+        return base
+
+    start = _parse_time(task.get("started_at"))
+    if start is None:
+        started = _event_for_task(state, task_id, {"task_started"})
+        start = _parse_time(started.get("timestamp")) if started else None
+    terminal = _parse_time(task.get("finished_at"))
+    if terminal is None and status in {
+        "FAILED",
+        "TIMEOUT",
+        "BUDGET_EXHAUSTED",
+    }:
+        event_types = {"provider_error", "budget_exhausted"}
+        event = _event_for_task(state, task_id, event_types)
+        if event is not None:
+            terminal = _parse_time(event.get("timestamp"))
+        if terminal is None and isinstance(task.get("error"), dict):
+            terminal = _parse_time(task["error"].get("at"))
+    if terminal is None and status == "UNREVIEWED":
+        event = _event_for_task(state, task_id, {"finish_task"})
+        if event is not None:
+            terminal = _parse_time(event.get("timestamp"))
+
+    wall = _seconds(start, terminal)
+    ongoing = status in WAITING_STATUSES
+    if ongoing:
+        wall = _seconds(start, generated)
+    metric = base | {
+        "status": status,
+        "delivered": bool(task.get("delivered")),
+        "verdict": verdict,
+        "session_id": session["session_id"],
+        "session_path": session["path"],
+        "started_at": task.get("started_at")
+        or (_event_for_task(state, task_id, {"task_started"}) or {}).get("timestamp"),
+        "terminal_at": (
+            task.get("finished_at")
+            if task.get("finished_at")
+            else (
+                terminal.isoformat()
+                if terminal is not None and status in TERMINAL_STATUSES
+                else None
+            )
+        ),
+        "wall_seconds": wall,
+        "ongoing": ongoing,
+        "human_wait_seconds": session["waits"]["per_task"].get(task_id),
+        "human_wait_ongoing_seconds": (
+            session["ongoing_human_wait_seconds"] if status == "WAITING_HUMAN" else None
+        ),
+        "evidence": acceptance.get("evidence") or acceptance.get("reason"),
+        "failure": task.get("error"),
+    }
+    return metric
+
+
+def _snapshot_matches(scenario: Scenario, state: dict) -> bool:
+    return _scenario_payload(scenario) == _session_payload(state)
+
+
+def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = None) -> dict:
+    """Evaluate saved sessions against the external scenario definitions."""
+    scenarios = discover_scenarios(scenario_dir)
+    if len(scenarios) != EXPECTED_SCENARIOS or sum(len(item.tasks) for item in scenarios) != (
+        EXPECTED_TASKS
+    ):
+        raise EvaluationError(
+            "Expected exactly three scenarios with two tasks each", "unexpected_scenarios"
+        )
+    expected = {scenario.scenario_id: scenario for scenario in scenarios}
+    generated = datetime.now(UTC)
+    sessions: dict[str, dict] = {}
+    for raw_path in session_paths or []:
+        path, state = _load_session(raw_path)
+        scenario_id = state["scenario"].get("scenario_id")
+        if not isinstance(scenario_id, str) or scenario_id not in expected:
+            raise EvaluationError(
+                f"Session has an unknown scenario id: {raw_path}", "unknown_scenario"
+            )
+        if scenario_id in sessions:
+            raise EvaluationError(
+                f"Duplicate session for scenario {scenario_id}", "duplicate_scenario"
+            )
+        scenario = expected[scenario_id]
+        if not _snapshot_matches(scenario, state):
+            raise EvaluationError(
+                f"Session {raw_path} does not match the external scenario source",
+                "scenario_mismatch",
+            )
+        sessions[scenario_id] = _session_record(path, state, scenario, generated)
+
+    metrics = [
+        _task_metric(scenario, task.task_id, sessions.get(scenario.scenario_id), generated)
+        for scenario in scenarios
+        for task in scenario.tasks
+    ]
+    counts = {status: sum(item["status"] == status for item in metrics) for status in STATUSES}
+    accepted = counts["ACCEPTED"]
+    evaluated = sum(item["status"] != "NOT_RUN" for item in metrics)
+    rates = {
+        "accepted": accepted,
+        "denominator": EXPECTED_TASKS,
+        "completion": accepted / EXPECTED_TASKS,
+        "evaluated_denominator": evaluated,
+        "evaluated_only": (accepted / evaluated) if evaluated else None,
+    }
+
+    aggregate_usage: dict[str, Any] = {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "total_tokens": None,
+        "unknown_calls": 0,
+    }
+    aggregate = {
+        "sessions": len(sessions),
+        "requests_used": 0,
+        "max_requests": 0,
+        "steps_used": 0,
+        "max_steps": 0,
+        "human_wait_seconds": 0.0,
+        "ongoing_human_wait_seconds": 0.0,
+        "usage": aggregate_usage,
+    }
+    for session in sessions.values():
+        aggregate["requests_used"] += int(session["requests_used"] or 0)
+        aggregate["max_requests"] += int(session["max_requests"] or 0)
+        aggregate["steps_used"] += int(session["steps_used"] or 0)
+        aggregate["max_steps"] += int(session["max_steps"] or 0)
+        aggregate["human_wait_seconds"] = round(
+            aggregate["human_wait_seconds"] + float(session["human_wait_seconds"]), 6
+        )
+        aggregate["ongoing_human_wait_seconds"] = round(
+            aggregate["ongoing_human_wait_seconds"] + float(session["ongoing_human_wait_seconds"]),
+            6,
+        )
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = session["usage"].get(key)
+            if value is None:
+                aggregate_usage[key] = None
+            elif aggregate_usage[key] is not None:
+                aggregate_usage[key] += int(value)
+        aggregate_usage["unknown_calls"] += int(session["usage"].get("unknown_calls") or 0)
+
+    report_commit, report_commit_source = _current_commit()
+    scenario_rows = []
+    for scenario in scenarios:
+        scenario_sessions = [sessions.get(scenario.scenario_id)]
+        scenario_rows.append(
+            {
+                "scenario_id": scenario.scenario_id,
+                "title": scenario.title,
+                "source_name": scenario.source_name,
+                "source_fingerprint": _scenario_fingerprint(scenario),
+                "session": scenario_sessions[0],
+                "tasks": [item for item in metrics if item["scenario_id"] == scenario.scenario_id],
+            }
+        )
+    return {
+        "title": REPORT_TITLE,
+        "generated_at": generated.isoformat(),
+        "scenario_dir": str(Path(scenario_dir).expanduser().resolve(strict=False)),
+        "report_code": {"commit": report_commit, "source": report_commit_source},
+        "scenarios": scenario_rows,
+        "tasks": metrics,
+        "counts": counts,
+        "rates": rates,
+        "usage": aggregate_usage,
+        "aggregate": aggregate,
+        "subtask_acceptance_rate": {
+            "status": "unavailable",
+            "reason": "Only delegation events exist; no subtask acceptance definition.",
+        },
+        "official_quality_benchmark": False,
+    }
+
+
+def _artifact_lines(session: dict | None) -> list[str]:
+    if session is None:
+        return ["- No session supplied for this scenario."]
+    lines = []
+    for agent_id, entries in session["artifacts"].items():
+        text_entries = [entry for entry in entries if entry.get("format") == "text"]
+        html_entries = [entry for entry in entries if entry.get("format") == "html"]
+        lines.append(
+            f"- `{_md(agent_id)}`: text files={len(text_entries)}; HTML exports={len(html_entries)}"
+        )
+        for entry in html_entries:
+            lines.append(
+                f"  - HTML `{_md(entry.get('path'))}` task `{_md(entry.get('task_id'))}` "
+                f"sha256 `{_md(entry.get('sha256'))}` exists={entry.get('exists')} "
+                f"hash_matches={entry.get('hash_matches')}"
+            )
+    return lines
+
+
+def render_markdown(report: dict) -> str:
+    """Render the report as Markdown without private dialogue content."""
+    rates = report["rates"]
+    counts = report["counts"]
+    aggregate = report["aggregate"]
+    lines = [
+        f"# {REPORT_TITLE}",
+        "",
+        f"Generated: `{report['generated_at']}`",
+        f"External scenario directory: `{_md(report['scenario_dir'])}` (read-only).",
+        (
+            f"Report code: `{_md(report['report_code']['commit'] or 'unavailable')}` "
+            f"({report['report_code']['source']}) — this is the current report checkout, "
+            "not necessarily the code used for a historical session."
+        ),
+        "",
+        (
+            "**This is a local harness report, not an official quality benchmark or model "
+            "capability claim.**"
+        ),
+        "",
+        "## Rates",
+        "",
+        (
+            f"- Completion rate (accepted / {rates['denominator']}): "
+            f"**{rates['accepted']} / {rates['denominator']}** "
+            f"({rates['completion'] * 100:.1f}%)"
+        ),
+    ]
+    if rates["evaluated_only"] is None:
+        lines.append(
+            "- Evaluated-only rate (accepted / evaluated tasks): "
+            "**n/a** (0 evaluated; exact denominator 0)"
+        )
+    else:
+        lines.append(
+            f"- Evaluated-only rate (accepted / evaluated tasks): "
+            f"**{rates['accepted']} / {rates['evaluated_denominator']}** "
+            f"({rates['evaluated_only'] * 100:.1f}%)"
+        )
+    lines.extend(
+        [
+            (
+                "  Evaluated tasks are tasks with a session and a recorded run status other "
+                "than NOT_RUN. Missing tasks are never removed from the accepted/6 rate."
+            ),
+            (
+                f"- Subtask acceptance rate: **unavailable** — "
+                f"{_md(report['subtask_acceptance_rate']['reason'])}"
+            ),
+            "",
+            "## Status counts",
+            "",
+            "| Status | Count |",
+            "| --- | --- |",
+        ]
+    )
+    for status in STATUSES:
+        lines.append(f"| {status} | {counts[status]} |")
+    lines.extend(
+        [
+            "",
+            "## Task results",
+            "",
+            (
+                "| Scenario | Task | Status | Delivered | Verdict | Wall (s) | "
+                "Human wait (s) | Source fingerprint |"
+            ),
+            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+        ]
+    )
+    for task in report["tasks"]:
+        wall = "unavailable" if task["wall_seconds"] is None else f"{task['wall_seconds']:.6f}"
+        if task["ongoing"] and task["wall_seconds"] is not None:
+            wall = f"{wall} (ongoing)"
+        wait = (
+            "unavailable"
+            if task["human_wait_seconds"] is None
+            else f"{task['human_wait_seconds']:.6f}"
+        )
+        if task["human_wait_ongoing_seconds"]:
+            wait = f"{wait}; ongoing {task['human_wait_ongoing_seconds']:.6f}"
+        lines.append(
+            f"| {_md(task['scenario_id'])} | {_md(task['task_id'])} | "
+            f"**{task['status']}** | {task['delivered']} | {_md(task['verdict'])} | "
+            f"{wall} | {wait} | `{task['source_fingerprint']}` |"
+        )
+
+    lines.extend(["", "## Scenario details", ""])
+    for scenario in report["scenarios"]:
+        session = scenario["session"]
+        lines.extend(
+            [
+                f"### `{_md(scenario['scenario_id'])}`",
+                "",
+                f"- Title: {_md(scenario['title'])}",
+                f"- Source folder: `{_md(scenario['source_name'])}`",
+                f"- Source fingerprint: `{scenario['source_fingerprint']}`",
+            ]
+        )
+        if session is None:
+            lines.append("- Session: not supplied (all tasks NOT_RUN).")
+        else:
+            historical = session.get("historical_code") or {}
+            model_label = session["model_label"] or "unavailable (not recorded)"
+            lines.extend(
+                [
+                    f"- Session path: `{_md(session['path'])}`",
+                    f"- Session id: `{_md(session['session_id'])}`",
+                    f"- Provider: `{_md(session['provider'])}` ({session['mode']})",
+                    f"- Model label: {_md(model_label)}",
+                    (
+                        f"- Historical run code: "
+                        f"`{_md(historical.get('commit') or 'unavailable')}` "
+                        f"({_md(historical.get('source') or 'unavailable')})"
+                    ),
+                    (
+                        f"- Requests: {session['requests_used']} / {session['max_requests']}; "
+                        f"steps: {session['steps_used']} / {session['max_steps']}; "
+                        f"events: {session['event_count']}; dialogue messages: "
+                        f"{session['dialogue_messages']}"
+                    ),
+                    (
+                        f"- Session active step time: "
+                        f"{float(session['active_seconds'] or 0.0):.6f} s "
+                        "(no per-task active time is invented from this total)"
+                    ),
+                    (
+                        f"- Human wait: {float(session['human_wait_seconds']):.6f} s; "
+                        f"ongoing: {float(session['ongoing_human_wait_seconds']):.6f} s"
+                    ),
+                    (
+                        f"- Usage: prompt={_usage(session['usage']['prompt_tokens'])}, "
+                        f"completion={_usage(session['usage']['completion_tokens'])}, "
+                        f"total={_usage(session['usage']['total_tokens'])}, "
+                        f"unknown_calls={session['usage']['unknown_calls']}"
+                    ),
+                ]
+            )
+        lines.extend(["", "Artifacts:", ""])
+        lines.extend(_artifact_lines(session))
+        lines.extend(["", "Tasks:", ""])
+        for task in scenario["tasks"]:
+            wall_text = (
+                "unavailable" if task["wall_seconds"] is None else f"{task['wall_seconds']:.6f}"
+            )
+            lines.append(
+                f"- Task `{_md(task['task_id'])}`: **{task['status']}**; "
+                f"delivered={task['delivered']}; verdict={_md(task['verdict'])}; "
+                f"started={_md(task['started_at'] or 'unavailable')}; "
+                f"terminal={_md(task['terminal_at'] or 'unavailable')}; "
+                f"wall={wall_text} s"
+            )
+            if task["ongoing"]:
+                lines.append(
+                    "  Ongoing wall time is measured to report generation, not a terminal event."
+                )
+            if task["evidence"]:
+                lines.append(f"  Acceptance evidence: {_md(task['evidence'])}")
+            if task["failure"]:
+                failure = task["failure"]
+                lines.append(
+                    f"  Failure: type={_md(failure.get('type'))} "
+                    f"code={_md(failure.get('code'))} phase={_md(failure.get('phase'))} "
+                    f"message={_md(failure.get('message'))}"
+                )
+        lines.append("")
+
+    lines.extend(
+        [
+            "## Aggregate metrics",
+            "",
+            (
+                f"- Unique sessions: {aggregate['sessions']}; requests: "
+                f"{aggregate['requests_used']} / {aggregate['max_requests']}; steps: "
+                f"{aggregate['steps_used']} / {aggregate['max_steps']}"
+            ),
+            (
+                f"- Unique-session human wait: "
+                f"{float(aggregate['human_wait_seconds']):.6f} s; ongoing: "
+                f"{float(aggregate['ongoing_human_wait_seconds']):.6f} s "
+                "(each session is counted once even when it ran two tasks)"
+            ),
+            (
+                f"- Usage across unique sessions: "
+                f"prompt={_usage(report['usage']['prompt_tokens'])}, "
+                f"completion={_usage(report['usage']['completion_tokens'])}, "
+                f"total={_usage(report['usage']['total_tokens'])}, "
+                f"unknown_calls={report['usage']['unknown_calls']} "
+                "(unknown stays unknown rather than becoming zero)"
+            ),
+            "",
+            "## Metric definitions and limitations",
+            "",
+            "- Accepted status comes only from an explicit human `accept-task` verdict.",
+            "- Delivered but not reviewed is UNREVIEWED; `finish_task` never becomes success.",
+            "- Missing sessions or never-started tasks are NOT_RUN, not failures.",
+            "- Per-task active time is unavailable because only a session-level timer exists.",
+            "- Human wait uses actual request/reply event timestamps; ongoing waits are separate.",
+            "- Artifact paths are relative workspace paths; only hashes/existence are reported.",
+            "- Private dialogue content is not included by default.",
+            "- These are local harness verdicts, not official course scores.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _usage(value: object) -> str:
+    if value is None:
+        return "unknown"
+    return str(value)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="nlp-evaluate",
+        description="Build a six-task mid-test Markdown report from external scenarios",
+    )
+    parser.add_argument("--scenario-dir", required=True)
+    parser.add_argument(
+        "--session",
+        action="append",
+        default=[],
+        help="Saved team session JSON or directory; repeat for more scenarios",
+    )
+    parser.add_argument("--output", default=None, help="Write Markdown here; default stdout")
+    args = parser.parse_args(argv)
+    try:
+        report = evaluate(args.scenario_dir, args.session)
+        text = render_markdown(report)
+        if args.output:
+            target = Path(args.output).expanduser()
+            if target.is_symlink():
+                raise EvaluationError("Report output must not be a symlink", "symlink_escape")
+            _atomic_write_text(target.resolve(strict=False), text)
+        else:
+            print(text)
+        return 0
+    except (EvaluationError, ScenarioError, TeamError, OSError, ValueError) as exc:
+        print(
+            json.dumps(
+                {
+                    "status": "error",
+                    "error_type": type(exc).__name__,
+                    "code": getattr(exc, "code", None),
+                    "error": str(exc),
+                },
+                ensure_ascii=False,
+            ),
+            file=sys.stderr,
+        )
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
+
+
+__all__ = [
+    "EXPECTED_SCENARIOS",
+    "EXPECTED_TASKS",
+    "STATUSES",
+    "EvaluationError",
+    "evaluate",
+    "main",
+    "render_markdown",
+]

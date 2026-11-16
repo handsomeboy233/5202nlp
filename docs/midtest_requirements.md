@@ -83,25 +83,82 @@ table, the scheduler queue is filled by actual `delegate_task` calls.
 - `memory revoke` stops future retrieval. There are no vectors, new model calls,
   benchmark answer caches or hardcoded task semantics.
 
-## HTML slide exception and remaining policy
+## Task-scoped HTML slides and six-task report
 
-The final-project text-only rule (`.md`/`.txt`) remains in force for all current
-generic file tools. Scenario 3 Task 2 explicitly asks for HTML slides. That is a
-single pending exception for a future **task-scoped HTML exporter**: only that
-exporter may produce a self-contained `.html` artifact when a future task
-requests HTML slides. This milestone does not implement it, and the generic
-`read_text`/`write_text` tools must not silently accept `.html`.
+The final-project text-only rule (`.md`/`.txt`) remains in force for all generic
+file tools. Scenario 3 Task 2 explicitly asks for HTML slides, so the runtime has
+one narrow task-scoped exception:
+
+- `nlp-team init --allow-html-task <task-id>` is repeatable and defaults to an
+  empty list. Unknown or duplicate task ids are rejected; old sessions load with
+  an empty list.
+- The model sees `render_html_slides(source_path, output_path, title)` only while
+  an explicitly enabled task is the active task. There is no scenario-id trigger
+  and no generic `.html` extension bypass. A tool call made while disabled is
+  rejected with `html_not_allowed`.
+- `nlp-team render-slides --session --agent-id --task-id --source --output
+  --title` is the explicit human/admin path through the same per-task gate. It
+  loads no provider and sends no model request.
+- `slides.py` reads a bounded `.md`/`.txt` source from the owning agent
+  workspace, splits only on explicit `---` lines, and renders simple headings,
+  bullets and paragraphs with the standard library. Source and title text is
+  HTML-escaped; there is no raw HTML, external asset/library, or remote fetch.
+  The output is one standalone `.html` with fixed inline CSS/JS: left/right
+  keyboard navigation, visible Previous/Next buttons, a slide counter, and a
+  no-JavaScript fallback that shows every slide.
+- Source size, slide count and output size are bounded. Source/output absolute
+  paths, traversal, hidden paths, symlink escapes and wrong suffixes are
+  rejected. Output must be a regular `.html` file inside that agent workspace;
+  it is not added to the generic Workspace accepted suffixes, so `list_files`
+  still returns only `.md`/`.txt`.
+- Successful export metadata records path, SHA-256, bytes, slide count, task id
+  and agent id. Success is returned only after the actual file is re-read and its
+  size/hash match. Export descriptors are persisted and appear in the artifact
+  manifest with `exists`/`hash_matches`; the generic file tools remain text-only.
+- Empty/non-content sources do not produce a completed HTML artifact. There is
+  no PDF/PPT support. Tests check generated structure, escaping and hashes
+  offline; no browser automation or visual browser QA is claimed.
+
+`evaluation.py` / `nlp-evaluate` builds a Markdown report from the external
+`--scenario-dir` plus repeated `--session` paths (and optional `--output`). It
+uses the scenario loader as the expected 3-scenario/6-task definition and matches
+sessions by stable scenario id. Unknown or duplicate scenario sessions, and
+sessions whose role prompts/task text disagree with the external source, are
+rejected rather than mixed. The report never constructs a provider, reads
+credentials or spends API budget.
+
+Statuses are explicit: missing session/task = `NOT_RUN`; delivered without a
+human verdict = `UNREVIEWED`; `accept-task` = `ACCEPTED`; `reject-task` =
+`REJECTED`; provider/other errors = `FAILED`; timeout = `TIMEOUT`; exhausted
+request/step budget = `BUDGET_EXHAUSTED`. The primary completion rate is
+accepted/6. A separate accepted/evaluated rate uses an explicit denominator of
+tasks with a recorded non-NOT_RUN run. Missing tasks are never removed from the
+accepted/6 denominator and `finish_task` never implies success.
+
+Metrics include scenario/task source fingerprints, session path/id, provider
+offline/live, an available model label from persisted metadata (never read from
+the environment by the reporter), historical code commit recorded at init and
+the current report code commit as distinct values, per-task started/terminal
+timestamps and wall time to the actual delivery/error event, ongoing
+`waiting_human` wall time, human wait computed from actual request/reply events,
+ongoing waits separately, session-level usage with unknown left unknown, event
+and dialogue counts, artifact path/hash/existence for text and authorized HTML,
+acceptance evidence and failures. Per-task active time is marked unavailable
+rather than dividing the session total. A two-task session is counted once at
+the session level. Private transcript content is not included by default; the
+explicit existing `nlp-team export` remains the full-dialogue admin action.
+Subtask acceptance rate is marked unavailable because only delegation events
+exist and no subtask acceptance definition has been agreed. The report states
+that it is not an official quality benchmark or course score.
 
 ## Still missing after this milestone
 
-- Internet search/data-retrieval tools and any Git version-control tool.
 - Memory ablation/official-task evaluation; the private memory mechanism is
   tested offline, but no verified self-improvement claim is made.
-- Task-scoped HTML slide exporter for the one explicit HTML exception.
-- Batch evaluation, official scoring/completion-rate reporting and final report.
 - Telegram/Slack/Gradio UI; only CLI is provided.
 - Validated live-model multi-agent behaviour and any official performance result.
   Offline scripted tests only prove the harness and persistence plumbing.
+- PDF/PPT export and browser visual QA for slide decks.
 
 ## Exact commands
 
@@ -123,6 +180,13 @@ uv run nlp-team init \
   --scenario scenario_1_software_engineering \
   --session runs/midtest/software/session.json \
   --provider school
+
+# Scenario 3 Task 2 is the explicit HTML exception. Enable only task 2.
+uv run nlp-team init \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --scenario scenario_3_securities_fund \
+  --session runs/midtest/fund/session.json \
+  --provider school --allow-html-task 2
 uv run nlp-team start-task --session runs/midtest/software/session.json --task 1
 uv run nlp-team run --session runs/midtest/software/session.json --allow-live
 uv run nlp-team status --session runs/midtest/software/session.json
@@ -138,6 +202,20 @@ uv run nlp-team memory revoke --session runs/midtest/software/session.json \
 uv run nlp-team export \
   --session runs/midtest/software/session.json \
   --output runs/midtest/software/export.md
+
+# Human/admin slide render through the same per-task gate; no provider request.
+uv run nlp-team render-slides \
+  --session runs/midtest/fund/session.json \
+  --agent-id marketing --task-id 2 \
+  --source slides.md --output task2-slides.html --title 'Semiconductor Industry'
+
+# Six-task report from external scenarios and saved sessions.
+uv run nlp-evaluate \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --session runs/midtest/software/session.json \
+  --session runs/midtest/news/session.json \
+  --session runs/midtest/fund/session.json \
+  --output runs/midtest/report.md
 ```
 
 `--allow-live` is required on every `step`/`run` process for a live provider.
@@ -153,6 +231,9 @@ uv run ruff format .
 uv run ruff check .
 uv run pytest -q
 uv run pytest -q tests/test_team_smoke.py
+uv run pytest -q tests/test_slides.py tests/test_evaluation.py
+uv run nlp-evaluate \
+  --scenario-dir /path/to/course-project-materials/mid-test
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ```
 

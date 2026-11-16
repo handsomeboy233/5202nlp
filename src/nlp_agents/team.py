@@ -15,6 +15,7 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import time
 import uuid
 from collections.abc import Callable
@@ -36,6 +37,12 @@ from nlp_agents.git_service import (
 from nlp_agents.providers import CallBudget, ProviderError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.scenario import load_scenario
+from nlp_agents.slides import (
+    HTML_SLIDES_TOOL,
+    SlidesError,
+    render_slides,
+    slides_tool_definition,
+)
 from nlp_agents.tools import execute_tool, tool_definitions
 from nlp_agents.web_research import (
     DEFAULT_DNS_MODE as DEFAULT_WEB_DNS_MODE,
@@ -120,6 +127,7 @@ _SERVICE_CONFIG_DEFAULTS: dict[str, object] = {
     "git_max_file_bytes": DEFAULT_GIT_MAX_FILE_BYTES,
     "git_max_files": DEFAULT_GIT_MAX_FILES,
     "git_max_total_bytes": DEFAULT_GIT_MAX_TOTAL_BYTES,
+    "html_tasks": [],
 }
 
 
@@ -141,6 +149,31 @@ SandboxFactory = Callable[[Workspace], Any]
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _recorded_code_metadata() -> dict:
+    """Capture local code provenance without network or credential access."""
+    root = Path(__file__).resolve().parents[2]
+    commit = None
+    try:
+        completed = subprocess.run(
+            ["git", "rev-parse", "HEAD"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            timeout=2,
+            check=False,
+        )
+        candidate = completed.stdout.strip()
+        if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", candidate):
+            commit = candidate
+    except (OSError, subprocess.SubprocessError):
+        commit = None
+    return {
+        "commit": commit,
+        "source": "git_rev_parse" if commit else "unavailable",
+        "recorded_at": _now(),
+    }
 
 
 def _unreviewed() -> dict:
@@ -331,17 +364,21 @@ def team_tool_definitions(
     *,
     web_enabled: bool = False,
     git_enabled: bool = False,
+    html_enabled: bool = False,
 ) -> list[dict]:
     """Inject collaboration tools alongside the existing file tools.
 
     Web and Git service tools are present only when the corresponding persisted
-    service is enabled (or explicitly enabled for this process).
+    service is enabled (or explicitly enabled for this process).  The HTML slide
+    tool is present only for an explicitly enabled active task.
     """
     definitions = [*tool_definitions(sandbox), *_collab_tool_definitions()]
     if web_enabled:
         definitions.extend(web_tool_definitions())
     if git_enabled:
         definitions.extend(git_tool_definitions())
+    if html_enabled:
+        definitions.append(slides_tool_definition())
     return definitions
 
 
@@ -435,6 +472,10 @@ def _validate_state(state: object) -> dict:
             state["config"].setdefault(key, copy.deepcopy(value))
     if "acceptance" not in state:
         state["acceptance"] = {}
+    if "exports" not in state:
+        state["exports"] = []
+    if "code" not in state:
+        state["code"] = {"commit": None, "source": "unavailable", "recorded_at": None}
     for key in (
         "acceptance",
         "session_id",
@@ -453,6 +494,8 @@ def _validate_state(state: object) -> dict:
         "counters",
         "timing",
         "workspace_root",
+        "exports",
+        "code",
     ):
         if key not in state:
             raise TeamError(f"Session state is missing {key!r}", "invalid_state")
@@ -567,6 +610,7 @@ def _validate_state(state: object) -> dict:
         "git_max_file_bytes",
         "git_max_files",
         "git_max_total_bytes",
+        "html_tasks",
     ):
         if key not in config:
             raise TeamError(f"Config is missing {key}", "invalid_state")
@@ -598,6 +642,42 @@ def _validate_state(state: object) -> dict:
         validate_branch(config["git_branch"])
     except GitServiceError as exc:
         raise TeamError(f"Invalid Git service config: {exc}", "invalid_state") from exc
+    html_tasks = config["html_tasks"]
+    if not isinstance(html_tasks, list) or not all(isinstance(item, str) for item in html_tasks):
+        raise TeamError("html_tasks must be a list of task ids", "invalid_state")
+    if len(set(html_tasks)) != len(html_tasks) or set(html_tasks) - set(task_ids):
+        raise TeamError("html_tasks contains unknown or duplicate task ids", "invalid_state")
+
+    code = state["code"]
+    if not isinstance(code, dict):
+        raise TeamError("Code metadata is invalid", "invalid_state")
+    if code.get("commit") is not None and not isinstance(code.get("commit"), str):
+        raise TeamError("Code commit metadata is invalid", "invalid_state")
+    exports = state["exports"]
+    if not isinstance(exports, list):
+        raise TeamError("Exports table must be a list", "invalid_state")
+    seen_exports: set[tuple[str, str, str]] = set()
+    for entry in exports:
+        if not isinstance(entry, dict):
+            raise TeamError("Export descriptor must be an object", "invalid_state")
+        if entry.get("agent_id") not in role_ids or entry.get("task_id") not in task_ids:
+            raise TeamError("Export descriptor has an unknown agent or task", "invalid_state")
+        for key in ("path", "source_path", "sha256", "title"):
+            if not isinstance(entry.get(key), str):
+                raise TeamError("Export descriptor is incomplete", "invalid_state")
+        if not re.fullmatch(r"[0-9a-f]{64}", entry["sha256"]):
+            raise TeamError("Export descriptor hash is invalid", "invalid_state")
+        for key in ("size_bytes", "slides"):
+            if (
+                not isinstance(entry.get(key), int)
+                or isinstance(entry.get(key), bool)
+                or entry[key] < 0
+            ):
+                raise TeamError("Export descriptor size is invalid", "invalid_state")
+        identity = (entry["agent_id"], entry["task_id"], entry["path"])
+        if identity in seen_exports:
+            raise TeamError("Duplicate export descriptor", "invalid_state")
+        seen_exports.add(identity)
 
     budget = state["budget"]
     if not isinstance(budget, dict):
@@ -834,6 +914,7 @@ class TeamRuntime:
         git_max_file_bytes: int = DEFAULT_GIT_MAX_FILE_BYTES,
         git_max_files: int = DEFAULT_GIT_MAX_FILES,
         git_max_total_bytes: int = DEFAULT_GIT_MAX_TOTAL_BYTES,
+        allow_html_tasks: list[str] | None = None,
         force: bool = False,
     ) -> TeamRuntime:
         _positive_int("max_requests", max_requests)
@@ -867,6 +948,17 @@ class TeamRuntime:
         ):
             raise TeamError("provider name is invalid", "invalid_config")
         scenario = load_scenario(scenario_dir, scenario_id)
+        known_task_ids = {task.task_id for task in scenario.tasks}
+        html_tasks: list[str] = []
+        raw_html_tasks = [] if allow_html_tasks is None else allow_html_tasks
+        if not isinstance(raw_html_tasks, list):
+            raise TeamError("allow_html_tasks must be a list of task ids", "invalid_config")
+        for task_id in raw_html_tasks:
+            if not isinstance(task_id, str) or task_id not in known_task_ids:
+                raise TeamError(f"Unknown HTML-enabled task id: {task_id}", "unknown_task")
+            if task_id in html_tasks:
+                raise TeamError(f"Duplicate HTML-enabled task id: {task_id}", "invalid_config")
+            html_tasks.append(task_id)
         path = resolve_session_path(session_path)
         if path.exists() and not force:
             raise TeamError("Session already exists; use force to replace it", "session_exists")
@@ -903,7 +995,10 @@ class TeamRuntime:
                 "git_max_file_bytes": git_max_file_bytes,
                 "git_max_files": git_max_files,
                 "git_max_total_bytes": git_max_total_bytes,
+                "html_tasks": html_tasks,
             },
+            "code": _recorded_code_metadata(),
+            "exports": [],
             "budget": {
                 "max_requests": max_requests,
                 "max_steps": max_steps,
@@ -1618,6 +1713,83 @@ class TeamRuntime:
         except (OSError, TypeError, ValueError) as exc:
             return {"error": str(exc), "code": "git_error"}
 
+    def export_slides(
+        self,
+        agent_id: str,
+        task_id: str,
+        source_path: str,
+        output_path: str,
+        title: str,
+    ) -> dict:
+        """Render and persist one task-scoped HTML slide export descriptor."""
+        task_id = str(task_id)
+        if agent_id not in self.state["agents"]:
+            raise TeamError(f"Unknown agent: {agent_id}", "unknown_agent")
+        if task_id not in self.state["tasks"]:
+            raise TeamError(f"Unknown task: {task_id}", "unknown_task")
+        if task_id not in self.state["config"].get("html_tasks", []):
+            raise TeamError(
+                "Task was not explicitly enabled for HTML slide export", "html_not_allowed"
+            )
+        try:
+            result = render_slides(
+                self.workspaces[agent_id],
+                source_path,
+                output_path,
+                title,
+                task_id=task_id,
+                agent_id=agent_id,
+            )
+        except SlidesError as exc:
+            raise TeamError(str(exc), exc.code) from exc
+        descriptor = {
+            "agent_id": agent_id,
+            "task_id": task_id,
+            "path": result["path"],
+            "source_path": result["source_path"],
+            "title": result["title"],
+            "size_bytes": result["size_bytes"],
+            "sha256": result["sha256"],
+            "slides": result["slides"],
+            "created_at": _now(),
+        }
+        self.state["exports"] = [
+            entry
+            for entry in self.state["exports"]
+            if not (
+                entry["agent_id"] == agent_id
+                and entry["task_id"] == task_id
+                and entry["path"] == result["path"]
+            )
+        ]
+        self.state["exports"].append(descriptor)
+        self._event(
+            "html_slides_exported",
+            sender=agent_id,
+            recipients=[agent_id],
+            status="ok",
+            task_id=task_id,
+            path=result["path"],
+            size_bytes=result["size_bytes"],
+            sha256=result["sha256"],
+            slides=result["slides"],
+            private=True,
+        )
+        self._save()
+        return result
+
+    def _handle_render_slides(self, agent_id: str, task_id: str, args: dict) -> dict:
+        try:
+            return self.export_slides(
+                agent_id,
+                task_id,
+                args.get("source_path"),
+                args.get("output_path"),
+                args.get("title"),
+            )
+        except TeamError as exc:
+            return {"error": str(exc), "code": exc.code}
+
     def _execute_git_push(self, call: dict, preview: dict) -> dict:
         if self.git_service is None:
             return {"error": "Git service is not enabled for this session", "code": "git_disabled"}
@@ -1836,6 +2008,33 @@ class TeamRuntime:
                         )
                         return "waiting_human"
 
+            if name == HTML_SLIDES_TOOL:
+                args, error = self._parse_arguments(call)
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(
+                        args, {"source_path", "output_path", "title"}
+                    )
+                    payload = (
+                        {"error": extra, "code": "invalid_arguments"}
+                        if extra
+                        else self._handle_render_slides(agent_id, task_id, args)
+                    )
+                self._append_observation(agent_id, call, payload)
+                self._event(
+                    "tool_observation",
+                    sender=agent_id,
+                    recipients=[agent_id],
+                    status="ok" if "error" not in payload else "error",
+                    task_id=task_id,
+                    tool_call_id=call.get("id"),
+                    tool=name,
+                    private=True,
+                )
+                continue
+
             if name == "delegate_task":
                 args, error = self._parse_arguments(call)
                 if error is not None:
@@ -2001,6 +2200,7 @@ class TeamRuntime:
                     self.sandboxes[agent_id],
                     web_enabled=self.web_research is not None,
                     git_enabled=self.git_service is not None,
+                    html_enabled=task_id in self.state["config"].get("html_tasks", []),
                 ),
             )
             reply = _validate_reply(reply)
@@ -2303,6 +2503,8 @@ class TeamRuntime:
                     }
                 ),
             },
+            "html_tasks": list(self.state["config"].get("html_tasks", [])),
+            "exports": copy.deepcopy(self.state.get("exports", [])),
             "timing": {
                 "wall_seconds": round(wall, 6),
                 "active_seconds": round(float(self.state["timing"]["active_seconds"]), 6),
@@ -2334,8 +2536,54 @@ class TeamRuntime:
                 entries.append(
                     {
                         "path": item["path"],
+                        "format": "text",
                         "size_bytes": len(encoded),
                         "sha256": hashlib.sha256(encoded).hexdigest(),
+                    }
+                )
+            for descriptor in self.state.get("exports", []):
+                if descriptor.get("agent_id") != agent_id:
+                    continue
+                relative = descriptor.get("path")
+                valid_name = (
+                    isinstance(relative, str)
+                    and relative
+                    and "\\" not in relative
+                    and "\x00" not in relative
+                    and not relative.startswith("/")
+                )
+                actual = None
+                candidate = None
+                if valid_name:
+                    parts = relative.split("/")
+                    if all(part not in {"", ".", ".."} for part in parts):
+                        candidate = workspace.agent_dir.joinpath(*parts)
+                if candidate is not None:
+                    try:
+                        resolved = candidate.resolve(strict=False)
+                    except (OSError, RuntimeError):
+                        resolved = None
+                    if (
+                        resolved is not None
+                        and resolved.is_relative_to(workspace.agent_dir)
+                        and resolved.is_file()
+                        and resolved.suffix.lower() == ".html"
+                    ):
+                        try:
+                            actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
+                        except OSError:
+                            actual = None
+                recorded = descriptor.get("sha256")
+                entries.append(
+                    {
+                        "path": relative,
+                        "format": "html",
+                        "task_id": descriptor.get("task_id"),
+                        "size_bytes": descriptor.get("size_bytes"),
+                        "sha256": recorded,
+                        "actual_sha256": actual,
+                        "exists": actual is not None,
+                        "hash_matches": actual is not None and actual == recorded,
                     }
                 )
             manifest[agent_id] = entries
@@ -2499,7 +2747,11 @@ class TeamRuntime:
                 "",
                 "## Artifact manifest",
                 "",
-                "Only `.md` and `.txt` files are visible to the current generic file tools.",
+                (
+                    "Generic file tools still list only `.md` and `.txt`. Authorized "
+                    "task-scoped HTML exports are included separately below and are "
+                    "re-hashed at export time."
+                ),
                 "",
             ]
         )
@@ -2508,10 +2760,19 @@ class TeamRuntime:
             if not entries:
                 lines.append("_No text artifacts._")
             for entry in entries:
-                lines.append(
-                    f"- `{entry['path']}` — {entry['size_bytes']} bytes — "
-                    f"sha256 `{entry['sha256']}`"
-                )
+                if entry.get("format") == "html":
+                    valid = bool(entry.get("exists") and entry.get("hash_matches"))
+                    lines.append(
+                        f"- `{entry['path']}` — HTML — task {entry.get('task_id')} — "
+                        f"{entry.get('size_bytes')} bytes — sha256 `{entry['sha256']}` — "
+                        f"exists={entry.get('exists')} hash_matches={entry.get('hash_matches')} "
+                        f"valid={valid}"
+                    )
+                else:
+                    lines.append(
+                        f"- `{entry['path']}` — {entry['size_bytes']} bytes — "
+                        f"sha256 `{entry['sha256']}`"
+                    )
             lines.append("")
         text = "\n".join(lines).rstrip() + "\n"
         if output_path is not None:

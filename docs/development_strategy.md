@@ -53,4 +53,5 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 - Web 请求预算按 session 全局共享，失败尝试也计数，并写入 session 服务目录以便重启后继续；工具仅在显式 `--allow-web` 或持久化开关开启时暴露。网页数据只作为不可信工具观察，错误不得改写为伪造来源。
 - 新增独立 bare 仓库 Git 服务：Agent 工作区不运行 `git add/status/commit/push`，服务用 plumbing/受控临时 index 创建真实 commit；只接受安全文本路径，拒绝 `.git`/隐藏/穿越/符号链接/大小超限。远端只允许初始化时提供的 HTTPS GitHub URL，固定分支，push 无 force/delete/任意 refspec。
 - 每次 Git push 必须走现有 HITL approval，pending 中冻结 commit/remote/branch；token 仅在 push 时从宿主 `NLP_GITHUB_TOKEN` 读取，不写入状态、日志或 argv。默认测试不访问 GitHub；本地真实 Git 对象只在临时目录中验证。
-- 仍未实现任务级 HTML exporter、批量评测/官方完成率、UI 和记忆消融实验。scripted/离线结果不能当作模型能力或课程成绩。下一步优先在明确配额下做小规模真实模型协作验证，并继续保持小请求、无自动重试、无跨 provider 回退。
+- 2026-11-16 更新：新增任务级、显式 `--allow-html-task` gate 的 standalone HTML slides exporter，通用文件工具仍只允许 `.md`/`.txt`；新增 `nlp-evaluate` 六任务 Markdown 报告，严格使用外部场景和已保存 session，区分 NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED，固定 accepted/6 分母并明确报告不是官方成绩。
+- 仍未实现 PDF/PPT、UI、记忆消融实验和官方质量评测。scripted/离线结果、HTML 结构测试与无 session 报告不能当作模型能力或课程成绩。下一步优先在明确配额下做小规模真实模型协作验证，并继续保持小请求、无自动重试、无跨 provider 回退。

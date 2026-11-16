@@ -227,3 +227,35 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 ```
 
 本轮只做上述 issue 的窄范围修改；未调用真实模型、未读取凭据、未提交或推送。真实网页验收仅使用免费 HTTP 与固定 DoH。
+
+## 2026-11-16：第八步（迭代 8），任务级安全 HTML slides 与六任务中测报告
+
+- 新增 `slides.py`：只读取所属 Agent workspace 内有界的 `.md`/`.txt` source，按显式 `---` 行分页，用 Python 标准库渲染简单标题、项目符号和段落。所有 source/title 文本都做 HTML escaping，不接收 raw HTML/JS，不加载外部库/资产，也不做远程 fetch。
+- 生成一个 standalone `.html`：固定内联 CSS/JS 提供键盘左右键、可见 Previous/Next 按钮、slide counter；默认 CSS 在无 JS 时顺序显示全部 slide，并提供 noscript 提示。没有 PDF/PPT，也没有自动化浏览器视觉验收；测试只检查离线结构、转义和 hash。
+- source 大小、slide 数、输出大小有上限；source/output 的绝对路径、`..`、隐藏路径、符号链接逃逸、错误后缀均拒绝。输出必须是 Agent workspace 内的普通 `.html` 文件，但不加入通用 Workspace 后缀白名单，`list_files` 仍只返回 `.md`/`.txt`。
+- 导出返回 path/size/sha256/slides/task_id/agent_id；写完后重新读取实际文件并校验大小与 hash，只有匹配才返回成功。导出 descriptor 持久化，artifact manifest 会带 `exists`/`hash_matches` 校验；`export` 只列出授权 HTML，不读取其正文。
+- `nlp-team init --allow-html-task <task-id>` 可重复、默认空列表，校验任务 id 存在并拒绝重复；旧 session 缺少该配置时按空列表恢复。模型只在**当前 active task** 被显式启用时看到 `render_html_slides(source_path, output_path, title)`；没有 scenario id magic 触发，也没有通用 `.html` 扩展绕过。禁用状态下手动调用返回 `html_not_allowed`。
+- 新增人类/管理员 `nlp-team render-slides --session --agent-id --task-id --source --output --title`，走同一 per-task gate，只加载 session、不构造 provider、不发模型请求。课程 Scenario 3 Task 2 的 README 示例只启用 task 2。
+- 新增 `evaluation.py` / `nlp-evaluate`：从外部 `--scenario-dir` 和重复 `--session` 生成 Markdown 报告，`--output` 可选；未提供 session 时输出全部 `NOT_RUN` 和 accepted 0/6，而不是伪造成失败或成功。报告不构造 provider、不访问网络、不读凭据、不消耗 API。
+- 报告使用场景 loader 定义 3 个 stable scenario / 6 个 task，按 stable scenario id 匹配 session；未知/重复 scenario session、以及 role prompt/task 文本与外部 source 不一致的 session 会被拒绝。状态区分 `NOT_RUN`、`UNREVIEWED`、`ACCEPTED`、`REJECTED`、`FAILED`、`TIMEOUT`、`BUDGET_EXHAUSTED`；`finish_task` 永远不推断成功。
+- 主完成率固定 accepted/6；另给 accepted/evaluated 及精确分母。缺失任务不会从主分母删除。subtask acceptance rate 明确标为 unavailable，因为当前只有 delegation events，尚无 subtask acceptance 定义；报告始终声明不是官方质量基准或模型能力声明。
+- metrics 记录 scenario/task source fingerprint、session path/id、provider offline/live、持久化中可用的 model label（reporter 不读环境）、init 时记录的 historical code commit 与当前 report code commit 的明确区分、每任务 started/terminal 时间和到实际 delivery/error event 的 wall time、ongoing waiting_human wall、由实际 request/reply 事件归因的 human wait 及 ongoing wait、unique session 的 usage/wait（同一 session 两个 task 不重复计）、event/dialogue 数、text/HTML artifact path/hash/existence、acceptance evidence 和 failure。缺失 timestamp 标 unavailable，per-task active time 不从未知来源摊分；usage 未知保持 unknown。
+- 报告默认不输出 private transcript 正文；完整对话仍由显式 `nlp-team export` 管理操作提供。原始课程 source 与密钥仍在仓库外，未复制进 Git。
+
+### 验证（第八步）
+
+```text
+uv run ruff format .      # 40 files left unchanged
+uv run ruff check .       # All checks passed!
+uv run pytest -q          # 190 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+                          # 5 passed, 190 deselected
+```
+
+报告 smoke（只读外部实际 mid-test 目录，无 session）：3 个场景/6 个任务全部 `NOT_RUN`，accepted 0/6，evaluated denominator 0，未把缺失 session 误报为 failure。未调用真实模型、未执行官方任务、未访问网页/GitHub、未读取凭据。
+
+新增离线测试覆盖：HTML 显式分页与 escaping/script injection、standalone 结构/键盘/按钮/counter/no-JS fallback、source/output traversal/隐藏/symlink/limits、默认禁用与仅 task2 gate、CLI render-slides、artifact hash missing/tampered；报告无 session 六任务 NOT_RUN 与 accepted 0/6、accepted/rejected/unreviewed/failure/missing 分类、同一 session 两任务上下文与 usage/wait 去重、duplicate/unknown/source mismatch 拒绝、source fingerprints、Markdown escaping、实际外部 mid-test 目录无 session smoke，以及报告 CLI 不构造模型。
+
+### 本阶段边界
+
+HTML exporter 只支持单个 standalone `.html`，没有 PDF/PPT、主题系统、图片/远程资产、浏览器自动化或视觉验收。报告是本地 harness 的六任务视图，不是官方 benchmark、自动质量评分或模型能力证明；无真实 session 时所有任务明确为 NOT_RUN。没有执行官方任务、真实模型调用、网页/GitHub 请求或凭据读取。

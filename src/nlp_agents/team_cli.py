@@ -185,6 +185,7 @@ def _init(args: argparse.Namespace) -> int:
         git_max_file_bytes=args.git_max_file_bytes,
         git_max_files=args.git_max_files,
         git_max_total_bytes=args.git_max_total_bytes,
+        allow_html_tasks=args.allow_html_task,
         force=args.force,
     )
     _print_json(runtime.summary())
@@ -272,6 +273,19 @@ def _export(args: argparse.Namespace) -> int:
             "bytes": len(text.encode("utf-8")),
         }
     )
+    return 0
+
+
+def _render_slides(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    result = runtime.export_slides(
+        args.agent_id,
+        str(args.task_id),
+        args.source,
+        args.output,
+        args.title,
+    )
+    _print_json(result)
     return 0
 
 
@@ -367,6 +381,16 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--git-max-files", type=int, default=DEFAULT_GIT_MAX_FILES)
     init.add_argument("--git-max-total-bytes", type=int, default=DEFAULT_GIT_MAX_TOTAL_BYTES)
     init.add_argument(
+        "--allow-html-task",
+        action="append",
+        default=[],
+        metavar="TASK_ID",
+        help=(
+            "Explicitly allow the task-scoped HTML slide exporter for this task id; "
+            "repeat for more than one task (default: none)"
+        ),
+    )
+    init.add_argument(
         "--require-execution-approval",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -401,6 +425,18 @@ def build_parser() -> argparse.ArgumentParser:
     reply.add_argument("--approve", action="store_true")
     reply.add_argument("--reject", action="store_true")
     reply.set_defaults(handler=_reply)
+
+    render = sub.add_parser(
+        "render-slides",
+        help="Human/admin task-scoped HTML slide render (no model request)",
+    )
+    _add_common(render)
+    render.add_argument("--agent-id", required=True)
+    render.add_argument("--task-id", required=True)
+    render.add_argument("--source", required=True, help="Relative .md/.txt source in workspace")
+    render.add_argument("--output", required=True, help="Relative .html output in workspace")
+    render.add_argument("--title", required=True)
+    render.set_defaults(handler=_render_slides)
 
     message = sub.add_parser("message", help="Send a human group or private message")
     _add_common(message, allow_live=True)
