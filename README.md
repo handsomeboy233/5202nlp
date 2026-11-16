@@ -91,6 +91,10 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 活动角色通过模型返回普通 assistant 内容或工具调用。动态协作工具为 `delegate_task`、`send_message`、`ask_human`、`finish_task`，并与现有文件工具及显式 `execute_python` 一起注入。委派只接受已知非自身角色，检查深度/跳数和依赖链循环；调度队列由实际委派产生，而不是固定角色轮转。所有角色共享一个全局 request/step 预算，失败尝试也计数；耗尽后先持久化 `budget_exhausted`，不再发额外请求。
 
+推理时只向 provider 发送的 system 消息追加不超过 3000 字符的通用 harness context：实际 role id/name 名单、当前 agent、受限的当前 work item、剩余全局 model calls 与 output cap、私有 workspace，以及“每 turn 一个小工具动作、合适时用 `delegate_task`、只对阻塞歧义用 `ask_human`、只读列目录用 `list_files`、不要输出长分析/整个计划”等指导。该 context 不含其他角色的私聊、文件或记忆，不硬编码任务内容，也不强制固定路线；state 中教师提供的 role prompt 保持 byte-for-byte 不变。`finish_task` 的上下文明确说明交付不等于人工验收，关键操作可能需要审批。
+
+成功入队 delegation 后，调度器让出当前 agent，使排队接收者获得下一 turn；parent continuation 只在 child 结果返回后入队一次，保留原 queue、深度/跳数/循环计数和全局预算。delegated child 调用 `finish_task` 时只完成该 subtask：记录 `subtask_completed`（含 sender、recipient、root task id）、向 parent 发送有界结果摘要并唤醒 parent，不会把顶层 task 标成 delivered；顶层 `finish_task` 的交付语义保持不变。旧 session 中双重编码的 tool envelope 只在 provider 发送副本中单层解包，匹配 `tool_call_id` 且保留普通 JSON observation，不重写已保存历史。以上是通用协调机制的离线修复；未证明 HKGAI 的 512/1536 输出现象或截断来源，也未声称模型调用效率提升，需后续有界 live probe 测量。
+
 `ask_human` 会持久化 waiting 状态、请求 id、角色、任务、问题和精确的剩余工具批次，并在同一响应后续工具调用（包括文件写入）之前返回。`reply` 只接受一次并恢复正确角色。live 团队默认要求对关键 Python 执行做人工审批：待执行调用与剩余批次持久化，批准后仅执行一次，拒绝则返回 `human_rejected` 工具错误。
 
 ### 失败诊断与显式 `retry-task` 恢复

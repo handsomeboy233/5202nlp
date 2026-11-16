@@ -280,3 +280,24 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 ```
 
 本轮未读取、写入或恢复任何 live session，未调用真实模型、网页或 GitHub，未读取 `.env*`、`env.student*` 或凭据文件，未提交或推送。上述真实 HKGAI 故障只有 coordinator 提供的观测事实；本地离线/重启测试通过不代表该真实任务已恢复成功，也不代表模型能力或课程成绩。
+
+## 2026-11-16：离线协调修复（harness context、delegate yield、subtask finish、legacy envelope）
+
+- `_provider_messages` 现在在 provider 发送副本中追加有界（<=3000 字符）的通用 harness context：实际 role id/name roster、当前 agent 与受限 work item、剩余全局 model calls、output cap、私有 workspace、每 turn 一个小工具动作、`delegate_task`/`ask_human`/`list_files` 使用建议，以及“交付 != 人工验收”和关键操作审批说明。教师 role prompt 在 state 中保持 byte-for-byte 不变；context 不读取其他角色的私聊、文件或记忆，不含任务硬编码或固定路线。
+- delegation 批次处理完成后，若确实有由当前 agent 入队的 delegation，调度器清空 `active_item` 让出 turn，使接收者先运行；parent continuation 只在 delegated child 的 `finish_task` 返回结果后入队一次。原 queue、hop/depth/cycle 计数和全局 request/step 预算不变，不做全任务固定轮转。HITL 未完成时保留当前 active context，回复并处理完剩余批次后才按需让出。
+- delegated subtask 的 `finish_task` 不再把 root task 标为 delivered：记录 `subtask_completed`（sender、recipient、root task id、parent/chain/depth），向 parent 追加有界结果摘要，并仅入队一次 parent continuation。顶层 coordinator 的 `finish_task` 仍按原语义交付；root/subtask 的 `kind`、`parent`、`chain`、`depth` 和 continuation 标记随 queue/active_item 持久化，跨重启和 HITL 保留。
+- 对旧 session 的双重编码 tool envelope，仅在 provider-bound 的 copied messages 中单层解包：要求 content 为 JSON dict、`role=tool`、`tool_call_id` 与消息匹配、内部 `content` 为字符串；不递归解析、不重写保存历史，普通 JSON observation 保持原样。
+- 新增离线 scripted 回归：三种合成 scenario roster 的 context 与非泄漏检查；leader delegation 后 worker 实际先运行且 parent followup 不提前；两个 child 只产生一个 parent continuation，root 仅由顶层 finish 交付；child HITL + 重启保留 delegation/parent；cycle 拒绝仍有效；legacy envelope 只改 provider 副本；既有审批流程不变。没有 blanket skip 测试。
+- 边界：这些改动只证明离线 harness 的协调与持久化语义。真实 HKGAI 的 512/1536 输出、cumulative 3 requests / 7260 tokens 与 workspace inspection 现象不足以证明截断原因；本 patch 不声称模型效率或任务成功率提升，也不改变 provider 参数、预算或真实调用策略。仍需要 coordinator 审查后的单次有界 live probe 来测量，不能由离线测试推断。
+
+### 验证（本次修复）
+
+```text
+.venv/bin/ruff format .   # 40 files left unchanged
+.venv/bin/ruff check .    # All checks passed!
+.venv/bin/pytest -q       # 205 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
+                          # 5 passed, 205 deselected
+```
+
+本轮未读取、写入或恢复任何 live session，未调用真实模型、网页或 GitHub，未读取 `.env*`、`env.student*` 或凭据文件，未提交或推送。

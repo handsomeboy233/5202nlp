@@ -79,6 +79,9 @@ DEFAULT_MAX_HISTORY_MESSAGES = 40
 DEFAULT_MAX_TOOL_CALLS = 8
 DEFAULT_MAX_HOPS = 6
 DEFAULT_MAX_DEPTH = 4
+HARNESS_CONTEXT_MAX_CHARS = 3000
+HARNESS_ITEM_MAX_CHARS = 600
+PARENT_SUMMARY_MAX_CHARS = 800
 DEFAULT_GIT_MAX_FILES = 64
 DEFAULT_GIT_MAX_TOTAL_BYTES = 1024 * 1024
 GROUP_RECIPIENTS = frozenset({"group", "all", "everyone", "*"})
@@ -199,6 +202,34 @@ def _json_safe(value: object) -> bool:
     except (TypeError, ValueError):
         return False
     return True
+
+
+def _bounded_text(value: object, limit: int) -> str:
+    """Return deterministic, size-bounded text for provider-facing context."""
+    if not isinstance(value, str):
+        return ""
+    text = value.strip()
+    if len(text) <= limit:
+        return text
+    return text[: max(0, limit - 3)].rstrip() + "..."
+
+
+def _unwrap_legacy_tool_envelope(message: dict) -> str | None:
+    """Unwrap one old double-encoded wire envelope without decoding further."""
+    content = message.get("content")
+    call_id = message.get("tool_call_id")
+    if not isinstance(content, str) or not isinstance(call_id, str):
+        return None
+    try:
+        parsed = json.loads(content)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(parsed, dict):
+        return None
+    if parsed.get("role") != "tool" or parsed.get("tool_call_id") != call_id:
+        return None
+    inner = parsed.get("content")
+    return inner if isinstance(inner, str) else None
 
 
 def _check_forbidden_keys(value: object, path: str = "state") -> None:
@@ -1313,7 +1344,69 @@ class TeamRuntime:
         self._append_message(agent_id, observation)
         return observation
 
-    def _provider_messages(self, agent_id: str, experience_context: str = "") -> list[dict]:
+    def _harness_context(self, agent_id: str, item: dict | None) -> str:
+        """Build compact, scenario-independent coordination context.
+
+        This is provider-facing only. The teacher-provided role prompt in state
+        remains byte-for-byte unchanged, and no other role's private messages,
+        files or experience are read here.
+        """
+        roles = self.state["scenario"]["roles"]
+        current = next(
+            (role for role in roles if role.get("agent_id") == agent_id),
+            {"agent_id": agent_id, "role": "unknown role"},
+        )
+        roster = "\n".join(f"- {role['agent_id']} — {role.get('role', 'role')}" for role in roles)
+        work_item = item if isinstance(item, dict) else {}
+        assigned = _bounded_text(work_item.get("task"), HARNESS_ITEM_MAX_CHARS) or "(none yet)"
+        sender = work_item.get("sender")
+        sender = sender if isinstance(sender, str) and sender else "unknown"
+        kind = work_item.get("kind")
+        kind = kind if isinstance(kind, str) and kind else "task"
+        depth = work_item.get("depth")
+        depth = depth if isinstance(depth, int) and not isinstance(depth, bool) else 0
+        budget = self.state["budget"]
+        remaining_calls = max(0, budget["max_requests"] - budget["requests_used"])
+        output_cap = self.state["config"]["requested_output_tokens"]
+        approval = self.state["config"]["require_execution_approval"]
+        lines = [
+            "[HARNESS CONTEXT — generic coordination guidance, not task content]",
+            "Roles in this team (role_id — role name):",
+            roster,
+            f"Current agent: {current['agent_id']} — {current.get('role', 'role')}",
+            f"Assigned work item ({kind} from {sender}, depth {depth}): {assigned}",
+            (
+                f"Global model calls remaining: {remaining_calls}; "
+                f"per-response output cap: {output_cap} tokens."
+            ),
+            (
+                "Private workspaces: your files are visible only to you. Other roles' "
+                "messages, files and memories are private; do not assume access to them."
+            ),
+            (
+                "Work style: take one small tool action per turn. Use delegate_task for "
+                "suitable specialist work, ask_human only for blocking ambiguity, and "
+                "list_files for a read-only workspace listing instead of execute_python. "
+                "Do not output long analysis or your entire plan."
+            ),
+            (
+                "finish_task records delivery, not human acceptance. A delegated subtask "
+                "finishes only that subtask; its parent decides top-level delivery. "
+                "Critical operations may require explicit human approval"
+                + ("." if approval else "; approval is not required in this session.")
+            ),
+        ]
+        context = "\n".join(lines)
+        if len(context) > HARNESS_CONTEXT_MAX_CHARS:
+            context = context[: HARNESS_CONTEXT_MAX_CHARS - 3].rstrip() + "..."
+        return context
+
+    def _provider_messages(
+        self,
+        agent_id: str,
+        experience_context: str = "",
+        item: dict | None = None,
+    ) -> list[dict]:
         agent = self.state["agents"][agent_id]
         limit = self.state["config"]["max_history_messages"]
         system = agent["prompt"]
@@ -1321,10 +1414,18 @@ class TeamRuntime:
             system = f"{system}\n\n[SERVICE SAFETY]\n{SERVICE_INSTRUCTIONS}"
         if experience_context:
             system = f"{system}\n\n{experience_context}"
-        return [
-            {"role": "system", "content": system},
-            *copy.deepcopy(agent["messages"][-limit:]),
-        ]
+        system = f"{system}\n\n{self._harness_context(agent_id, item)}"
+        history = copy.deepcopy(agent["messages"][-limit:])
+        # Old sessions may contain one tool message whose content is itself the
+        # wire envelope. Copy-and-unwrap only that exact envelope; saved history
+        # and ordinary JSON observations stay intact.
+        for message in history:
+            if not isinstance(message, dict) or message.get("role") != "tool":
+                continue
+            unwrapped = _unwrap_legacy_tool_envelope(message)
+            if unwrapped is not None:
+                message["content"] = unwrapped
+        return [{"role": "system", "content": system}, *history]
 
     def _provider_for(self, agent_id: str) -> ProviderProtocol:
         if self.provider_factory is None:
@@ -1667,10 +1768,124 @@ class TeamRuntime:
         )
         return {"status": "sent", "recipients": [recipient], "private": True}
 
+    def _pending_parent_continuation(self, parent_id: str, task_id: str) -> bool:
+        candidates = list(self.state["queue"])
+        active = self.state.get("active_item")
+        if isinstance(active, dict):
+            candidates.append(active)
+        return any(
+            item.get("continuation") is True
+            and item.get("recipient") == parent_id
+            and item.get("task_id") == task_id
+            for item in candidates
+        )
+
+    def _queue_parent_continuation(
+        self,
+        item: dict,
+        child_id: str,
+        task_id: str,
+        summary: str,
+    ) -> dict | None:
+        roles = self.state["agents"]
+        chain = item.get("chain")
+        chain = [
+            role
+            for role in (chain if isinstance(chain, list) else [])
+            if isinstance(role, str) and role in roles
+        ]
+        if len(chain) >= 2:
+            parent_id = chain[-2]
+            parent_chain = chain[:-1]
+        else:
+            fallback = item.get("parent")
+            parent_id = fallback if isinstance(fallback, str) else None
+            parent_chain = [parent_id] if parent_id in roles else []
+        if parent_id not in roles or parent_id == child_id or not parent_chain:
+            return None
+        if self._pending_parent_continuation(parent_id, task_id):
+            return None
+        depth = item.get("depth")
+        depth = depth if isinstance(depth, int) and not isinstance(depth, bool) else 0
+        parent_depth = max(0, depth - 1)
+        parent_kind = "delegation" if parent_depth > 0 else "task"
+        parent_sender = parent_chain[-2] if parent_depth > 0 and len(parent_chain) >= 2 else "human"
+        continuation = {
+            "recipient": parent_id,
+            "sender": child_id,
+            "task": (
+                f"Continue the parent work after {child_id} completed the delegated subtask. "
+                "Use the bounded subtask result already delivered in your private history."
+            ),
+            "task_id": task_id,
+            "kind": parent_kind,
+            "depth": parent_depth,
+            "chain": parent_chain,
+            "parent": parent_sender,
+            "created_at": _now(),
+            "continuation": True,
+            "continuation_summary": summary,
+        }
+        self.state["queue"].append(continuation)
+        self.state["agents"][parent_id]["status"] = "available"
+        self._event(
+            "parent_continuation",
+            sender=child_id,
+            recipients=[parent_id],
+            status="queued",
+            task_id=task_id,
+            root_task_id=task_id,
+            parent=parent_id,
+            chain=parent_chain,
+            depth=parent_depth,
+            private=True,
+        )
+        return continuation
+
     def _handle_finish(self, agent_id: str, task_id: str, args: dict) -> dict:
         summary = args.get("summary")
         if not isinstance(summary, str) or not summary.strip():
             return {"error": "summary must be non-empty text", "code": "invalid_arguments"}
+        item = self.state.get("active_item") or {}
+        if item.get("kind") == "delegation":
+            chain = item.get("chain")
+            chain = list(chain) if isinstance(chain, list) else []
+            fallback = item.get("parent")
+            parent_id = chain[-2] if len(chain) >= 2 else fallback
+            parent_id = parent_id if parent_id in self.state["agents"] else None
+            bounded_summary = _bounded_text(summary, PARENT_SUMMARY_MAX_CHARS)
+            recipient = parent_id or "human"
+            if parent_id is not None:
+                self._append_message(
+                    parent_id,
+                    {
+                        "role": "user",
+                        "content": f"[Subtask result from {agent_id}]\n{bounded_summary}",
+                    },
+                )
+            event = self._event(
+                "subtask_completed",
+                sender=agent_id,
+                recipients=[recipient],
+                status="completed",
+                task_id=task_id,
+                root_task_id=task_id,
+                parent=parent_id,
+                chain=chain,
+                depth=item.get("depth", 0),
+                summary=bounded_summary,
+                private=True,
+            )
+            self._queue_parent_continuation(item, agent_id, task_id, bounded_summary)
+            return {
+                "status": "subtask_completed",
+                "task_id": task_id,
+                "root_task_id": task_id,
+                "parent": parent_id,
+                "event_id": event["event_id"],
+                "human_acceptance": "unverified",
+                "note": "Delegated subtask only; the top-level task is not delivered.",
+            }
         task = self.state["tasks"][task_id]
         task["status"] = "delivered"
         task["delivered"] = True
@@ -1683,6 +1898,7 @@ class TeamRuntime:
             recipients=["human"],
             status="delivered",
             task_id=task_id,
+            root_task_id=task_id,
             content=summary,
         )
         return {
@@ -2115,8 +2331,8 @@ class TeamRuntime:
                     tool=name,
                     private=True,
                 )
-                if payload.get("status") == "delivered":
-                    return "delivered"
+                if payload.get("status") in {"delivered", "subtask_completed"}:
+                    return payload["status"]
                 continue
             elif name == MEMORY_TOOL:
                 args, error = self._parse_arguments(call)
@@ -2378,6 +2594,27 @@ class TeamRuntime:
             "summary": self.summary(),
         }
 
+    def _yield_to_queued_delegation(self, agent_id: str, task_id: str) -> bool:
+        """Let a queued delegation run before the current agent takes another turn."""
+        if not any(
+            item.get("kind") == "delegation"
+            and item.get("sender") == agent_id
+            and item.get("task_id") == task_id
+            for item in self.state["queue"]
+        ):
+            return False
+        self.state["active_item"] = None
+        self.state["agents"][agent_id]["status"] = "available"
+        self._event(
+            "agent_yielded",
+            sender=agent_id,
+            recipients=[],
+            status="yielded",
+            task_id=task_id,
+            reason="delegation_queued",
+        )
+        return True
+
     def step(self) -> dict:
         if self.state["pending_human"] is not None:
             return self._outcome("waiting_human")
@@ -2426,7 +2663,7 @@ class TeamRuntime:
             provider = self._provider_for(agent_id)
             context = self._experience_context(agent_id, task_id, item)
             reply = provider.respond(
-                self._provider_messages(agent_id, context),
+                self._provider_messages(agent_id, context, item),
                 team_tool_definitions(
                     self.sandboxes[agent_id],
                     web_enabled=self.web_research is not None,
@@ -2495,8 +2732,13 @@ class TeamRuntime:
             self.state["queue"] = [
                 queued for queued in self.state["queue"] if queued["task_id"] != task_id
             ]
+        elif outcome == "subtask_completed":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
         elif outcome == "waiting_human":
             self.state["pending_human"] = self.state["pending_human"]
+        else:
+            self._yield_to_queued_delegation(agent_id, task_id)
         self._account_step()
         self._save()
         return self._outcome(outcome, agent_id=agent_id)
@@ -2510,7 +2752,7 @@ class TeamRuntime:
         for _ in range(limit):
             result = self.step()
             results.append(result)
-            if result["status"] not in {"continue", "queued"}:
+            if result["status"] not in {"continue", "queued", "subtask_completed"}:
                 break
         return {
             "status": results[-1]["status"] if results else self._outcome("no_task")["status"],
@@ -2635,6 +2877,11 @@ class TeamRuntime:
             self.state["queue"] = [
                 queued for queued in self.state["queue"] if queued["task_id"] != task_id
             ]
+        elif outcome == "subtask_completed":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+        elif outcome != "waiting_human":
+            self._yield_to_queued_delegation(agent_id, task_id)
         self._save()
         return {
             "status": outcome,

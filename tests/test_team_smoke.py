@@ -57,7 +57,15 @@ def test_scripted_team_smoke_delegates_asks_human_restarts_and_finishes(tmp_path
                     ),
                 ]
             ),
-            assistant("Lead has delegated and is waiting for the developer."),
+            assistant(
+                calls=[
+                    call(
+                        "finish-lead",
+                        "finish_task",
+                        summary="Lead integrated the developer's synthetic note.",
+                    )
+                ]
+            ),
         ],
         "dev": [
             assistant(
@@ -99,10 +107,11 @@ def test_scripted_team_smoke_delegates_asks_human_restarts_and_finishes(tmp_path
 
     assert runtime.step()["status"] == "continue"
     assert runtime.state["queue"][0]["recipient"] == "dev"
-    assert runtime.step()["status"] == "continue"
     waiting = runtime.step()
     assert waiting["status"] == "waiting_human"
     assert waiting["pending_request_id"] == "human-0001"
+    assert runtime.state["active_item"]["kind"] == "delegation"
+    assert runtime.state["active_item"]["parent"] == "lead"
     assert runtime.workspaces["dev"].read_text("plan.md")["content"].startswith("Synthetic")
 
     # Simulate a fresh process: load only the persisted JSON and provider script.
@@ -112,15 +121,26 @@ def test_scripted_team_smoke_delegates_asks_human_restarts_and_finishes(tmp_path
         sandbox_factory=FakeSandbox,
     )
     assert resumed.state["pending_human"]["agent_id"] == "dev"
+    assert resumed.state["active_item"]["kind"] == "delegation"
+    assert resumed.state["active_item"]["parent"] == "lead"
     resumed.reply("human-0001", "Acceptable for this harness smoke test.")
-    result = resumed.step()
+    subtask = resumed.step()
 
-    assert result["status"] == "delivered"
-    assert result["agent_id"] == "dev"
+    assert subtask["status"] == "subtask_completed"
+    assert subtask["agent_id"] == "dev"
     task = resumed.state["tasks"]["1"]
+    assert task["delivered"] is False
+    continuation = resumed.state["queue"][0]
+    assert continuation["recipient"] == "lead"
+    assert continuation["continuation"] is True
+
+    result = resumed.step()
+    assert result["status"] == "delivered"
+    assert result["agent_id"] == "lead"
     assert task["delivered"] is True
     assert task["human_acceptance"] == "unverified"
     assert resumed.workspaces["dev"].read_text("plan.md")["content"].startswith("Synthetic")
     assert any(event["type"] == "delegation" for event in resumed.state["event_log"])
     assert any(event["type"] == "human_reply" for event in resumed.state["event_log"])
+    assert any(event["type"] == "subtask_completed" for event in resumed.state["event_log"])
     assert any(event["type"] == "finish_task" for event in resumed.state["event_log"])

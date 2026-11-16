@@ -172,22 +172,36 @@ def test_delegation_recipient_and_group_private_routing(tmp_path, scenario_root)
                     call("p1", "send_message", recipient="dev", content="Private developer note."),
                 ]
             ),
-            assistant("Lead turn finished without another tool call."),
+            assistant(calls=[call("f2", "finish_task", summary="Lead integrated QA delivery.")]),
         ],
         "qa": [assistant(calls=[call("f1", "finish_task", summary="QA delivered.")])],
     }
-    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime, factory, _ = new_runtime(tmp_path, scenario_root, scripts)
     runtime.start_task("1")
 
     assert runtime.step()["status"] == "continue"
+    assert factory.calls == ["lead"]
     assert runtime.state["queue"][0]["recipient"] == "qa"
     assert runtime.state["queue"][0]["chain"] == ["lead", "qa"]
-    assert runtime.step()["status"] == "continue"
     assert runtime.state["active_item"] is None
 
-    result = runtime.step()
-    assert result["status"] == "delivered"
-    assert result["agent_id"] == "qa"
+    subtask = runtime.step()
+    assert factory.calls == ["lead", "qa"]
+    assert subtask["status"] == "subtask_completed"
+    assert subtask["agent_id"] == "qa"
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+    assert runtime.state["active_item"] is None
+    continuation = runtime.state["queue"][0]
+    assert continuation["recipient"] == "lead"
+    assert continuation["continuation"] is True
+
+    delivered = runtime.step()
+    assert factory.calls == ["lead", "qa"]
+    assert runtime.state["agents"]["lead"]["provider_state"]["position"] == 2
+    assert runtime.state["agents"]["qa"]["provider_state"]["position"] == 1
+    assert delivered["status"] == "delivered"
+    assert delivered["agent_id"] == "lead"
+    assert runtime.state["tasks"]["1"]["delivered"] is True
 
     for agent_id in ("lead", "dev", "qa", "release"):
         messages = runtime.state["agents"][agent_id]["messages"]
@@ -207,6 +221,164 @@ def test_delegation_recipient_and_group_private_routing(tmp_path, scenario_root)
         event for event in runtime.state["event_log"] if event["type"] == "group_message"
     )
     assert group_event["recipients"] == ["lead", "dev", "qa", "release"]
+
+
+@pytest.mark.parametrize(
+    ("scenario_id", "roles"),
+    [
+        (
+            "scenario_1_software_engineering",
+            [
+                ("lead", "Technical Lead"),
+                ("dev", "Software Developer"),
+                ("qa", "Test Engineer"),
+                ("release", "Release Manager"),
+            ],
+        ),
+        (
+            "scenario_2_newsroom",
+            [
+                ("chief_editor", "Editor-in-Chief"),
+                ("reporter", "Reporter"),
+                ("fact_checker", "Fact-Checker"),
+                ("editor", "Editor"),
+            ],
+        ),
+        (
+            "scenario_3_securities_fund",
+            [
+                ("fund_manager", "Fund Manager"),
+                ("research", "Investment Research Analyst"),
+                ("risk", "Risk Manager"),
+                ("marketing", "Marketing Specialist"),
+            ],
+        ),
+    ],
+)
+def test_harness_context_uses_each_roster_and_never_leaks_private_messages(
+    tmp_path, scenario_root, scenario_id, roles
+):
+    book = SandboxBook()
+    runtime = TeamRuntime.create(
+        tmp_path / "runs" / "session.json",
+        scenario_root,
+        scenario_id,
+        provider_name="scripted",
+        provider_factory=ProviderFactory({}),
+        sandbox_factory=book.factory,
+    )
+    runtime.start_task("1")
+    private_agent = roles[-1][0]
+    runtime.send_human_message("PRIVATE-ONLY-MARKER", recipient=private_agent)
+
+    for agent_id, _ in roles:
+        prompt = runtime.state["agents"][agent_id]["prompt"]
+        messages = runtime._provider_messages(agent_id)
+        system = messages[0]["content"]
+        assert system.startswith(prompt)
+        context = system[len(prompt) :]
+        assert len(context) <= 3000
+        for other_id, other_role in roles:
+            assert f"{other_id} — {other_role}" in context
+        assert f"Current agent: {agent_id}" in context
+        assert "delegate_task" in context
+        assert "list_files" in context
+        assert "ask_human only for blocking ambiguity" in context
+        assert "delivery, not human acceptance" in context
+        if agent_id != private_agent:
+            assert all(
+                "PRIVATE-ONLY-MARKER" not in str(message.get("content")) for message in messages
+            )
+
+
+def test_two_children_share_one_parent_continuation_and_root_finish_only_delivers(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="dev", task="Draft part one."),
+                    call("d2", "delegate_task", recipient="qa", task="Check part one."),
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Lead delivered the root task.")]),
+        ],
+        "dev": [assistant(calls=[call("fd", "finish_task", summary="Developer part done.")])],
+        "qa": [assistant(calls=[call("fq", "finish_task", summary="QA part done.")])],
+    }
+    runtime, factory, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert [item["recipient"] for item in runtime.state["queue"]] == ["dev", "qa"]
+    assert runtime.step()["status"] == "subtask_completed"
+    assert [item["recipient"] for item in runtime.state["queue"]] == ["qa", "lead"]
+    assert runtime.step()["status"] == "subtask_completed"
+    continuations = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(continuations) == 1
+    assert continuations[0]["recipient"] == "lead"
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+    assert factory.calls == ["lead", "dev", "qa"]
+
+    assert runtime.step()["status"] == "delivered"
+    assert runtime.state["tasks"]["1"]["delivered"] is True
+    assert runtime.state["tasks"]["1"]["summary"] == "Lead delivered the root task."
+    subtask_events = [
+        event for event in runtime.state["event_log"] if event["type"] == "subtask_completed"
+    ]
+    assert len(subtask_events) == 2
+    assert {event["sender"] for event in subtask_events} == {"dev", "qa"}
+    assert all(event["task_id"] == "1" for event in subtask_events)
+    assert all(event["root_task_id"] == "1" for event in subtask_events)
+
+
+def test_legacy_tool_envelope_is_unwrapped_only_for_provider_copy(tmp_path, scenario_root):
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, {})
+    runtime.start_task("1")
+    legacy = {
+        "role": "tool",
+        "tool_call_id": "old-call",
+        "content": json.dumps(
+            {
+                "role": "tool",
+                "tool_call_id": "old-call",
+                "content": '{"result": "legacy"}',
+            }
+        ),
+    }
+    normal = {
+        "role": "tool",
+        "tool_call_id": "normal-call",
+        "content": json.dumps({"result": "normal"}),
+    }
+    mismatched = {
+        "role": "tool",
+        "tool_call_id": "expected-call",
+        "content": json.dumps(
+            {
+                "role": "tool",
+                "tool_call_id": "different-call",
+                "content": "must not unwrap",
+            }
+        ),
+    }
+    runtime._append_message("lead", legacy)
+    runtime._append_message("lead", normal)
+    runtime._append_message("lead", mismatched)
+    saved = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
+
+    messages = runtime._provider_messages("lead")
+    tool_messages = {
+        message["tool_call_id"]: message["content"]
+        for message in messages
+        if message.get("role") == "tool"
+    }
+
+    assert tool_messages["old-call"] == '{"result": "legacy"}'
+    assert tool_messages["normal-call"] == normal["content"]
+    assert tool_messages["expected-call"] == mismatched["content"]
+    assert runtime.state["agents"]["lead"]["messages"] == saved
 
 
 def test_human_question_persists_restart_and_resumes_without_replaying_writes(
@@ -391,7 +563,11 @@ def test_invalid_recipient_self_and_cycle_are_tool_errors(tmp_path, scenario_roo
                     call("d1", "delegate_task", recipient="dev", task="allowed"),
                 ]
             ),
-            assistant("Lead finished its turn."),
+            assistant(
+                calls=[
+                    call("f2", "finish_task", summary="Lead delivered after the dev cycle check.")
+                ]
+            ),
         ],
         "dev": [
             assistant(
@@ -405,7 +581,8 @@ def test_invalid_recipient_self_and_cycle_are_tool_errors(tmp_path, scenario_roo
     runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
     runtime.start_task("1")
     runtime.step()
-    runtime.step()
+    subtask = runtime.step()
+    assert subtask["status"] == "subtask_completed"
     result = runtime.step()
 
     assert result["status"] == "delivered"
@@ -583,7 +760,6 @@ def test_old_failed_session_without_retry_item_recovers_last_activated_agent(
     }
     runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
     runtime.start_task("1")
-    assert runtime.step()["status"] == "continue"
     assert runtime.step()["status"] == "continue"
     assert runtime.step()["status"] == "failed"
     assert runtime.state["tasks"]["1"]["retry_item"]["recipient"] == "dev"
