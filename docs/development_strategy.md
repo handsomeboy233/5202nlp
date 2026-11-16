@@ -1,6 +1,6 @@
 # 开发、模型接入与费用控制
 
-更新：2026-11-15。
+更新：2026-11-16。
 
 ## 接入边界
 
@@ -41,6 +41,7 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 - HKGAI 单工具调用与回传已验证，详细 usage 见 progress.md；后续优先离线验证协作，再做最小真实集成。
 - 在确认 HKGAI 配额/费用前保持小请求，不自动重试、不批量跑。
 - 2026-11-15 更新：Docker Python 沙箱与一条确定性双 Agent 委派 fixture 已实现，分别用越界/隔离/超时测试和任务事件记录验收；真实 Docker 测试需显式 `NLP_DOCKER_TESTS=1`，默认不 pull 镜像。详见 README 与 progress.md。
-- 仍未实现模型自主协商、动态路由、群聊、HITL 持久化、个人记忆和批量评测；不能把 scripted fixture 或规划当作已实现能力。
+- 2026-11-16 更新：外部 mid-test 场景加载器和四角色持久化运行时已实现，包含动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算与 Markdown 导出；`nlp-team` 为独立入口，既有 `nlp-agents` demo 保持兼容。
+- 仍未实现搜索/Git/长期记忆/任务级 HTML exporter/批量评测；不能把 scripted fixture、规划或交付信号当作官方任务成功或模型能力。
 
 当前已实现调用次数、输出 token、超时、usage、显式 live 开关和 `api-key` / `bearer` 二选一鉴权；已验证 HKGAI 单工具调用与回传；HKGAI 配额未知，也未实现自动重试或模型自动选择。

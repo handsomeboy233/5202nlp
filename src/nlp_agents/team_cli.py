@@ -1,0 +1,341 @@
+"""``nlp-team`` command line interface for the persisted four-role runtime.
+
+The existing ``nlp-agents`` command is intentionally unchanged. Live provider
+configuration is only constructed for commands that can send a model request,
+and every such process must pass ``--allow-live`` explicitly.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Any
+
+from nlp_agents.providers import DeepSeekProvider, ProviderError, SchoolProvider
+from nlp_agents.scenario import ScenarioError, inspect_scenario, list_scenarios
+from nlp_agents.team import (
+    DEFAULT_MAX_DEPTH,
+    DEFAULT_MAX_HISTORY_MESSAGES,
+    DEFAULT_MAX_HOPS,
+    DEFAULT_MAX_OUTPUT_TOKENS,
+    DEFAULT_MAX_REQUESTS,
+    DEFAULT_MAX_STEPS,
+    DEFAULT_MAX_TOOL_CALLS,
+    DEFAULT_TIMEOUT_SECONDS,
+    ScriptedTeamProvider,
+    TeamError,
+    TeamRuntime,
+)
+
+LIVE_PROVIDERS = frozenset({"school", "deepseek"})
+PROVIDERS = ("school", "deepseek", "scripted")
+
+
+class NeutralScriptedProvider:
+    """Offline placeholder when no response script is supplied; not a model."""
+
+    def respond(self, messages: list[dict], tools: list[dict]) -> dict:
+        return {
+            "role": "assistant",
+            "content": (
+                "Scripted provider has no response script configured; no task work "
+                "was performed and no completion is claimed."
+            ),
+        }
+
+
+def _load_script(path: str | Path | None) -> dict[str, list[dict]]:
+    if path is None:
+        return {}
+    try:
+        raw = Path(path).expanduser().read_text(encoding="utf-8")
+    except OSError as exc:
+        raise TeamError("Script file could not be read", "script_unavailable") from exc
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise TeamError("Script file is not valid JSON", "invalid_script") from exc
+    if not isinstance(data, dict):
+        raise TeamError("Script file must be an object", "invalid_script")
+    agents = data.get("agents", data)
+    if not isinstance(agents, dict):
+        raise TeamError("Script agents must be an object", "invalid_script")
+    for agent_id, responses in agents.items():
+        if not isinstance(agent_id, str) or not isinstance(responses, list):
+            raise TeamError("Each scripted agent needs a response list", "invalid_script")
+    return agents
+
+
+def make_provider_factory(provider_name: str, script_file: str | Path | None):
+    if provider_name not in PROVIDERS:
+        raise TeamError(f"Unknown provider: {provider_name}", "unknown_provider")
+    scripts = _load_script(script_file) if provider_name == "scripted" else {}
+
+    def factory(agent_id: str, provider_state: dict, budget: Any):
+        if provider_name == "school":
+            return SchoolProvider(budget=budget)
+        if provider_name == "deepseek":
+            return DeepSeekProvider(budget=budget)
+        responses = scripts.get(agent_id)
+        if responses is None:
+            return NeutralScriptedProvider()
+        return ScriptedTeamProvider(agent_id, responses, provider_state)
+
+    return factory
+
+
+def _print_json(payload: object) -> None:
+    print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+def _error(exc: Exception) -> int:
+    if isinstance(exc, (TeamError, ScenarioError)):
+        message = str(exc)
+        code = getattr(exc, "code", None)
+        status = 1
+    elif isinstance(exc, ProviderError):
+        message = str(exc)
+        code = getattr(exc, "code", None)
+        status = 2
+    else:
+        # Do not echo arbitrary exception text (possible headers/body).
+        message = f"{type(exc).__name__}"
+        code = None
+        status = 1
+    print(
+        json.dumps(
+            {
+                "status": "error",
+                "error_type": type(exc).__name__,
+                "code": code,
+                "error": message,
+            },
+            ensure_ascii=False,
+        ),
+        file=sys.stderr,
+    )
+    return status
+
+
+def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRuntime:
+    runtime = TeamRuntime.load(
+        args.session,
+        provider_factory=None,
+        allow_live=bool(getattr(args, "allow_live", False)),
+    )
+    if needs_provider:
+        if runtime.state["provider"]["live"] and not args.allow_live:
+            raise TeamError(
+                "--allow-live is required for a live team provider invocation",
+                "live_not_allowed",
+            )
+        script_file = getattr(args, "script_file", None) or runtime.state["provider"].get(
+            "script_file"
+        )
+        runtime.provider_factory = make_provider_factory(
+            runtime.state["provider"]["name"], script_file
+        )
+    return runtime
+
+
+def _init(args: argparse.Namespace) -> int:
+    runtime = TeamRuntime.create(
+        args.session,
+        args.scenario_dir,
+        args.scenario,
+        provider_name=args.provider,
+        allow_live=args.allow_live,
+        require_execution_approval=(
+            True
+            if args.require_execution_approval is None and args.provider in LIVE_PROVIDERS
+            else args.require_execution_approval
+        ),
+        max_requests=args.max_requests,
+        max_steps=args.max_steps,
+        max_output_tokens=args.max_output_tokens,
+        timeout=args.timeout,
+        max_history_messages=args.max_history_messages,
+        max_tool_calls=args.max_tool_calls,
+        max_hops=args.max_hops,
+        max_depth=args.max_depth,
+        script_file=args.script_file,
+        force=args.force,
+    )
+    _print_json(runtime.summary())
+    return 0
+
+
+def _start_task(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    _print_json(runtime.start_task(str(args.task)))
+    return 0
+
+
+def _step(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=True)
+    result = runtime.step()
+    _print_json({"outcome": result, "summary": runtime.summary()})
+    return 1 if result["status"] in {"failed", "budget_exhausted"} else 0
+
+
+def _run(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=True)
+    result = runtime.run(args.max_steps)
+    _print_json(result)
+    return 1 if result["status"] in {"failed", "budget_exhausted"} else 0
+
+
+def _reply(args: argparse.Namespace) -> int:
+    if args.approve and args.reject:
+        raise TeamError("--approve and --reject are mutually exclusive", "invalid_reply")
+    runtime = _load_runtime(args, needs_provider=False)
+    result = runtime.reply(
+        args.request_id,
+        args.text or "",
+        approve=True if args.approve else None,
+        reject=True if args.reject else None,
+    )
+    _print_json(result)
+    return 0
+
+
+def _message(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    _print_json(runtime.send_human_message(args.text, args.recipient))
+    return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    _print_json(runtime.summary())
+    return 0
+
+
+def _export(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    output = args.output
+    if output is None:
+        output = runtime.session_path.with_suffix(".md")
+    text = runtime.export_markdown(output)
+    _print_json(
+        {
+            "status": "ok",
+            "output": str(Path(output).expanduser()),
+            "bytes": len(text.encode("utf-8")),
+        }
+    )
+    return 0
+
+
+def _scenarios(args: argparse.Namespace) -> int:
+    if args.action == "list":
+        _print_json({"scenarios": list_scenarios(args.scenario_dir)})
+    else:
+        _print_json(inspect_scenario(args.scenario_dir, args.scenario))
+    return 0
+
+
+def _add_common(parser: argparse.ArgumentParser, *, allow_live: bool = False) -> None:
+    parser.add_argument("--session", required=True, help="Team session JSON path or directory")
+    if allow_live:
+        parser.add_argument(
+            "--allow-live",
+            action="store_true",
+            help="Explicitly allow this process to construct/use a live provider",
+        )
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nlp-team",
+        description="Persisted four-role team runtime loaded from external mid-test Markdown",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    scenarios = sub.add_parser("scenarios", help="List or inspect external scenario folders")
+    scenarios_sub = scenarios.add_subparsers(dest="action", required=True)
+    sc_list = scenarios_sub.add_parser("list", help="List stable scenario ids")
+    sc_list.add_argument("--scenario-dir", required=True)
+    sc_list.set_defaults(handler=_scenarios)
+    sc_inspect = scenarios_sub.add_parser("inspect", help="Show exact roles/prompts/tasks")
+    sc_inspect.add_argument("--scenario-dir", required=True)
+    sc_inspect.add_argument("--scenario", required=True)
+    sc_inspect.set_defaults(handler=_scenarios)
+
+    init = sub.add_parser("init", help="Create a session from an external scenario")
+    init.add_argument("--scenario-dir", required=True)
+    init.add_argument("--scenario", required=True)
+    _add_common(init, allow_live=True)
+    init.add_argument("--provider", choices=PROVIDERS, default="scripted")
+    init.add_argument("--script-file", default=None)
+    init.add_argument("--max-requests", type=int, default=DEFAULT_MAX_REQUESTS)
+    init.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
+    init.add_argument("--max-output-tokens", type=int, default=DEFAULT_MAX_OUTPUT_TOKENS)
+    init.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
+    init.add_argument("--max-history-messages", type=int, default=DEFAULT_MAX_HISTORY_MESSAGES)
+    init.add_argument("--max-tool-calls", type=int, default=DEFAULT_MAX_TOOL_CALLS)
+    init.add_argument("--max-hops", type=int, default=DEFAULT_MAX_HOPS)
+    init.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH)
+    init.add_argument(
+        "--require-execution-approval",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help="Require a human approval before critical Python execution (live default: true)",
+    )
+    init.add_argument("--force", action="store_true", help="Replace an existing session")
+    init.set_defaults(handler=_init)
+
+    start = sub.add_parser("start-task", help="Post task 1 or 2 to the same group")
+    _add_common(start, allow_live=True)
+    start.add_argument("--task", choices=["1", "2"], required=True)
+    start.set_defaults(handler=_start_task)
+
+    step = sub.add_parser("step", help="Run one bounded model/tool step")
+    _add_common(step, allow_live=True)
+    step.add_argument("--script-file", default=None)
+    step.set_defaults(handler=_step)
+
+    run = sub.add_parser("run", help="Run bounded steps until wait/idle/delivery/budget")
+    _add_common(run, allow_live=True)
+    run.add_argument("--script-file", default=None)
+    run.add_argument("--max-steps", type=int, default=None)
+    run.set_defaults(handler=_run)
+
+    reply = sub.add_parser("reply", help="Answer a persisted human request exactly once")
+    _add_common(reply, allow_live=True)
+    reply.add_argument("--request-id", required=True)
+    reply.add_argument("--text", default="")
+    reply.add_argument("--approve", action="store_true")
+    reply.add_argument("--reject", action="store_true")
+    reply.set_defaults(handler=_reply)
+
+    message = sub.add_parser("message", help="Send a human group or private message")
+    _add_common(message, allow_live=True)
+    message.add_argument("--recipient", default=None, help="Role id; omit for the whole group")
+    message.add_argument("--text", required=True)
+    message.set_defaults(handler=_message)
+
+    status = sub.add_parser("status", help="Show persisted status, budget and usage")
+    _add_common(status, allow_live=True)
+    status.set_defaults(handler=_status)
+
+    export = sub.add_parser("export", help="Export dialogue, events and artifact manifest")
+    _add_common(export, allow_live=True)
+    export.add_argument("--output", default=None)
+    export.set_defaults(handler=_export)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        return int(args.handler(args))
+    except (TeamError, ScenarioError, ProviderError, OSError, ValueError) as exc:
+        return _error(exc)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

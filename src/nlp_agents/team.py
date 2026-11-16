@@ -1,0 +1,1855 @@
+"""Persisted, model-driven four-role team runtime.
+
+This module is a small reusable harness rather than a task-specific workflow.
+The scheduler is a queue filled by the active model's ``delegate_task`` tool
+calls and by the human posting a task. Each role has its own provider history,
+workspace and Docker sandbox. A human clarification or a critical Python
+approval pauses the exact tool batch, is persisted atomically, and can be
+resumed in a new process without replaying completed file writes.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+import json
+import os
+import re
+import time
+import uuid
+from collections.abc import Callable
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Protocol
+
+from nlp_agents.providers import CallBudget, ProviderError
+from nlp_agents.sandbox import DockerSandbox, SandboxError
+from nlp_agents.scenario import load_scenario
+from nlp_agents.tools import execute_tool, tool_definitions
+from nlp_agents.workspace import Workspace, WorkspaceError
+
+SCHEMA_VERSION = 1
+DEFAULT_MAX_REQUESTS = 12
+DEFAULT_MAX_STEPS = 24
+DEFAULT_MAX_OUTPUT_TOKENS = 512
+DEFAULT_TIMEOUT_SECONDS = 60.0
+DEFAULT_MAX_HISTORY_MESSAGES = 40
+DEFAULT_MAX_TOOL_CALLS = 8
+DEFAULT_MAX_HOPS = 6
+DEFAULT_MAX_DEPTH = 4
+GROUP_RECIPIENTS = frozenset({"group", "all", "everyone", "*"})
+LIVE_PROVIDERS = frozenset({"school", "deepseek"})
+EXECUTION_TOOL = "execute_python"
+COLLAB_TOOL_NAMES = frozenset({"delegate_task", "send_message", "ask_human", "finish_task"})
+TASK_STATUSES = frozenset(
+    {"pending", "running", "waiting_human", "delivered", "failed", "budget_exhausted"}
+)
+_FORBIDDEN_STATE_KEYS = frozenset(
+    {
+        "api_key",
+        "api-key",
+        "apikey",
+        "authorization",
+        "cookie",
+        "password",
+        "secret",
+        "access_token",
+        "refresh_token",
+        "token",
+        "provider_object",
+        "headers",
+    }
+)
+_SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+
+
+class TeamError(ValueError):
+    """A rejected team operation with a stable machine-readable code."""
+
+    def __init__(self, message: str, code: str = "team_error"):
+        super().__init__(message)
+        self.code = code
+
+
+class ProviderProtocol(Protocol):
+    def respond(self, messages: list[dict], tools: list[dict]) -> dict: ...
+
+
+ProviderFactory = Callable[[str, dict, CallBudget], ProviderProtocol]
+SandboxFactory = Callable[[Workspace], Any]
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _positive_int(name: str, value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+        raise TeamError(f"{name} must be a positive integer", "invalid_config")
+    return value
+
+
+def _positive_float(name: str, value: object) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+        raise TeamError(f"{name} must be a positive number", "invalid_config")
+    return float(value)
+
+
+def _json_safe(value: object) -> bool:
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _check_forbidden_keys(value: object, path: str = "state") -> None:
+    if isinstance(value, dict):
+        for key, item in value.items():
+            if isinstance(key, str) and key.casefold() in _FORBIDDEN_STATE_KEYS:
+                raise TeamError(f"Forbidden persisted key at {path}.{key}", "secret_in_state")
+            _check_forbidden_keys(item, f"{path}.{key}")
+    elif isinstance(value, list):
+        for index, item in enumerate(value):
+            _check_forbidden_keys(item, f"{path}[{index}]")
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise TeamError("Session path must not be a symlink", "symlink_escape")
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("w", encoding="utf-8") as handle:
+            handle.write(text)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        try:
+            if temporary.exists():
+                temporary.unlink()
+        except OSError:
+            pass
+
+
+def resolve_session_path(value: str | Path) -> Path:
+    """Accept either a JSON file path or a directory, without reading secrets."""
+    path = Path(value).expanduser()
+    if path.is_symlink():
+        raise TeamError("Session path must not be a symlink", "symlink_escape")
+    if (path.exists() and path.is_dir()) or path.suffix.lower() != ".json":
+        path = path / "session.json"
+    return path.resolve(strict=False)
+
+
+def _workspace_name(session_path: Path) -> str:
+    stem = re.sub(r"[^A-Za-z0-9_-]", "_", session_path.stem)
+    if not stem or not stem[0].isalnum():
+        stem = f"team-{stem or 'session'}"
+    return f"{stem}-workspaces"
+
+
+def _collab_tool_definitions() -> list[dict]:
+    def schema(properties: dict, required: list[str]) -> dict:
+        return {
+            "type": "object",
+            "properties": properties,
+            "required": required,
+            "additionalProperties": False,
+        }
+
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": "delegate_task",
+                "description": (
+                    "Queue a concrete sub-task for another role. The recipient must be a "
+                    "known role other than yourself. The scheduler runs it after this turn."
+                ),
+                "parameters": schema(
+                    {
+                        "recipient": {
+                            "type": "string",
+                            "description": "Known role id to receive the sub-task.",
+                        },
+                        "task": {
+                            "type": "string",
+                            "description": "Concrete task, context and expected output.",
+                        },
+                    },
+                    ["recipient", "task"],
+                ),
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "send_message",
+                "description": (
+                    "Send a message to one role privately, or to every role participant "
+                    "with recipient 'group'."
+                ),
+                "parameters": schema(
+                    {
+                        "recipient": {
+                            "type": "string",
+                            "description": "Role id, or 'group' for all role participants.",
+                        },
+                        "content": {"type": "string", "description": "Message text."},
+                    },
+                    ["recipient", "content"],
+                ),
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "ask_human",
+                "description": (
+                    "Pause this task and ask the human requester a clarification. "
+                    "No later tool calls from this response run until the human replies."
+                ),
+                "parameters": schema(
+                    {
+                        "question": {
+                            "type": "string",
+                            "description": "Specific question for the human requester.",
+                        }
+                    },
+                    ["question"],
+                ),
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": "finish_task",
+                "description": (
+                    "Signal that the current task deliverable is ready and supply a "
+                    "summary. This is delivery, not human-verified success."
+                ),
+                "parameters": schema(
+                    {
+                        "summary": {
+                            "type": "string",
+                            "description": "What was produced, where it is, and known limits.",
+                        }
+                    },
+                    ["summary"],
+                ),
+            },
+        },
+    ]
+
+
+def team_tool_definitions(sandbox: object | None) -> list[dict]:
+    """Inject collaboration tools alongside the existing file tools."""
+    return [*tool_definitions(sandbox), *_collab_tool_definitions()]
+
+
+class ScriptedTeamProvider:
+    """Deterministic offline test provider; it is not a language model."""
+
+    def __init__(self, agent_id: str, responses: list[dict], state: dict | None = None):
+        if not isinstance(responses, list):
+            raise TeamError("Scripted responses must be a list", "invalid_script")
+        self.agent_id = agent_id
+        self.responses = copy.deepcopy(responses)
+        self.state = state if isinstance(state, dict) else {}
+        if not isinstance(self.state.get("position"), int):
+            self.state["position"] = 0
+
+    def respond(self, messages: list[dict], tools: list[dict]) -> dict:
+        position = self.state.get("position", 0)
+        if position >= len(self.responses):
+            raise ProviderError(f"Scripted provider exhausted for {self.agent_id}")
+        self.state["position"] = position + 1
+        return copy.deepcopy(self.responses[position])
+
+
+def _validate_reply(value: object) -> dict:
+    if not isinstance(value, dict):
+        raise TeamError("Model reply was not an object", "invalid_model_reply")
+    if value.get("role") != "assistant":
+        raise TeamError("Model reply role was not assistant", "invalid_model_reply")
+    content = value.get("content")
+    if content is not None and not isinstance(content, str):
+        raise TeamError("Model reply content was not text", "invalid_model_reply")
+    tool_calls = value.get("tool_calls")
+    if tool_calls is None:
+        tool_calls = []
+    if not isinstance(tool_calls, list):
+        raise TeamError("Model reply tool_calls was not a list", "invalid_model_reply")
+    if content is None and not tool_calls:
+        raise TeamError("Model reply had neither content nor tool calls", "invalid_model_reply")
+    normalized_calls: list[dict] = []
+    for call in tool_calls:
+        if not isinstance(call, dict):
+            raise TeamError("Model reply contained a malformed tool call", "invalid_model_reply")
+        call_id = call.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            raise TeamError("Model reply tool call had no id", "invalid_model_reply")
+        function = call.get("function")
+        if not isinstance(function, dict):
+            raise TeamError("Model reply tool call had no function", "invalid_model_reply")
+        name = function.get("name")
+        if not isinstance(name, str) or not name:
+            raise TeamError("Model reply tool call had no name", "invalid_model_reply")
+        arguments = function.get("arguments", "{}")
+        if not isinstance(arguments, str):
+            raise TeamError("Model reply tool arguments were not text", "invalid_model_reply")
+        normalized_calls.append(
+            {
+                "id": call_id,
+                "type": "function",
+                "function": {"name": name, "arguments": arguments},
+            }
+        )
+    reply = {"role": "assistant", "content": content}
+    if normalized_calls:
+        reply["tool_calls"] = normalized_calls
+    return reply
+
+
+def _safe_failure(exc: Exception, phase: str) -> dict:
+    if isinstance(exc, (ProviderError, TeamError)):
+        message = str(exc)
+    else:
+        # Never copy arbitrary exception text, headers or response bodies.
+        message = f"{type(exc).__name__} during {phase}"
+    return {
+        "type": type(exc).__name__,
+        "code": getattr(exc, "code", None),
+        "message": message[:500],
+        "phase": phase,
+        "at": _now(),
+    }
+
+
+def _validate_state(state: object) -> dict:
+    if not isinstance(state, dict):
+        raise TeamError("Session state must be an object", "invalid_state")
+    _check_forbidden_keys(state)
+    if state.get("schema_version") != SCHEMA_VERSION:
+        raise TeamError("Unsupported team state schema version", "unsupported_schema")
+    for key in (
+        "session_id",
+        "created_at",
+        "updated_at",
+        "scenario",
+        "provider",
+        "config",
+        "budget",
+        "agents",
+        "tasks",
+        "queue",
+        "pending_human",
+        "answered_request_ids",
+        "event_log",
+        "counters",
+        "timing",
+        "workspace_root",
+    ):
+        if key not in state:
+            raise TeamError(f"Session state is missing {key!r}", "invalid_state")
+    if not isinstance(state["workspace_root"], str) or not _SESSION_NAME_RE.fullmatch(
+        state["workspace_root"]
+    ):
+        raise TeamError("Invalid workspace root name", "invalid_state")
+
+    scenario = state["scenario"]
+    if not isinstance(scenario, dict):
+        raise TeamError("Scenario snapshot must be an object", "invalid_state")
+    roles = scenario.get("roles")
+    tasks = scenario.get("tasks")
+    if not isinstance(roles, list) or len(roles) != 4:
+        raise TeamError("Scenario snapshot must contain four roles", "invalid_state")
+    role_ids: list[str] = []
+    for role in roles:
+        if not isinstance(role, dict) or not isinstance(role.get("agent_id"), str):
+            raise TeamError("Invalid role snapshot", "invalid_state")
+        role_ids.append(role["agent_id"])
+    if len(set(role_ids)) != 4:
+        raise TeamError("Scenario snapshot has duplicate roles", "invalid_state")
+    if not isinstance(tasks, list) or len(tasks) != 2:
+        raise TeamError("Scenario snapshot must contain two tasks", "invalid_state")
+    task_ids: list[str] = []
+    for task in tasks:
+        if not isinstance(task, dict) or not isinstance(task.get("task_id"), str):
+            raise TeamError("Invalid task snapshot", "invalid_state")
+        task_ids.append(task["task_id"])
+
+    agents = state["agents"]
+    if not isinstance(agents, dict) or set(agents) != set(role_ids):
+        raise TeamError("Agent table does not match the scenario roles", "invalid_state")
+    role_snapshot = {role["agent_id"]: role for role in roles}
+    for agent_id, agent in agents.items():
+        if not isinstance(agent, dict):
+            raise TeamError("Agent state must be an object", "invalid_state")
+        if not isinstance(agent.get("prompt"), str) or not isinstance(agent.get("messages"), list):
+            raise TeamError("Agent state is incomplete", "invalid_state")
+        if agent.get("role") != role_snapshot[agent_id].get("role"):
+            raise TeamError("Agent role does not match the scenario snapshot", "invalid_state")
+        if agent.get("prompt") != role_snapshot[agent_id].get("prompt"):
+            raise TeamError("Agent prompt does not match the scenario snapshot", "invalid_state")
+        for message in agent["messages"]:
+            if not isinstance(message, dict) or message.get("role") not in {
+                "user",
+                "assistant",
+                "tool",
+            }:
+                raise TeamError("Agent history contains an invalid message", "invalid_state")
+            if message.get("content") is not None and not isinstance(message.get("content"), str):
+                raise TeamError("Agent message content must be text or null", "invalid_state")
+            if message.get("role") == "tool" and not isinstance(message.get("tool_call_id"), str):
+                raise TeamError("Tool observation has no tool_call_id", "invalid_state")
+        if not isinstance(agent.get("provider_state"), dict):
+            raise TeamError("Agent provider state must be an object", "invalid_state")
+        if not _json_safe(agent["provider_state"]):
+            raise TeamError("Agent provider state must be JSON", "invalid_state")
+
+    task_table = state["tasks"]
+    if not isinstance(task_table, dict) or set(task_table) != set(task_ids):
+        raise TeamError("Task table does not match the scenario tasks", "invalid_state")
+    for task_id, task in task_table.items():
+        if not isinstance(task, dict) or task.get("status") not in TASK_STATUSES:
+            raise TeamError(f"Invalid status for task {task_id}", "invalid_state")
+        if not isinstance(task.get("delivered"), bool):
+            raise TeamError("Task delivered flag must be boolean", "invalid_state")
+        if task.get("human_acceptance") not in {"unverified", "pending"}:
+            raise TeamError("Invalid human acceptance state", "invalid_state")
+
+    config = state["config"]
+    if not isinstance(config, dict):
+        raise TeamError("Config must be an object", "invalid_state")
+    for key in (
+        "require_execution_approval",
+        "max_history_messages",
+        "max_tool_calls",
+        "max_hops",
+        "max_depth",
+        "requested_output_tokens",
+        "timeout",
+    ):
+        if key not in config:
+            raise TeamError(f"Config is missing {key}", "invalid_state")
+    if not isinstance(config["require_execution_approval"], bool):
+        raise TeamError("Approval config must be boolean", "invalid_state")
+    for key in ("max_history_messages", "max_tool_calls", "max_hops", "max_depth"):
+        _positive_int(key, config[key])
+    _positive_int("requested_output_tokens", config["requested_output_tokens"])
+    _positive_float("timeout", config["timeout"])
+
+    budget = state["budget"]
+    if not isinstance(budget, dict):
+        raise TeamError("Budget must be an object", "invalid_state")
+    for key in ("max_requests", "max_steps", "requests_used", "steps_used"):
+        value = budget.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value < 0:
+            raise TeamError(f"Budget {key} is invalid", "invalid_state")
+    if budget["max_requests"] < 1 or budget["max_steps"] < 1:
+        raise TeamError("Budget limits must be positive", "invalid_state")
+    usage = budget.get("usage")
+    if not isinstance(usage, dict):
+        raise TeamError("Usage must be an object", "invalid_state")
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        value = usage.get(key)
+        if value is not None and (
+            not isinstance(value, int) or isinstance(value, bool) or value < 0
+        ):
+            raise TeamError("Usage counters are invalid", "invalid_state")
+    if not isinstance(usage.get("unknown_calls"), int) or usage["unknown_calls"] < 0:
+        raise TeamError("Usage unknown counter is invalid", "invalid_state")
+
+    counters = state["counters"]
+    if not isinstance(counters, dict):
+        raise TeamError("Counters must be an object", "invalid_state")
+    for key in ("events", "human_requests", "delegation_hops"):
+        if not isinstance(counters.get(key), int) or counters[key] < 0:
+            raise TeamError("Counter is invalid", "invalid_state")
+
+    queued = state["queue"]
+    if not isinstance(queued, list):
+        raise TeamError("Queue must be a list", "invalid_state")
+    for item in [*queued, *([state["active_item"]] if state.get("active_item") else [])]:
+        if not isinstance(item, dict):
+            raise TeamError("Queue item must be an object", "invalid_state")
+        if item.get("recipient") not in role_ids:
+            raise TeamError("Queue item has an unknown recipient", "invalid_state")
+        if item.get("task_id") not in task_ids:
+            raise TeamError("Queue item has an unknown task", "invalid_state")
+        chain = item.get("chain")
+        if not isinstance(chain, list) or not all(role in role_ids for role in chain):
+            raise TeamError("Queue dependency chain is invalid", "invalid_state")
+        if not isinstance(item.get("depth"), int) or item["depth"] < 0:
+            raise TeamError("Queue depth is invalid", "invalid_state")
+
+    answered = state["answered_request_ids"]
+    if not isinstance(answered, list) or not all(isinstance(item, str) for item in answered):
+        raise TeamError("Answered request ids are invalid", "invalid_state")
+    if len(set(answered)) != len(answered):
+        raise TeamError("Answered request ids contain duplicates", "invalid_state")
+
+    pending = state["pending_human"]
+    if pending is not None:
+        if not isinstance(pending, dict):
+            raise TeamError("Pending human request must be an object", "invalid_state")
+        request_id = pending.get("request_id")
+        if not isinstance(request_id, str) or not request_id:
+            raise TeamError("Pending human request has no id", "invalid_state")
+        if request_id in answered:
+            raise TeamError("Pending human request was already answered", "invalid_state")
+        if pending.get("agent_id") not in role_ids:
+            raise TeamError("Pending human request has an unknown agent", "invalid_state")
+        if pending.get("task_id") not in task_ids:
+            raise TeamError("Pending human request has an unknown task", "invalid_state")
+        if not request_id.startswith("human-"):
+            raise TeamError("Pending human request id is invalid", "invalid_state")
+        if pending.get("kind") not in {"question", "approval"}:
+            raise TeamError("Pending human request kind is invalid", "invalid_state")
+        resume = pending.get("resume_action")
+        if not isinstance(resume, dict) or not isinstance(resume.get("tool_call"), dict):
+            raise TeamError("Pending human request has no resume action", "invalid_state")
+        if resume.get("agent_id") != pending.get("agent_id"):
+            raise TeamError("Pending human request agent mismatch", "invalid_state")
+        if resume.get("task_id") != pending.get("task_id"):
+            raise TeamError("Pending human request task mismatch", "invalid_state")
+        if not isinstance(resume.get("remaining_calls"), list):
+            raise TeamError("Pending human request has no remaining calls", "invalid_state")
+
+    events = state["event_log"]
+    if not isinstance(events, list):
+        raise TeamError("Event log must be a list", "invalid_state")
+    for event in events:
+        if not isinstance(event, dict):
+            raise TeamError("Event log entry must be an object", "invalid_state")
+        for key in ("event_id", "timestamp", "task_id", "type", "sender", "status"):
+            if key not in event:
+                raise TeamError(f"Event log entry is missing {key}", "invalid_state")
+        recipients = event.get("recipients")
+        if not isinstance(recipients, list) or not all(
+            isinstance(item, str) for item in recipients
+        ):
+            raise TeamError("Event recipients are invalid", "invalid_state")
+
+    provider = state["provider"]
+    if not isinstance(provider, dict) or not isinstance(provider.get("name"), str):
+        raise TeamError("Provider configuration is invalid", "invalid_state")
+    if not isinstance(provider.get("live"), bool):
+        raise TeamError("Provider live flag is invalid", "invalid_state")
+    if "script_file" in provider and (
+        not isinstance(provider["script_file"], str) or not provider["script_file"].strip()
+    ):
+        raise TeamError("Provider script file is invalid", "invalid_state")
+
+    timing = state["timing"]
+    if (
+        not isinstance(timing, dict)
+        or not isinstance(timing.get("active_seconds"), (int, float))
+        or timing["active_seconds"] < 0
+    ):
+        raise TeamError("Timing state is invalid", "invalid_state")
+    return state
+
+
+class TeamRuntime:
+    """A persisted four-role runtime independent of any particular scenario."""
+
+    def __init__(
+        self,
+        *,
+        session_path: Path,
+        state: dict,
+        provider_factory: ProviderFactory | None,
+        allow_live: bool,
+        sandbox_factory: SandboxFactory | None,
+    ):
+        self.session_path = session_path
+        self.state = state
+        self.provider_factory = provider_factory
+        self.allow_live = allow_live
+        self.sandbox_factory = sandbox_factory or (lambda workspace: DockerSandbox(workspace))
+        self.workspaces: dict[str, Workspace] = {}
+        self.sandboxes: dict[str, Any] = {}
+        self._providers: dict[str, ProviderProtocol] = {}
+        self._usage_seen = {
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "total_tokens": 0,
+            "unknown_calls": 0,
+        }
+        self._step_started: float | None = None
+        self._step_accounted = True
+        self._ensure_workspaces()
+        remaining = max(
+            1, self.state["budget"]["max_requests"] - self.state["budget"]["requests_used"]
+        )
+        self._call_budget = CallBudget(
+            max_calls=remaining,
+            max_output_tokens=self.state["config"]["requested_output_tokens"],
+            timeout=self.state["config"]["timeout"],
+        )
+
+    @classmethod
+    def create(
+        cls,
+        session_path: str | Path,
+        scenario_dir: str | Path,
+        scenario_id: str,
+        *,
+        provider_name: str = "scripted",
+        provider_factory: ProviderFactory | None = None,
+        allow_live: bool = False,
+        sandbox_factory: SandboxFactory | None = None,
+        require_execution_approval: bool | None = None,
+        max_requests: int = DEFAULT_MAX_REQUESTS,
+        max_steps: int = DEFAULT_MAX_STEPS,
+        max_output_tokens: int = DEFAULT_MAX_OUTPUT_TOKENS,
+        timeout: float = DEFAULT_TIMEOUT_SECONDS,
+        max_history_messages: int = DEFAULT_MAX_HISTORY_MESSAGES,
+        max_tool_calls: int = DEFAULT_MAX_TOOL_CALLS,
+        max_hops: int = DEFAULT_MAX_HOPS,
+        max_depth: int = DEFAULT_MAX_DEPTH,
+        script_file: str | None = None,
+        force: bool = False,
+    ) -> TeamRuntime:
+        _positive_int("max_requests", max_requests)
+        _positive_int("max_steps", max_steps)
+        _positive_int("max_output_tokens", max_output_tokens)
+        _positive_float("timeout", timeout)
+        _positive_int("max_history_messages", max_history_messages)
+        _positive_int("max_tool_calls", max_tool_calls)
+        _positive_int("max_hops", max_hops)
+        _positive_int("max_depth", max_depth)
+        if not isinstance(provider_name, str) or not re.fullmatch(
+            r"[A-Za-z0-9_-]{1,32}", provider_name
+        ):
+            raise TeamError("provider name is invalid", "invalid_config")
+        scenario = load_scenario(scenario_dir, scenario_id)
+        path = resolve_session_path(session_path)
+        if path.exists() and not force:
+            raise TeamError("Session already exists; use force to replace it", "session_exists")
+        if path.is_symlink():
+            raise TeamError("Session path must not be a symlink", "symlink_escape")
+        live = provider_name in LIVE_PROVIDERS
+        approval = live if require_execution_approval is None else bool(require_execution_approval)
+        created = _now()
+        state: dict[str, Any] = {
+            "schema_version": SCHEMA_VERSION,
+            "session_id": uuid.uuid4().hex,
+            "created_at": created,
+            "updated_at": created,
+            "workspace_root": _workspace_name(path),
+            "scenario": scenario.to_dict(),
+            "provider": {"name": provider_name, "live": live},
+            "config": {
+                "require_execution_approval": approval,
+                "max_history_messages": max_history_messages,
+                "max_tool_calls": max_tool_calls,
+                "max_hops": max_hops,
+                "max_depth": max_depth,
+                "requested_output_tokens": max_output_tokens,
+                "timeout": float(timeout),
+            },
+            "budget": {
+                "max_requests": max_requests,
+                "max_steps": max_steps,
+                "requests_used": 0,
+                "steps_used": 0,
+                "usage": {
+                    "prompt_tokens": None,
+                    "completion_tokens": None,
+                    "total_tokens": None,
+                    "unknown_calls": 0,
+                },
+                "exhausted": False,
+                "exhausted_reason": None,
+            },
+            "agents": {
+                role.agent_id: {
+                    "agent_id": role.agent_id,
+                    "role": role.role,
+                    "prompt": role.prompt,
+                    "messages": [],
+                    "provider_state": {},
+                    "status": "available",
+                    "turns": 0,
+                }
+                for role in scenario.roles
+            },
+            "tasks": {
+                task.task_id: {
+                    "task_id": task.task_id,
+                    "title": task.title,
+                    "status": "pending",
+                    "delivered": False,
+                    "human_acceptance": "unverified",
+                    "summary": None,
+                    "started_at": None,
+                    "finished_at": None,
+                    "error": None,
+                }
+                for task in scenario.tasks
+            },
+            "active_task_id": None,
+            "active_item": None,
+            "queue": [],
+            "pending_human": None,
+            "answered_request_ids": [],
+            "event_log": [],
+            "counters": {"events": 0, "human_requests": 0, "delegation_hops": 0},
+            "timing": {"active_seconds": 0.0, "last_step_seconds": 0.0},
+            "last_error": None,
+        }
+        if script_file is not None:
+            if not isinstance(script_file, str) or not script_file.strip():
+                raise TeamError("script file must be a non-empty path", "invalid_config")
+            state["provider"]["script_file"] = str(Path(script_file).expanduser())
+        runtime = cls(
+            session_path=path,
+            state=state,
+            provider_factory=provider_factory,
+            allow_live=allow_live,
+            sandbox_factory=sandbox_factory,
+        )
+        runtime._save()
+        return runtime
+
+    @classmethod
+    def load(
+        cls,
+        session_path: str | Path,
+        *,
+        provider_factory: ProviderFactory | None = None,
+        allow_live: bool = False,
+        sandbox_factory: SandboxFactory | None = None,
+    ) -> TeamRuntime:
+        path = resolve_session_path(session_path)
+        if path.is_symlink():
+            raise TeamError("Session path must not be a symlink", "symlink_escape")
+        try:
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError as exc:
+            raise TeamError("Session does not exist", "session_missing") from exc
+        except OSError as exc:
+            raise TeamError("Session could not be read", "session_unreadable") from exc
+        try:
+            state = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise TeamError("Session is not valid JSON", "invalid_state") from exc
+        _validate_state(state)
+        return cls(
+            session_path=path,
+            state=state,
+            provider_factory=provider_factory,
+            allow_live=allow_live,
+            sandbox_factory=sandbox_factory,
+        )
+
+    def _ensure_workspaces(self) -> None:
+        root = self.session_path.parent / self.state["workspace_root"]
+        if root.is_symlink():
+            raise TeamError("Workspace root must not be a symlink", "symlink_escape")
+        root.mkdir(parents=True, exist_ok=True)
+        for agent_id in self.state["agents"]:
+            workspace = Workspace(root, agent_id)
+            self.workspaces[agent_id] = workspace
+            self.sandboxes[agent_id] = self.sandbox_factory(workspace)
+
+    def _save(self) -> None:
+        self.state["updated_at"] = _now()
+        _validate_state(self.state)
+        text = json.dumps(self.state, ensure_ascii=False, indent=2, sort_keys=True)
+        _atomic_write_text(self.session_path, f"{text}\n")
+
+    def _event(
+        self, event_type: str, *, sender: str, recipients: list[str], status: str, **extra: Any
+    ) -> dict:
+        self.state["counters"]["events"] += 1
+        event = {
+            "event_id": f"event-{self.state['counters']['events']:06d}",
+            "timestamp": _now(),
+            "task_id": extra.pop("task_id", self.state.get("active_task_id") or ""),
+            "type": event_type,
+            "sender": sender,
+            "recipients": list(recipients),
+            "status": status,
+            **extra,
+        }
+        self.state["event_log"].append(event)
+        return event
+
+    def _append_message(self, agent_id: str, message: dict) -> None:
+        agent = self.state["agents"][agent_id]
+        agent["messages"].append(copy.deepcopy(message))
+        limit = self.state["config"]["max_history_messages"]
+        if len(agent["messages"]) > limit:
+            del agent["messages"][: len(agent["messages"]) - limit]
+
+    def _append_observation(self, agent_id: str, call: dict, payload: dict) -> dict:
+        call_id = call.get("id") if isinstance(call, dict) else None
+        observation = {
+            "role": "tool",
+            "tool_call_id": call_id if isinstance(call_id, str) and call_id else "unknown",
+            "content": json.dumps(payload, ensure_ascii=False),
+        }
+        self._append_message(agent_id, observation)
+        return observation
+
+    def _provider_messages(self, agent_id: str) -> list[dict]:
+        agent = self.state["agents"][agent_id]
+        limit = self.state["config"]["max_history_messages"]
+        return [
+            {"role": "system", "content": agent["prompt"]},
+            *copy.deepcopy(agent["messages"][-limit:]),
+        ]
+
+    def _provider_for(self, agent_id: str) -> ProviderProtocol:
+        if self.provider_factory is None:
+            raise TeamError("No provider factory is configured", "provider_unavailable")
+        if agent_id not in self._providers:
+            provider_state = self.state["agents"][agent_id]["provider_state"]
+            self._providers[agent_id] = self.provider_factory(
+                agent_id, provider_state, self._call_budget
+            )
+        return self._providers[agent_id]
+
+    def _record_usage(self, provider: object) -> None:
+        budget = getattr(provider, "budget", None)
+        if budget is None:
+            return
+        usage = getattr(budget, "usage", None)
+        if not isinstance(usage, dict):
+            return
+        state_usage = self.state["budget"]["usage"]
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                delta = value - self._usage_seen.get(key, 0)
+                if delta > 0:
+                    current = state_usage.get(key)
+                    state_usage[key] = (current or 0) + delta
+                self._usage_seen[key] = value
+        unknown = usage.get("unknown_calls")
+        if isinstance(unknown, int) and not isinstance(unknown, bool) and unknown >= 0:
+            delta = unknown - self._usage_seen.get("unknown_calls", 0)
+            if delta > 0:
+                state_usage["unknown_calls"] += delta
+            self._usage_seen["unknown_calls"] = unknown
+        self.state["budget"]["usage"] = state_usage
+
+    def _account_step(self) -> None:
+        if not self._step_accounted and self._step_started is not None:
+            elapsed = max(0.0, time.perf_counter() - self._step_started)
+            self.state["timing"]["active_seconds"] = round(
+                float(self.state["timing"]["active_seconds"]) + elapsed, 6
+            )
+            self.state["timing"]["last_step_seconds"] = round(elapsed, 6)
+            self._step_accounted = True
+
+    def _outcome(self, status: str, *, agent_id: str | None = None) -> dict:
+        pending = self.state["pending_human"]
+        return {
+            "status": status,
+            "agent_id": agent_id,
+            "active_task_id": self.state["active_task_id"],
+            "queue_length": len(self.state["queue"]),
+            "pending_request_id": pending["request_id"] if pending else None,
+            "requests_used": self.state["budget"]["requests_used"],
+            "steps_used": self.state["budget"]["steps_used"],
+        }
+
+    def _exhaust_budget(self, reason: str, task_id: str | None = None) -> None:
+        budget = self.state["budget"]
+        budget["exhausted"] = True
+        budget["exhausted_reason"] = reason
+        budget["requests_used"] = max(budget["requests_used"], 0)
+        target = task_id or self.state.get("active_task_id")
+        if target and target in self.state["tasks"]:
+            task = self.state["tasks"][target]
+            task["status"] = "budget_exhausted"
+            task["error"] = {"code": "budget_exhausted", "message": reason}
+        self.state["active_item"] = None
+        self._event(
+            "budget_exhausted",
+            sender="runtime",
+            recipients=[],
+            status="budget_exhausted",
+            task_id=target or "",
+            reason=reason,
+        )
+        self._save()
+
+    def start_task(self, task_id: str) -> dict:
+        task_id = str(task_id)
+        if task_id not in self.state["tasks"]:
+            raise TeamError(f"Unknown task: {task_id}", "unknown_task")
+        if self.state["pending_human"] is not None:
+            raise TeamError("Reply to the pending human request first", "waiting_human")
+        if self.state["active_item"] is not None or self.state["queue"]:
+            raise TeamError("Another task is still active", "task_busy")
+        task = self.state["tasks"][task_id]
+        if task["status"] == "delivered":
+            raise TeamError("Task was already delivered", "task_delivered")
+        scenario_task = next(
+            item for item in self.state["scenario"]["tasks"] if item["task_id"] == task_id
+        )
+        role_ids = [role["agent_id"] for role in self.state["scenario"]["roles"]]
+        first = role_ids[0]
+        task["status"] = "running"
+        task["started_at"] = _now()
+        task["finished_at"] = None
+        task["summary"] = None
+        task["error"] = None
+        self.state["active_task_id"] = task_id
+        content = f"[Group task {task_id} from human]\n{scenario_task['text']}"
+        for agent_id in role_ids:
+            self._append_message(agent_id, {"role": "user", "content": content})
+        event = self._event(
+            "task_started",
+            sender="human",
+            recipients=role_ids,
+            status="running",
+            task_id=task_id,
+            content=scenario_task["text"],
+            group=True,
+        )
+        self.state["queue"].append(
+            {
+                "recipient": first,
+                "sender": "human",
+                "task": scenario_task["text"],
+                "task_id": task_id,
+                "kind": "task",
+                "depth": 0,
+                "chain": [first],
+                "parent": "human",
+                "created_at": _now(),
+                "source_event": event["event_id"],
+            }
+        )
+        self._save()
+        return self.summary()
+
+    def send_human_message(self, text: str, recipient: str | None = None) -> dict:
+        if not isinstance(text, str) or not text.strip():
+            raise TeamError("Message text must be non-empty", "invalid_message")
+        role_ids = [role["agent_id"] for role in self.state["scenario"]["roles"]]
+        task_id = self.state.get("active_task_id") or ""
+        if recipient is None or recipient.casefold() in GROUP_RECIPIENTS:
+            for agent_id in role_ids:
+                self._append_message(
+                    agent_id, {"role": "user", "content": f"[Group message from human]\n{text}"}
+                )
+            event = self._event(
+                "group_message",
+                sender="human",
+                recipients=role_ids,
+                status="delivered",
+                task_id=task_id,
+                content=text,
+                group=True,
+            )
+        else:
+            if recipient not in self.state["agents"]:
+                raise TeamError(f"Unknown recipient: {recipient}", "unknown_agent")
+            self._append_message(
+                recipient,
+                {"role": "user", "content": f"[Private message from human]\n{text}"},
+            )
+            event = self._event(
+                "human_message",
+                sender="human",
+                recipients=[recipient],
+                status="delivered",
+                task_id=task_id,
+                content=text,
+                private=True,
+            )
+        self._save()
+        return {
+            "event_id": event["event_id"],
+            "recipients": event["recipients"],
+            "private": bool(event.get("private")),
+        }
+
+    def _begin_human_request(
+        self,
+        *,
+        agent_id: str,
+        task_id: str,
+        kind: str,
+        question: str,
+        call: dict,
+        remaining_calls: list[dict],
+    ) -> dict:
+        self.state["counters"]["human_requests"] += 1
+        request_id = f"human-{self.state['counters']['human_requests']:04d}"
+        pending = {
+            "request_id": request_id,
+            "agent_id": agent_id,
+            "task_id": task_id,
+            "kind": kind,
+            "question": question,
+            "created_at": _now(),
+            "resume_action": {
+                "agent_id": agent_id,
+                "task_id": task_id,
+                "tool_call": copy.deepcopy(call),
+                "remaining_calls": copy.deepcopy(remaining_calls),
+            },
+        }
+        self.state["pending_human"] = pending
+        task = self.state["tasks"][task_id]
+        task["status"] = "waiting_human"
+        self.state["agents"][agent_id]["status"] = "waiting_human"
+        event_type = "human_request" if kind == "question" else "approval_request"
+        status = "waiting_human"
+        self._event(
+            event_type,
+            sender=agent_id,
+            recipients=["human"],
+            status=status,
+            task_id=task_id,
+            request_id=request_id,
+            question=question,
+            tool_call_id=call.get("id"),
+            private=True,
+        )
+        return pending
+
+    def _parse_arguments(self, call: dict) -> tuple[dict | None, str | None]:
+        function = call.get("function")
+        if not isinstance(function, dict):
+            return None, "Tool call is missing a function object"
+        raw = function.get("arguments", "{}")
+        if not isinstance(raw, str):
+            return None, "Tool arguments must be a JSON string"
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None, "Tool arguments are not valid JSON"
+        if not isinstance(parsed, dict):
+            return None, "Tool arguments must be a JSON object"
+        return parsed, None
+
+    def _reject_extra_arguments(self, args: dict, allowed: set[str]) -> str | None:
+        extra = sorted(set(args) - allowed)
+        if extra:
+            return f"Unexpected argument(s): {', '.join(extra)}"
+        return None
+
+    def _handle_delegate(self, agent_id: str, task_id: str, args: dict) -> dict:
+        recipient = args.get("recipient")
+        task = args.get("task")
+        if not isinstance(recipient, str) or not recipient:
+            return {"error": "recipient must be a non-empty role id", "code": "invalid_arguments"}
+        if not isinstance(task, str) or not task.strip():
+            return {"error": "task must be non-empty text", "code": "invalid_arguments"}
+        if recipient not in self.state["agents"]:
+            return {"error": f"Unknown recipient role: {recipient}", "code": "unknown_agent"}
+        if recipient == agent_id:
+            return {"error": "An agent cannot delegate to itself", "code": "self_delegation"}
+        item = self.state.get("active_item") or {}
+        chain = list(item.get("chain") or [agent_id])
+        if recipient in chain:
+            return {
+                "error": f"Cyclic delegation rejected: {' -> '.join((*chain, recipient))}",
+                "code": "cyclic_delegation",
+            }
+        depth = int(item.get("depth", 0))
+        if depth + 1 > self.state["config"]["max_depth"]:
+            return {"error": "Delegation depth limit reached", "code": "delegation_depth"}
+        if self.state["counters"]["delegation_hops"] >= self.state["config"]["max_hops"]:
+            return {"error": "Delegation hop limit reached", "code": "delegation_hops"}
+        self.state["counters"]["delegation_hops"] += 1
+        queued = {
+            "recipient": recipient,
+            "sender": agent_id,
+            "task": task,
+            "task_id": task_id,
+            "kind": "delegation",
+            "depth": depth + 1,
+            "chain": [*chain, recipient],
+            "parent": agent_id,
+            "created_at": _now(),
+        }
+        self.state["queue"].append(queued)
+        self._append_message(
+            recipient,
+            {
+                "role": "user",
+                "content": f"[Delegated task from {agent_id}]\n{task}",
+            },
+        )
+        self._event(
+            "delegation",
+            sender=agent_id,
+            recipients=[recipient],
+            status="queued",
+            task_id=task_id,
+            content=task,
+            parent=agent_id,
+            chain=queued["chain"],
+            depth=queued["depth"],
+            private=True,
+        )
+        return {
+            "status": "queued",
+            "recipient": recipient,
+            "task_id": task_id,
+            "depth": queued["depth"],
+        }
+
+    def _handle_send_message(self, agent_id: str, task_id: str, args: dict) -> dict:
+        recipient = args.get("recipient")
+        content = args.get("content")
+        if not isinstance(recipient, str) or not recipient:
+            return {"error": "recipient must be a role id or 'group'", "code": "invalid_arguments"}
+        if not isinstance(content, str):
+            return {"error": "content must be text", "code": "invalid_arguments"}
+        role_ids = [role["agent_id"] for role in self.state["scenario"]["roles"]]
+        if recipient.casefold() in GROUP_RECIPIENTS:
+            for target in role_ids:
+                self._append_message(
+                    target,
+                    {"role": "user", "content": f"[Group message from {agent_id}]\n{content}"},
+                )
+            self._event(
+                "group_message",
+                sender=agent_id,
+                recipients=role_ids,
+                status="delivered",
+                task_id=task_id,
+                content=content,
+                group=True,
+            )
+            return {"status": "sent", "recipients": role_ids, "private": False}
+        if recipient not in self.state["agents"]:
+            return {"error": f"Unknown recipient role: {recipient}", "code": "unknown_agent"}
+        self._append_message(
+            recipient,
+            {"role": "user", "content": f"[Private message from {agent_id}]\n{content}"},
+        )
+        self._event(
+            "message",
+            sender=agent_id,
+            recipients=[recipient],
+            status="delivered",
+            task_id=task_id,
+            content=content,
+            private=True,
+        )
+        return {"status": "sent", "recipients": [recipient], "private": True}
+
+    def _handle_finish(self, agent_id: str, task_id: str, args: dict) -> dict:
+        summary = args.get("summary")
+        if not isinstance(summary, str) or not summary.strip():
+            return {"error": "summary must be non-empty text", "code": "invalid_arguments"}
+        task = self.state["tasks"][task_id]
+        task["status"] = "delivered"
+        task["delivered"] = True
+        task["human_acceptance"] = "unverified"
+        task["summary"] = summary
+        task["finished_at"] = _now()
+        self._event(
+            "finish_task",
+            sender=agent_id,
+            recipients=["human"],
+            status="delivered",
+            task_id=task_id,
+            content=summary,
+        )
+        return {
+            "status": "delivered",
+            "human_acceptance": "unverified",
+            "note": "Delivery is not human-verified success.",
+        }
+
+    def _execute_python(self, agent_id: str, call: dict) -> dict:
+        args, error = self._parse_arguments(call)
+        if error is not None:
+            return {"error": error, "code": "invalid_arguments"}
+        assert args is not None
+        code = args.get("code")
+        if not isinstance(code, str):
+            return {"error": "code must be a string", "code": "invalid_arguments"}
+        try:
+            return self.sandboxes[agent_id].run(code)
+        except SandboxError as exc:
+            return {"error": str(exc), "code": exc.code}
+        except (OSError, TypeError, ValueError) as exc:
+            return {"error": str(exc), "code": "sandbox_error"}
+
+    def _process_batch(
+        self,
+        agent_id: str,
+        task_id: str,
+        calls: list[dict],
+        *,
+        start_index: int = 0,
+    ) -> str:
+        for index in range(start_index, len(calls)):
+            call = calls[index]
+            function = call.get("function") if isinstance(call, dict) else None
+            name = function.get("name") if isinstance(function, dict) else None
+            if not isinstance(name, str):
+                payload = {
+                    "error": "Tool call is missing a function name",
+                    "code": "invalid_tool_call",
+                }
+                self._append_observation(agent_id, call, payload)
+                self._event(
+                    "tool_observation",
+                    sender=agent_id,
+                    recipients=[agent_id],
+                    status="error",
+                    task_id=task_id,
+                    tool_call_id=call.get("id") if isinstance(call, dict) else None,
+                    tool=name,
+                    private=True,
+                )
+                continue
+
+            if name == "ask_human":
+                args, error = self._parse_arguments(call)
+                if (
+                    error is not None
+                    or not isinstance(args.get("question"), str)
+                    or not args["question"].strip()
+                ):
+                    payload = {
+                        "error": error or "question must be non-empty text",
+                        "code": "invalid_arguments",
+                    }
+                    self._append_observation(agent_id, call, payload)
+                    continue
+                extra = self._reject_extra_arguments(args, {"question"})
+                if extra:
+                    self._append_observation(
+                        agent_id, call, {"error": extra, "code": "invalid_arguments"}
+                    )
+                    continue
+                self._begin_human_request(
+                    agent_id=agent_id,
+                    task_id=task_id,
+                    kind="question",
+                    question=args["question"],
+                    call=call,
+                    remaining_calls=calls[index + 1 :],
+                )
+                return "waiting_human"
+
+            if name == EXECUTION_TOOL and self.state["config"]["require_execution_approval"]:
+                args, error = self._parse_arguments(call)
+                if error is None and isinstance(args.get("code"), str):
+                    extra = self._reject_extra_arguments(args, {"code"})
+                    if extra is None:
+                        self._begin_human_request(
+                            agent_id=agent_id,
+                            task_id=task_id,
+                            kind="approval",
+                            question="Approve execution of this Python code in the agent Docker sandbox?",
+                            call=call,
+                            remaining_calls=calls[index + 1 :],
+                        )
+                        return "waiting_human"
+
+            if name == "delegate_task":
+                args, error = self._parse_arguments(call)
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(args, {"recipient", "task"})
+                    payload = (
+                        {"error": extra, "code": "invalid_arguments"}
+                        if extra
+                        else self._handle_delegate(agent_id, task_id, args)
+                    )
+            elif name == "send_message":
+                args, error = self._parse_arguments(call)
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(args, {"recipient", "content"})
+                    payload = (
+                        {"error": extra, "code": "invalid_arguments"}
+                        if extra
+                        else self._handle_send_message(agent_id, task_id, args)
+                    )
+            elif name == "finish_task":
+                args, error = self._parse_arguments(call)
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(args, {"summary"})
+                    payload = (
+                        {"error": extra, "code": "invalid_arguments"}
+                        if extra
+                        else self._handle_finish(agent_id, task_id, args)
+                    )
+                self._append_observation(agent_id, call, payload)
+                self._event(
+                    "tool_observation",
+                    sender=agent_id,
+                    recipients=[agent_id],
+                    status=payload.get("status", "error"),
+                    task_id=task_id,
+                    tool_call_id=call.get("id"),
+                    tool=name,
+                    private=True,
+                )
+                if payload.get("status") == "delivered":
+                    return "delivered"
+                continue
+            else:
+                payload = execute_tool(call, self.workspaces[agent_id], self.sandboxes[agent_id])
+
+            self._append_observation(agent_id, call, payload)
+            self._event(
+                "tool_observation",
+                sender=agent_id,
+                recipients=[agent_id],
+                status="ok" if "error" not in payload else "error",
+                task_id=task_id,
+                tool_call_id=call.get("id"),
+                tool=name,
+                private=True,
+            )
+        return "continue"
+
+    def _failure(self, task_id: str, exc: Exception, phase: str) -> None:
+        task = self.state["tasks"].get(task_id)
+        diagnostic = _safe_failure(exc, phase)
+        self.state["last_error"] = diagnostic
+        budget = self.state["budget"]
+        if task is not None:
+            task["error"] = diagnostic
+            if budget["requests_used"] >= budget["max_requests"]:
+                task["status"] = "budget_exhausted"
+                budget["exhausted"] = True
+                budget["exhausted_reason"] = "request_budget"
+            else:
+                task["status"] = "failed"
+        self.state["active_item"] = None
+        self._event(
+            "provider_error",
+            sender="runtime",
+            recipients=[],
+            status="error",
+            task_id=task_id,
+            error_type=diagnostic["type"],
+            error_code=diagnostic.get("code"),
+            message=diagnostic["message"],
+        )
+        if budget["exhausted"]:
+            self._event(
+                "budget_exhausted",
+                sender="runtime",
+                recipients=[],
+                status="budget_exhausted",
+                task_id=task_id,
+                reason=budget["exhausted_reason"],
+            )
+
+    def step(self) -> dict:
+        if self.state["pending_human"] is not None:
+            return self._outcome("waiting_human")
+        budget = self.state["budget"]
+        if budget["exhausted"]:
+            return self._outcome("budget_exhausted")
+        if budget["steps_used"] >= budget["max_steps"]:
+            self._exhaust_budget("step_budget")
+            return self._outcome("budget_exhausted")
+        item = self.state["active_item"]
+        if item is None:
+            if not self.state["queue"]:
+                status = "idle" if self.state["active_task_id"] else "no_task"
+                return self._outcome(status)
+            item = self.state["queue"].pop(0)
+            self.state["active_item"] = item
+            self.state["agents"][item["recipient"]]["status"] = "working"
+            self._event(
+                "agent_activated",
+                sender=item.get("sender", "runtime"),
+                recipients=[item["recipient"]],
+                status="active",
+                task_id=item["task_id"],
+                chain=item.get("chain", []),
+                depth=item.get("depth", 0),
+            )
+        task_id = item["task_id"]
+        task = self.state["tasks"][task_id]
+        agent_id = item["recipient"]
+        if self.state["provider"]["live"] and not self.allow_live:
+            raise TeamError(
+                "--allow-live is required for a live team provider invocation",
+                "live_not_allowed",
+            )
+        if budget["requests_used"] >= budget["max_requests"]:
+            self._exhaust_budget("request_budget", task_id)
+            return self._outcome("budget_exhausted")
+        task["status"] = "running"
+        self.state["agents"][agent_id]["status"] = "working"
+        budget["steps_used"] += 1
+        self._step_started = time.perf_counter()
+        self._step_accounted = False
+        provider: object | None = None
+        budget["requests_used"] += 1
+        try:
+            provider = self._provider_for(agent_id)
+            reply = provider.respond(
+                self._provider_messages(agent_id),
+                team_tool_definitions(self.sandboxes[agent_id]),
+            )
+            self._record_usage(provider)
+            reply = _validate_reply(reply)
+        except Exception as exc:  # noqa: BLE001 - provider failures are diagnostics
+            self._record_usage(provider) if provider is not None else None
+            self._failure(task_id, exc, "provider")
+            self._account_step()
+            self._save()
+            return self._outcome(self.state["tasks"][task_id]["status"])
+        self.state["agents"][agent_id]["turns"] += 1
+        self._append_message(agent_id, reply)
+        self._event(
+            "assistant_response",
+            sender=agent_id,
+            recipients=[agent_id],
+            status="responded",
+            task_id=task_id,
+            content=reply.get("content"),
+            tool_call_count=len(reply.get("tool_calls") or []),
+            private=True,
+        )
+        calls = reply.get("tool_calls") or []
+        if not calls:
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+            self._event(
+                "turn_complete",
+                sender=agent_id,
+                recipients=[agent_id],
+                status="continue" if self.state["queue"] else "idle",
+                task_id=task_id,
+                private=True,
+            )
+            self._account_step()
+            self._save()
+            if self.state["queue"]:
+                return self._outcome("continue", agent_id=agent_id)
+            if task["status"] == "delivered":
+                return self._outcome("delivered", agent_id=agent_id)
+            return self._outcome("idle", agent_id=agent_id)
+        if len(calls) > self.state["config"]["max_tool_calls"]:
+            self._failure(
+                task_id,
+                TeamError("Too many tool calls in one response", "tool_limit"),
+                "tool_batch",
+            )
+            self._account_step()
+            self._save()
+            return self._outcome(self.state["tasks"][task_id]["status"])
+        outcome = self._process_batch(agent_id, task_id, calls)
+        if outcome == "delivered":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+            self.state["queue"] = [
+                queued for queued in self.state["queue"] if queued["task_id"] != task_id
+            ]
+        elif outcome == "waiting_human":
+            self.state["pending_human"] = self.state["pending_human"]
+        self._account_step()
+        self._save()
+        return self._outcome(outcome, agent_id=agent_id)
+
+    def run(self, max_steps: int | None = None) -> dict:
+        if max_steps is not None:
+            _positive_int("max_steps", max_steps)
+        remaining = self.state["budget"]["max_steps"] - self.state["budget"]["steps_used"]
+        limit = max_steps if max_steps is not None else max(1, remaining)
+        results: list[dict] = []
+        for _ in range(limit):
+            result = self.step()
+            results.append(result)
+            if result["status"] not in {"continue", "queued"}:
+                break
+        return {
+            "status": results[-1]["status"] if results else self._outcome("no_task")["status"],
+            "steps": len(results),
+            "results": results,
+            "summary": self.summary(),
+        }
+
+    def reply(
+        self,
+        request_id: str,
+        text: str = "",
+        *,
+        approve: bool | None = None,
+        reject: bool | None = None,
+    ) -> dict:
+        if not isinstance(request_id, str) or not request_id:
+            raise TeamError("request id must be non-empty", "invalid_request_id")
+        pending = self.state["pending_human"]
+        if pending is None:
+            if request_id in self.state["answered_request_ids"]:
+                raise TeamError("Human request was already answered", "already_answered")
+            raise TeamError(f"Unknown human request: {request_id}", "unknown_request")
+        if pending.get("request_id") != request_id:
+            if request_id in self.state["answered_request_ids"]:
+                raise TeamError("Human request was already answered", "already_answered")
+            raise TeamError(f"Unknown human request: {request_id}", "unknown_request")
+        if not isinstance(text, str):
+            raise TeamError("Human reply must be text", "invalid_reply")
+        kind = pending["kind"]
+        if kind == "question":
+            if not text.strip():
+                raise TeamError("Human reply must be non-empty", "invalid_reply")
+            if approve or reject:
+                raise TeamError("--approve/--reject apply only to approvals", "invalid_reply")
+        else:
+            if bool(approve) == bool(reject):
+                raise TeamError(
+                    "Approval requests require exactly one of --approve or --reject",
+                    "invalid_reply",
+                )
+        agent_id = pending["agent_id"]
+        task_id = pending["task_id"]
+        resume = copy.deepcopy(pending["resume_action"])
+        call = resume["tool_call"]
+        remaining = resume.get("remaining_calls") or []
+        self.state["answered_request_ids"].append(request_id)
+        self.state["pending_human"] = None
+        task = self.state["tasks"][task_id]
+        task["status"] = "running"
+        self.state["agents"][agent_id]["status"] = "working"
+        self._event(
+            "human_reply",
+            sender="human",
+            recipients=[agent_id],
+            status="answered",
+            task_id=task_id,
+            request_id=request_id,
+            content=text,
+            private=True,
+        )
+        if kind == "question":
+            payload = {"human_reply": text, "request_id": request_id}
+            event_status = "answered"
+        elif approve:
+            payload = self._execute_python(agent_id, call)
+            event_status = "approved"
+            self._event(
+                "tool_approval",
+                sender="human",
+                recipients=[agent_id],
+                status="approved",
+                task_id=task_id,
+                request_id=request_id,
+                tool_call_id=call.get("id"),
+            )
+        else:
+            payload = {
+                "error": "Human rejected critical Python execution",
+                "code": "human_rejected",
+            }
+            if text.strip():
+                payload["human_note"] = text
+            event_status = "rejected"
+            self._event(
+                "tool_approval",
+                sender="human",
+                recipients=[agent_id],
+                status="rejected",
+                task_id=task_id,
+                request_id=request_id,
+                tool_call_id=call.get("id"),
+            )
+        self._append_observation(agent_id, call, payload)
+        self._event(
+            "tool_observation",
+            sender=agent_id,
+            recipients=[agent_id],
+            status=event_status,
+            task_id=task_id,
+            tool_call_id=call.get("id"),
+            tool=(call.get("function") or {}).get("name"),
+            private=True,
+        )
+        self._save()
+        outcome = self._process_batch(agent_id, task_id, remaining) if remaining else "continue"
+        if outcome == "delivered":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+            self.state["queue"] = [
+                queued for queued in self.state["queue"] if queued["task_id"] != task_id
+            ]
+        self._save()
+        return {
+            "status": outcome,
+            "request_id": request_id,
+            "agent_id": agent_id,
+            "task_id": task_id,
+            "requests_used": self.state["budget"]["requests_used"],
+            "summary": self.summary(),
+        }
+
+    def summary(self) -> dict:
+        wall = 0.0
+        try:
+            created = datetime.fromisoformat(self.state["created_at"])
+            wall = max(0.0, (datetime.now(UTC) - created).total_seconds())
+        except (TypeError, ValueError):
+            wall = 0.0
+        pending = self.state["pending_human"]
+        active_item = self.state.get("active_item")
+        return {
+            "schema_version": self.state["schema_version"],
+            "session_id": self.state["session_id"],
+            "scenario_id": self.state["scenario"].get("scenario_id"),
+            "scenario_title": self.state["scenario"].get("title"),
+            "provider": self.state["provider"]["name"],
+            "mode": "live" if self.state["provider"]["live"] else "offline",
+            "offline": not self.state["provider"]["live"],
+            "tasks": {
+                task_id: {
+                    "title": task["title"],
+                    "status": task["status"],
+                    "delivered": task["delivered"],
+                    "human_acceptance": task["human_acceptance"],
+                    "summary": task["summary"],
+                    "error": task["error"],
+                }
+                for task_id, task in self.state["tasks"].items()
+            },
+            "active_task_id": self.state["active_task_id"],
+            "active_agent": active_item["recipient"] if active_item else None,
+            "active_item": copy.deepcopy(active_item),
+            "queue_length": len(self.state["queue"]),
+            "queue": [
+                {
+                    "recipient": item["recipient"],
+                    "sender": item.get("sender"),
+                    "task_id": item["task_id"],
+                    "depth": item.get("depth", 0),
+                    "chain": item.get("chain", []),
+                }
+                for item in self.state["queue"]
+            ],
+            "pending_human": (
+                {
+                    "request_id": pending["request_id"],
+                    "agent_id": pending["agent_id"],
+                    "task_id": pending["task_id"],
+                    "kind": pending["kind"],
+                    "question": pending["question"],
+                    "created_at": pending["created_at"],
+                }
+                if pending
+                else None
+            ),
+            "budget": copy.deepcopy(self.state["budget"]),
+            "counters": {
+                "events": len(self.state["event_log"]),
+                "human_requests": self.state["counters"]["human_requests"],
+                "delegation_hops": self.state["counters"]["delegation_hops"],
+                "agents": len(self.state["agents"]),
+            },
+            "timing": {
+                "wall_seconds": round(wall, 6),
+                "active_seconds": round(float(self.state["timing"]["active_seconds"]), 6),
+                "last_step_seconds": self.state["timing"].get("last_step_seconds", 0.0),
+            },
+            "agents": {
+                agent_id: {
+                    "role": agent["role"],
+                    "status": agent["status"],
+                    "messages": len(agent["messages"]),
+                    "turns": agent["turns"],
+                    "files": len(self.workspaces[agent_id].list_files()["files"]),
+                }
+                for agent_id, agent in self.state["agents"].items()
+            },
+            "last_error": copy.deepcopy(self.state.get("last_error")),
+        }
+
+    def _artifact_manifest(self) -> dict[str, list[dict]]:
+        manifest: dict[str, list[dict]] = {}
+        for agent_id, workspace in self.workspaces.items():
+            entries = []
+            for item in workspace.list_files()["files"]:
+                try:
+                    content = workspace.read_text(item["path"])["content"]
+                except WorkspaceError:
+                    continue
+                encoded = content.encode("utf-8")
+                entries.append(
+                    {
+                        "path": item["path"],
+                        "size_bytes": len(encoded),
+                        "sha256": hashlib.sha256(encoded).hexdigest(),
+                    }
+                )
+            manifest[agent_id] = entries
+        return manifest
+
+    def export_markdown(self, output_path: str | Path | None = None) -> str:
+        summary = self.summary()
+        artifacts = self._artifact_manifest()
+        lines: list[str] = [
+            "# Team Session Export",
+            "",
+            f"- Session ID: `{summary['session_id']}`",
+            f"- Scenario: `{summary['scenario_id']}` — {summary['scenario_title']}",
+            f"- Provider: `{summary['provider']}` ({summary['mode']})",
+            f"- Schema version: {summary['schema_version']}",
+            f"- Wall time: {summary['timing']['wall_seconds']:.6f} s",
+            f"- Active step time: {summary['timing']['active_seconds']:.6f} s",
+            (
+                f"- Requests: {summary['budget']['requests_used']} / "
+                f"{summary['budget']['max_requests']}"
+            ),
+            f"- Steps: {summary['budget']['steps_used']} / {summary['budget']['max_steps']}",
+            f"- Usage: `{json.dumps(summary['budget']['usage'], ensure_ascii=False)}`",
+            "",
+            (
+                "`finish_task` records delivery only. No completion rate, official score or "
+                "human acceptance is inferred from a finish signal."
+            ),
+            "",
+            "## Task status",
+            "",
+            "| Task | Status | Delivered | Human acceptance |",
+            "| --- | --- | --- | --- |",
+        ]
+        for task_id, task in summary["tasks"].items():
+            lines.append(
+                f"| {task_id} | {task['status']} | {task['delivered']} | "
+                f"{task['human_acceptance']} |"
+            )
+            if task.get("summary"):
+                lines.append(f"\n**Task {task_id} delivered summary:** {task['summary']}\n")
+        lines.extend(["", "## Group conversation", ""])
+        group_events = [
+            event
+            for event in self.state["event_log"]
+            if event["type"] in {"task_started", "group_message"}
+        ]
+        if not group_events:
+            lines.append("_No group messages._")
+        for event in group_events:
+            lines.append(
+                f"- `{event['timestamp']}` **{event['type']}** from `{event['sender']}` "
+                f"to all roles: {event.get('content', '')}"
+            )
+        lines.extend(["", "## Private conversations", ""])
+        for agent_id, agent in self.state["agents"].items():
+            lines.extend(
+                [
+                    f"### {agent_id} — {agent['role']} (PRIVATE)",
+                    "",
+                    (
+                        "> PRIVATE: this conversation belongs to this role only and is not "
+                        "broadcast to the other roles or copied into their histories."
+                    ),
+                    "",
+                    f"**Role prompt:** {agent['prompt']}",
+                    "",
+                ]
+            )
+            for message in agent["messages"]:
+                role = message.get("role")
+                content = message.get("content")
+                if role == "assistant" and message.get("tool_calls"):
+                    calls = []
+                    for call in message["tool_calls"]:
+                        function = call.get("function") or {}
+                        calls.append(f"{function.get('name')}({function.get('arguments')})")
+                    lines.append(f"- **assistant** (tool calls): {'; '.join(calls)}")
+                    if content:
+                        lines.append(f"  {content}")
+                elif role == "tool":
+                    lines.append(
+                        f"- **tool observation** `{message.get('tool_call_id')}`: {content}"
+                    )
+                else:
+                    lines.append(f"- **{role}**: {content}")
+            lines.append("")
+        lines.extend(["## Human/admin actions (recorded only)", ""])
+        human_events = [
+            event
+            for event in self.state["event_log"]
+            if event["type"]
+            in {
+                "task_started",
+                "group_message",
+                "human_message",
+                "human_request",
+                "approval_request",
+                "human_reply",
+                "tool_approval",
+            }
+        ]
+        if not human_events:
+            lines.append("_No recorded human/admin actions._")
+        for event in human_events:
+            lines.append(
+                f"- `{event['timestamp']}` **{event['type']}** {event['sender']} -> "
+                f"{', '.join(event['recipients']) or '-'} [{event['status']}]"
+                + (
+                    f": {event.get('content') or event.get('question', '')}"
+                    if event.get("content") or event.get("question")
+                    else ""
+                )
+            )
+        lines.extend(
+            [
+                "",
+                "## Persistent event log",
+                "",
+                "| Timestamp | Task | Type | Sender | Recipients | Status |",
+                "| --- | --- | --- | --- | --- | --- |",
+            ]
+        )
+        for event in self.state["event_log"]:
+            lines.append(
+                f"| {event['timestamp']} | {event['task_id']} | {event['type']} | "
+                f"{event['sender']} | {', '.join(event['recipients']) or '-'} | "
+                f"{event['status']} |"
+            )
+        lines.extend(
+            [
+                "",
+                "## Artifact manifest",
+                "",
+                "Only `.md` and `.txt` files are visible to the current generic file tools.",
+                "",
+            ]
+        )
+        for agent_id, entries in artifacts.items():
+            lines.append(f"### {agent_id} private workspace")
+            if not entries:
+                lines.append("_No text artifacts._")
+            for entry in entries:
+                lines.append(
+                    f"- `{entry['path']}` — {entry['size_bytes']} bytes — "
+                    f"sha256 `{entry['sha256']}`"
+                )
+            lines.append("")
+        text = "\n".join(lines).rstrip() + "\n"
+        if output_path is not None:
+            target = Path(output_path).expanduser()
+            if target.is_symlink():
+                raise TeamError("Export path must not be a symlink", "symlink_escape")
+            _atomic_write_text(target.resolve(strict=False), text)
+        return text
+
+
+# The milestone wording uses both names; the runtime object is the session state.
+TeamSession = TeamRuntime

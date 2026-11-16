@@ -1,8 +1,8 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 课程项目。当前为第四阶段（迭代 4）：在 LangGraph 模型/工具循环、按 Agent 隔离的文本工作区和离线回放之上，加入**显式启用的 Docker Python 执行沙箱**，以及一个**离线、确定性的最小双 Agent 委派 demo**。默认仍是完全离线；未提供 `--sandbox docker` 时没有代码执行工具。
+ARIN5202 / MAIE5221 课程项目。当前为第五阶段（迭代 5，2026-11-16）：在 LangGraph 模型/工具循环、按 Agent 隔离的文本工作区、离线回放和 Docker Python 沙箱之上，加入**从外部 mid-test Markdown 加载的四角色模型驱动团队运行时**，包含持久化群聊/私聊、动态委派、HITL 暂停恢复、全局预算和 Markdown 导出。现有 `nlp-agents` 命令与三个离线 demo 保持兼容。
 
-本阶段不是完整自主多 Agent 系统：没有模型自主协商、群聊、HITL 持久化、个人记忆、动态路由或批量评测。双 Agent demo 是 scripted fixture，不是模型自主协作。
+本阶段仍不是完整自主多 Agent 系统：没有搜索、Git、长期记忆/进化、HTML 导出、批量评测或官方成绩。scripted provider 仅用于离线验证调度、持久化和恢复管线，不代表模型自主能力。
 
 ## 启动
 
@@ -44,6 +44,49 @@ uv run nlp-agents --provider collaboration-demo --sandbox docker \
 `file-demo` 也是确定性离线演示，不调用模型。它通过工具注册表依次执行 write -> read -> update -> read -> delete，再读取已删除文件并列出目录，以实际结果生成 `checks` 和 `verified`。这不是 AI 自主完成任务，只验证工具层与工作区边界。
 
 `replay` 读取 JSON 测试夹具，按顺序精确匹配请求并返回固定 assistant 响应，不发起任何网络请求。仓库内的合成夹具覆盖一次 `write_text` 文件工具调用及其工具结果后的最终响应；它只是测试数据，不是真实模型运行记录。
+
+## Mid-test 四角色团队运行时
+
+新增 `nlp-team` 入口，从**仓库外部**的课程 mid-test 目录加载场景，不复制课程 Markdown 到 Git。加载器解析角色表、`## Role (agent_id)` 提示词代码块和两个任务文件，校验恰好四个角色、两个有序任务以及表格/章节一致；忽略 `__MACOSX`，拒绝未知/穿越场景 id 和符号链接逃逸，且不执行任何场景内容。
+
+稳定的场景 id 和角色 id：
+
+| 场景 id | 角色 id |
+| --- | --- |
+| `scenario_1_software_engineering` | `lead`, `dev`, `qa`, `release` |
+| `scenario_2_newsroom` | `chief_editor`, `reporter`, `fact_checker`, `editor` |
+| `scenario_3_securities_fund` | `fund_manager`, `research`, `risk`, `marketing` |
+
+```bash
+uv run nlp-team scenarios list \
+  --scenario-dir /path/to/course-project-materials/mid-test
+uv run nlp-team scenarios inspect \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --scenario scenario_2_newsroom
+uv run nlp-team init \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --scenario scenario_1_software_engineering \
+  --session runs/midtest/software/session.json --provider school
+uv run nlp-team start-task --session runs/midtest/software/session.json --task 1
+uv run nlp-team run --session runs/midtest/software/session.json --allow-live
+uv run nlp-team reply --session runs/midtest/software/session.json \
+  --request-id human-0001 --text 'Use a compact table.'
+uv run nlp-team status --session runs/midtest/software/session.json
+uv run nlp-team export --session runs/midtest/software/session.json \
+  --output runs/midtest/software/export.md
+```
+
+当前 `session.json` 与同级 `<name>-workspaces/` 均在 Git 忽略的 `runs/` 下。状态 JSON 带 `schema_version`、原子替换和加载校验；每个角色有独立 prompt、受限历史、provider state、私有 `.md`/`.txt` workspace 和独立 Docker sandbox。群聊发给全部角色，私聊只发给目标角色；事件日志记录 `task_id`、`sender`、`recipients`、`timestamp`、`status`。
+
+活动角色通过模型返回普通 assistant 内容或工具调用。动态协作工具为 `delegate_task`、`send_message`、`ask_human`、`finish_task`，并与现有文件工具及显式 `execute_python` 一起注入。委派只接受已知非自身角色，检查深度/跳数和依赖链循环；调度队列由实际委派产生，而不是固定角色轮转。所有角色共享一个全局 request/step 预算，失败尝试也计数；耗尽后先持久化 `budget_exhausted`，不再发额外请求。
+
+`ask_human` 会持久化 waiting 状态、请求 id、角色、任务、问题和精确的剩余工具批次，并在同一响应后续工具调用（包括文件写入）之前返回。`reply` 只接受一次并恢复正确角色。live 团队默认要求对关键 Python 执行做人工审批：待执行调用与剩余批次持久化，批准后仅执行一次，拒绝则返回 `human_rejected` 工具错误。
+
+`finish_task` 只表示**交付**，不是已验证成功；任务的 `status` 与 `human_acceptance`（保持 `unverified`）分开记录，不计算完成率。导出 Markdown 包含群聊、逐角色明确标注的私有对话、人工/管理员动作、完整事件日志、artifact manifest（size + sha256）、usage、计数以及 wall/active 时间。
+
+课程 Scenario 3 Task 2 要求 HTML slides，而当前通用文件工具仍严格只允许 `.md`/`.txt`。该 HTML 例外**尚未实现**，只在未来任务级 HTML exporter 中允许；不能把当前通用文件工具偷偷扩展为 `.html`。
+
+细节与限制见 `docs/midtest_requirements.md`。
 
 ## Docker Python 沙箱
 
@@ -208,7 +251,7 @@ docker pull python:3.12-slim   # 仅首次需要
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ```
 
-真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，5 项真实 Docker 测试通过。
+真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，默认测试为 `136 passed, 5 skipped`，5 项真实 Docker 测试通过。
 
 ## CLI 输出与退出码
 
@@ -218,8 +261,8 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 
 ## 已实现与待完成
 
-- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；对应离线、mocked 和 opt-in Docker 测试。
-- 待实现：模型自主协商、动态多 Agent 路由、私聊/群聊、HITL 持久化恢复、个人记忆、搜索/代码/Git 的完整工具集、批量评测及课程其余交付物。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture 通过不代表模型能力、自主协作或课程正式评测成绩。
+- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验和 Markdown 导出；对应离线、mocked 和 opt-in Docker 测试。
+- 待实现：搜索/数据检索工具、Git 工具、长期记忆/进化、任务级 HTML slide exporter（未来仅该任务允许 HTML）、批量评测/官方完成率与性能报告、Telegram/Slack/Gradio UI，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke 通过不代表模型能力、自主协作、完整任务成功或课程正式评测成绩。
 
 ## 结构
 
@@ -230,9 +273,13 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 - `src/nlp_agents/collaboration.py`：最小双 Agent 委派、私有 inbox、artifact publish/import 授权和离线 fixture 图。
 - `src/nlp_agents/file_demo.py`：确定性离线文件工具演示。
 - `src/nlp_agents/providers.py`：demo、replay、DeepSeek、学校传输、CallBudget 和 usage 统计。
-- `src/nlp_agents/cli.py`：命令行入口、sandbox/委派开关、限制参数、JSON 输出与退出码。
+- `src/nlp_agents/cli.py`：既有 `nlp-agents` 命令行入口、sandbox/委派开关、限制参数、JSON 输出与退出码。
+- `src/nlp_agents/scenario.py`：外部 mid-test Markdown 场景发现、严格解析和路径约束。
+- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算与导出。
+- `src/nlp_agents/team_cli.py`：新增 `nlp-team` 子命令。
 - `tests/fixtures/replay/file_tools.json`：覆盖文件工具调用的合成回放夹具。
-- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP、sandbox、委派和 opt-in Docker 测试。
+- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP、sandbox、委派、场景解析、团队持久化/HITL/审批、scripted smoke 和 opt-in Docker 测试。
+- `docs/midtest_requirements.md`：mid-test 三场景/六任务需求、HTML 例外、限制与命令。
 - `docs/progress.md`：阶段记录、证据边界与下一步。
 
 参考官方文档：[LangGraph Quickstart](https://docs.langchain.com/oss/python/langgraph/quickstart)、[DeepSeek Tool Calls](https://api-docs.deepseek.com/guides/tool_calls/)。框架依赖版本由 uv.lock 固定。

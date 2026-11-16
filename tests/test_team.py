@@ -1,0 +1,476 @@
+import json
+
+import pytest
+
+from nlp_agents.providers import ProviderError
+from nlp_agents.scenario import load_scenario
+from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime
+
+
+class FakeSandbox:
+    image = "fake:latest"
+
+    def __init__(self, workspace, calls):
+        self.workspace = workspace
+        self.calls = calls
+
+    def run(self, code):
+        self.calls.append(code)
+        return {
+            "image": self.image,
+            "exit_code": 0,
+            "stdout": "fake sandbox executed\n",
+            "stderr": "",
+            "timed_out": False,
+            "truncated": False,
+            "ok": True,
+        }
+
+
+class SandboxBook:
+    def __init__(self):
+        self.calls = []
+
+    def factory(self, workspace):
+        return FakeSandbox(workspace, self.calls)
+
+
+class ProviderFactory:
+    def __init__(self, scripts):
+        self.scripts = scripts
+        self.calls = []
+
+    def __call__(self, agent_id, state, budget):
+        self.calls.append(agent_id)
+        return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
+class FailingProvider:
+    def respond(self, messages, tools):
+        raise ProviderError("sanitized transport failure")
+
+
+def call(call_id, name, **arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def assistant(content=None, calls=None):
+    payload = {"role": "assistant", "content": content}
+    if calls:
+        payload["tool_calls"] = calls
+    return payload
+
+
+def new_runtime(tmp_path, scenario_root, scripts, *, approval=False, max_requests=12, max_steps=24):
+    book = SandboxBook()
+    factory = ProviderFactory(scripts)
+    runtime = TeamRuntime.create(
+        tmp_path / "runs" / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="scripted",
+        provider_factory=factory,
+        sandbox_factory=book.factory,
+        require_execution_approval=approval,
+        max_requests=max_requests,
+        max_steps=max_steps,
+    )
+    return runtime, factory, book
+
+
+def load_runtime(tmp_path, scenario_root, scripts, *, approval=False):
+    book = SandboxBook()
+    factory = ProviderFactory(scripts)
+    runtime = TeamRuntime.load(
+        tmp_path / "runs" / "session.json",
+        provider_factory=factory,
+        sandbox_factory=book.factory,
+    )
+    if runtime.state["config"]["require_execution_approval"] != approval:
+        raise AssertionError("approval configuration did not persist")
+    return runtime, factory, book
+
+
+def test_init_persists_four_roles_schema_and_no_provider_objects(tmp_path, scenario_root):
+    scripts = {"lead": [assistant("Hello")]}
+    runtime, factory, book = new_runtime(tmp_path, scenario_root, scripts)
+
+    assert runtime.state["schema_version"] == 1
+    assert set(runtime.state["agents"]) == {"lead", "dev", "qa", "release"}
+    assert set(runtime.workspaces) == {"lead", "dev", "qa", "release"}
+    assert set(runtime.sandboxes) == {"lead", "dev", "qa", "release"}
+    assert runtime.state["scenario"]["scenario_id"] == "scenario_1_software_engineering"
+    assert runtime.state["tasks"]["1"]["status"] == "pending"
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+    assert runtime.state["tasks"]["1"]["human_acceptance"] == "unverified"
+
+    raw = (tmp_path / "runs" / "session.json").read_text(encoding="utf-8")
+    assert "ScriptedTeamProvider" not in raw
+    assert "FakeSandbox" not in raw
+    assert "api_key" not in raw
+    assert "Authorization" not in raw
+    persisted = json.loads(raw)
+    assert persisted["agents"]["lead"]["role"] == "Technical Lead"
+    assert persisted["agents"]["lead"]["prompt"].startswith("Synthetic role prompt")
+    assert factory.calls == []
+    assert book.calls == []
+
+
+def test_task1_and_task2_share_session_roles_history_and_workspaces(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("w1", "write_text", path="artifact.md", content="task one"),
+                    call("f1", "finish_task", summary="Synthetic task 1 delivered."),
+                ]
+            ),
+            assistant(calls=[call("f2", "finish_task", summary="Synthetic task 2 delivered.")]),
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    session_id = runtime.state["session_id"]
+    scenario = load_scenario(scenario_root, "scenario_1_software_engineering")
+
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "delivered"
+    assert runtime.state["tasks"]["1"]["delivered"] is True
+    assert runtime.state["tasks"]["1"]["human_acceptance"] == "unverified"
+    first_history = len(runtime.state["agents"]["lead"]["messages"])
+    workspace_path = runtime.workspaces["lead"].agent_dir
+    assert runtime.workspaces["lead"].read_text("artifact.md")["content"] == "task one"
+
+    runtime.start_task("2")
+    assert runtime.state["session_id"] == session_id
+    assert runtime.workspaces["lead"].agent_dir == workspace_path
+    history = runtime.state["agents"]["lead"]["messages"]
+    assert len(history) > first_history
+    assert any(scenario.tasks[0].text in str(message.get("content")) for message in history)
+    assert any(scenario.tasks[1].text in str(message.get("content")) for message in history)
+    assert runtime.workspaces["lead"].read_text("artifact.md")["content"] == "task one"
+
+    assert runtime.step()["status"] == "delivered"
+    assert runtime.state["tasks"]["2"]["delivered"] is True
+    assert runtime.state["tasks"]["2"]["summary"] == "Synthetic task 2 delivered."
+
+
+def test_delegation_recipient_and_group_private_routing(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call(
+                        "d1", "delegate_task", recipient="qa", task="Validate the synthetic note."
+                    ),
+                    call("g1", "send_message", recipient="group", content="Starting validation."),
+                    call("p1", "send_message", recipient="dev", content="Private developer note."),
+                ]
+            ),
+            assistant("Lead turn finished without another tool call."),
+        ],
+        "qa": [assistant(calls=[call("f1", "finish_task", summary="QA delivered.")])],
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert runtime.state["queue"][0]["recipient"] == "qa"
+    assert runtime.state["queue"][0]["chain"] == ["lead", "qa"]
+    assert runtime.step()["status"] == "continue"
+    assert runtime.state["active_item"] is None
+
+    result = runtime.step()
+    assert result["status"] == "delivered"
+    assert result["agent_id"] == "qa"
+
+    for agent_id in ("lead", "dev", "qa", "release"):
+        messages = runtime.state["agents"][agent_id]["messages"]
+        assert any("Starting validation." in str(message.get("content")) for message in messages)
+    dev_messages = runtime.state["agents"]["dev"]["messages"]
+    qa_messages = runtime.state["agents"]["qa"]["messages"]
+    assert any("Private developer note." in str(message.get("content")) for message in dev_messages)
+    assert not any(
+        "Private developer note." in str(message.get("content")) for message in qa_messages
+    )
+    private_event = next(
+        event for event in runtime.state["event_log"] if event["type"] == "message"
+    )
+    assert private_event["recipients"] == ["dev"]
+    assert private_event["private"] is True
+    group_event = next(
+        event for event in runtime.state["event_log"] if event["type"] == "group_message"
+    )
+    assert group_event["recipients"] == ["lead", "dev", "qa", "release"]
+
+
+def test_human_question_persists_restart_and_resumes_without_replaying_writes(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("w1", "write_text", path="before.md", content="one"),
+                    call("h1", "ask_human", question="Should the note use a table?"),
+                    call("w2", "write_text", path="after.md", content="two"),
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Synthetic note delivered.")]),
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    waiting = runtime.step()
+    assert waiting["status"] == "waiting_human"
+    assert waiting["pending_request_id"] == "human-0001"
+    assert runtime.state["tasks"]["1"]["status"] == "waiting_human"
+    assert runtime.workspaces["lead"].read_text("before.md")["content"] == "one"
+    assert not (runtime.workspaces["lead"].agent_dir / "after.md").exists()
+    before_events = [
+        event
+        for event in runtime.state["event_log"]
+        if event["type"] == "tool_observation" and event.get("tool") == "write_text"
+    ]
+    assert len(before_events) == 1
+
+    # A new runtime/process resumes from the atomically persisted state.
+    resumed, _, _ = load_runtime(tmp_path, scenario_root, scripts)
+    assert resumed.state["pending_human"]["request_id"] == "human-0001"
+    reply = resumed.reply("human-0001", "Yes, use a small table.")
+
+    assert reply["status"] == "continue"
+    assert resumed.workspaces["lead"].read_text("before.md")["content"] == "one"
+    assert resumed.workspaces["lead"].read_text("after.md")["content"] == "two"
+    writes = [
+        event
+        for event in resumed.state["event_log"]
+        if event["type"] == "tool_observation" and event.get("tool") == "write_text"
+    ]
+    assert len(writes) == 2
+    assert "human-0001" in resumed.state["answered_request_ids"]
+    assert resumed.state["pending_human"] is None
+
+    with pytest.raises(TeamError) as repeated:
+        resumed.reply("human-0001", "again")
+    assert repeated.value.code == "already_answered"
+    assert (
+        len(
+            [
+                event
+                for event in resumed.state["event_log"]
+                if event["type"] == "tool_observation" and event.get("tool") == "write_text"
+            ]
+        )
+        == 2
+    )
+
+    assert resumed.step()["status"] == "delivered"
+    assert resumed.state["tasks"]["1"]["delivered"] is True
+
+
+@pytest.mark.parametrize("decision", ["approve", "reject"])
+def test_critical_python_approval_is_persisted_and_executed_at_most_once(
+    tmp_path, scenario_root, decision
+):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("w1", "write_text", path="pre.md", content="pre"),
+                    call("py1", "execute_python", code="print('critical')"),
+                    call("w2", "write_text", path="post.md", content="post"),
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Approval flow delivered.")]),
+        ]
+    }
+    runtime, _, book = new_runtime(tmp_path, scenario_root, scripts, approval=True)
+    runtime.start_task("1")
+    waiting = runtime.step()
+
+    assert waiting["status"] == "waiting_human"
+    pending = runtime.state["pending_human"]
+    assert pending["kind"] == "approval"
+    assert pending["agent_id"] == "lead"
+    assert pending["resume_action"]["remaining_calls"][0]["id"] == "w2"
+    assert book.calls == []
+    assert runtime.workspaces["lead"].read_text("pre.md")["content"] == "pre"
+    assert not (runtime.workspaces["lead"].agent_dir / "post.md").exists()
+
+    resumed, _, resumed_book = load_runtime(tmp_path, scenario_root, scripts, approval=True)
+    if decision == "approve":
+        reply = resumed.reply("human-0001", "approved", approve=True)
+        assert resumed_book.calls == ["print('critical')"]
+        assert reply["summary"]["tasks"]["1"]["status"] == "running"
+    else:
+        resumed.reply("human-0001", "not allowed", reject=True)
+        assert resumed_book.calls == []
+        observations = [
+            json.loads(message["content"])
+            for message in resumed.state["agents"]["lead"]["messages"]
+            if message.get("role") == "tool"
+        ]
+        assert any(item.get("code") == "human_rejected" for item in observations)
+
+    assert resumed.workspaces["lead"].read_text("post.md")["content"] == "post"
+    assert len(resumed_book.calls) <= 1
+    assert resumed.step()["status"] == "delivered"
+    assert resumed.state["tasks"]["1"]["delivered"] is True
+
+
+def test_global_request_budget_across_agents_exhausts_without_extra_request(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("g1", "send_message", recipient="group", content="working")]),
+            assistant(
+                calls=[call("g2", "send_message", recipient="group", content="still working")]
+            ),
+            assistant(
+                calls=[call("g3", "send_message", recipient="group", content="must not run")]
+            ),
+        ]
+    }
+    runtime, factory, _ = new_runtime(
+        tmp_path, scenario_root, scripts, max_requests=2, max_steps=10
+    )
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+    exhausted = runtime.step()
+
+    assert exhausted["status"] == "budget_exhausted"
+    assert runtime.state["budget"]["requests_used"] == 2
+    assert runtime.state["budget"]["exhausted"] is True
+    assert runtime.state["tasks"]["1"]["status"] == "budget_exhausted"
+    assert runtime.state["agents"]["lead"]["provider_state"]["position"] == 2
+    assert factory.calls == ["lead"]
+
+
+def test_failed_attempt_counts_against_the_same_global_budget(tmp_path, scenario_root):
+    book = SandboxBook()
+    runtime = TeamRuntime.create(
+        tmp_path / "runs" / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="scripted",
+        provider_factory=lambda agent_id, state, budget: FailingProvider(),
+        sandbox_factory=book.factory,
+        max_requests=1,
+        max_steps=3,
+    )
+    runtime.start_task("1")
+    result = runtime.step()
+
+    assert result["status"] == "budget_exhausted"
+    assert runtime.state["budget"]["requests_used"] == 1
+    assert runtime.state["tasks"]["1"]["status"] == "budget_exhausted"
+    assert runtime.state["last_error"]["type"] == "ProviderError"
+    assert "sanitized transport failure" in runtime.state["last_error"]["message"]
+    second = runtime.step()
+    assert second["status"] == "budget_exhausted"
+    assert runtime.state["budget"]["requests_used"] == 1
+
+
+def test_invalid_recipient_self_and_cycle_are_tool_errors(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("u1", "delegate_task", recipient="ghost", task="unknown"),
+                    call("s1", "delegate_task", recipient="lead", task="self"),
+                    call("d1", "delegate_task", recipient="dev", task="allowed"),
+                ]
+            ),
+            assistant("Lead finished its turn."),
+        ],
+        "dev": [
+            assistant(
+                calls=[
+                    call("c1", "delegate_task", recipient="lead", task="cycle"),
+                    call("f1", "finish_task", summary="Dev delivered after cycle check."),
+                ]
+            )
+        ],
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    runtime.step()
+    runtime.step()
+    result = runtime.step()
+
+    assert result["status"] == "delivered"
+    lead_observations = [
+        json.loads(message["content"])
+        for message in runtime.state["agents"]["lead"]["messages"]
+        if message.get("role") == "tool"
+    ]
+    assert any(item.get("code") == "unknown_agent" for item in lead_observations)
+    assert any(item.get("code") == "self_delegation" for item in lead_observations)
+    assert any(item.get("status") == "queued" for item in lead_observations)
+    dev_observations = [
+        json.loads(message["content"])
+        for message in runtime.state["agents"]["dev"]["messages"]
+        if message.get("role") == "tool"
+    ]
+    assert any(item.get("code") == "cyclic_delegation" for item in dev_observations)
+    assert runtime.state["counters"]["delegation_hops"] == 1
+
+
+def test_export_labels_private_dialogue_and_artifact_manifest(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("w1", "write_text", path="note.md", content="public-safe note"),
+                    call("f1", "finish_task", summary="Synthetic note delivered."),
+                ]
+            )
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    runtime.send_human_message("A human note for the group.")
+    runtime.send_human_message("A private note for QA.", recipient="qa")
+    runtime.step()
+
+    output = tmp_path / "export.md"
+    text = runtime.export_markdown(output)
+
+    assert output.read_text(encoding="utf-8") == text
+    assert "# Team Session Export" in text
+    assert "PRIVATE" in text
+    assert "private workspace" in text
+    assert "note.md" in text
+    assert "sha256" in text
+    assert "Human/admin actions (recorded only)" in text
+    assert "No completion rate" in text
+    assert "delivered | unverified" not in text  # markdown uses separate cells
+    assert "| 1 | delivered | True | unverified |" in text
+    assert "Wall time:" in text
+    assert "Active step time:" in text
+    assert runtime.state["tasks"]["1"]["delivered"] is True
+    assert runtime.state["tasks"]["1"]["human_acceptance"] == "unverified"
+
+
+def test_unknown_human_request_and_wrong_agent_state_are_rejected(tmp_path, scenario_root):
+    scripts = {"lead": [assistant(calls=[call("h1", "ask_human", question="Question?")])]}
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    runtime.step()
+
+    with pytest.raises(TeamError) as unknown:
+        runtime.reply("human-9999", "nope")
+    assert unknown.value.code == "unknown_request"
+
+    runtime.state["agents"]["lead"]["provider_state"] = {"api_key": "must-not-persist"}
+    with pytest.raises(TeamError) as secret:
+        runtime._save()
+    assert secret.value.code == "secret_in_state"

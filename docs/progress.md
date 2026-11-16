@@ -119,3 +119,33 @@ coder: result.txt + private-coder-note.txt (private file not imported)
 ### 本阶段边界
 
 已实现 Docker 代码执行隔离和一条最小双 Agent 委派 fixture。未实现模型自主协商/路由、群聊、HITL 持久化、个人记忆、完整工具集或批量评测；离线 fixture 通过不代表模型能力或课程正式评测成绩。
+
+## 2026-11-16：第五步（迭代 5），外部 mid-test 场景与四角色持久化团队运行时
+
+- 新增 `scenario.py`：只读解析外部课程 mid-test 目录中的实际 Markdown 格式。角色来自 `Agent ID | Role` 表和 `## Role (agent_id)` 下的 `text` 代码块，校验四个角色、表格/章节一致及两个有序任务；保留提示词和任务原文。`scenario_* 2` 这种实际文件夹名规范为稳定 id（`scenario_1_software_engineering`、`scenario_2_newsroom`、`scenario_3_securities_fund`），忽略 `__MACOSX` 和隐藏目录，拒绝未知/穿越 id、缺失文件、符号链接及非 UTF-8 输入；加载过程不执行场景内容。课程源文件未复制进 Git。
+- 用实际外部目录验证：3 个场景全部加载，角色 id 分别为 `lead/dev/qa/release`、`chief_editor/reporter/fact_checker/editor`、`fund_manager/research/risk/marketing`；每个场景 2 个任务按 1→2 排列。未把场景提示词或任务正文复制到仓库。
+- 新增 `team.py` / `TeamRuntime`（同时导出 `TeamSession` 别名）：忽略的 `runs/` 下原子 JSON 状态带 `schema_version=1`、严格加载校验、稳定 session/agent/task id、每角色独立 role prompt、受限消息历史、provider state、私有 `.md`/`.txt` workspace 和独立 `DockerSandbox`。状态只保存 provider 名称/模式/配置，不保存 provider 对象、密钥、鉴权 header 或响应正文。
+- 群聊显式投递到全部角色，私聊只投递目标角色；事件日志记录 `task_id`、`sender`、`recipients`、`timestamp`、`status` 和工具调用 id。任务 `status` 与 `human_acceptance` 分开，`finish_task` 只记 `delivered=true`，人工验收保持 `unverified`，不生成完成率。
+- 动态工具 `delegate_task`、`send_message`、`ask_human`、`finish_task` 与现有文件工具、显式 `execute_python` 一起注入。活动角色由真实 assistant/tool 响应驱动；委派进入持久化调度队列，检查未知角色、自委派、依赖链循环、深度/跳数上限。没有按四个角色固定轮转。
+- 全局 request/step 预算跨所有角色和失败尝试共享；失败请求也计数。预算耗尽先持久化 `budget_exhausted`，下一次 step 不再发请求。live provider 继续复用现有 `SchoolProvider`/`DeepSeekProvider`，`step`/`run` 每次进程都必须显式 `--allow-live`；`init`、`reply`、`message`、`status`、`export` 不构造 provider，也不自动读取 `.env*`。
+- `ask_human` 持久化 waiting 状态、`human-0001` 形式的请求 id、角色、任务、问题和精确剩余工具批次；在同一 assistant 响应的后续工具调用之前返回。新进程 `reply` 只接受一次，恢复正确角色和剩余批次，已执行文件写入不重放。关键 Python 执行在 live 团队默认需要审批；待执行调用与剩余批次持久化，批准只执行一次，拒绝返回 `human_rejected` 工具错误。
+- `export` 输出 Markdown：群聊、逐角色明确标注的私有对话、仅记录的人工/管理员动作、完整事件日志、artifact manifest（size + sha256）、usage、计数、wall/active 时间与交付/验收状态；无完成率估算。
+- 新增 `nlp-team` 入口（保留 `nlp-agents` 不变）：`scenarios list/inspect`、`init`、`start-task`、`step`、`run`、`reply`、`message`、`status`、`export`。示例与限制见 `docs/midtest_requirements.md`。
+
+### 验证（第五步）
+
+```text
+uv run ruff format .     # 29 files left unchanged
+uv run ruff check .      # All checks passed!
+uv run pytest -q         # 136 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+                         # 5 passed, 136 deselected
+```
+
+新增离线测试覆盖：实际 Markdown 格式的合成 fixture 解析、3 个稳定场景 id、四角色初始化、同 session task1→task2、委派目标、群聊/私聊路由、HITL 重启恢复且不重放写入、Python 审批批准/拒绝、全局 request 预算、失败尝试计数、未知角色/自委派/循环、状态文件无 provider 对象/密钥、Markdown 导出，以及 delegation → ask human → restart → answer → finish 的 scripted smoke。所有测试无网络、无真实模型调用。
+
+用实际外部目录只读执行一次 `nlp-team scenarios list` 与 `scenario_3_securities_fund` inspect，确认 3 个场景和 6 个任务可加载；未执行官方任务、未保存场景正文、未调用模型。真实 Docker 测试使用已缓存 `python:3.12-slim`，未执行 `docker pull`。
+
+### 本阶段边界
+
+已实现可运行的模型驱动四角色 harness、外部场景加载、持久化 HITL/审批和全局预算。仍缺搜索/数据检索、Git、长期记忆/进化、任务级 HTML slide exporter、批量评测/官方完成率与性能报告、UI 及真实模型多 Agent 验证。Scenario 3 Task 2 的 HTML slides 是明确待实现例外；当前通用文件工具仍只允许 `.md`/`.txt`。scripted smoke 通过不代表官方任务成功、模型能力或课程正式评测成绩。
