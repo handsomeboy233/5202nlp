@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from nlp_agents.experience import ExperienceError
 from nlp_agents.providers import DeepSeekProvider, ProviderError, SchoolProvider
 from nlp_agents.scenario import ScenarioError, inspect_scenario, list_scenarios
 from nlp_agents.team import (
@@ -91,7 +92,7 @@ def _print_json(payload: object) -> None:
 
 
 def _error(exc: Exception) -> int:
-    if isinstance(exc, (TeamError, ScenarioError)):
+    if isinstance(exc, (TeamError, ScenarioError, ExperienceError)):
         message = str(exc)
         code = getattr(exc, "code", None)
         status = 1
@@ -213,6 +214,28 @@ def _status(args: argparse.Namespace) -> int:
     return 0
 
 
+def _accept_or_reject(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    if args.command == "reject-task":
+        result = runtime.reject_task(str(args.task_id), args.reason)
+    else:
+        result = runtime.accept_task(str(args.task_id), args.evidence)
+    _print_json(result)
+    return 0
+
+
+def _memory(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    if args.action == "list":
+        result = runtime.list_memories(args.agent_id, args.status)
+    elif args.action == "validate":
+        result = runtime.validate_memory(args.agent_id, args.memory_id, args.evidence)
+    else:
+        result = runtime.revoke_memory(args.agent_id, args.memory_id, args.reason)
+    _print_json(result)
+    return 0
+
+
 def _export(args: argparse.Namespace) -> int:
     runtime = _load_runtime(args, needs_provider=False)
     output = args.output
@@ -320,6 +343,32 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="Show persisted status, budget and usage")
     _add_common(status, allow_live=True)
     status.set_defaults(handler=_status)
+
+    for name, text in (
+        ("accept-task", "Record a human acceptance verdict"),
+        ("reject-task", "Record a human rejection verdict"),
+    ):
+        verdict = sub.add_parser(name, help=text)
+        _add_common(verdict)
+        verdict.add_argument("--task-id", required=True)
+        verdict.add_argument("--evidence" if name == "accept-task" else "--reason", required=True)
+        verdict.set_defaults(handler=_accept_or_reject)
+
+    memory = sub.add_parser("memory", help="List or review private per-agent memory")
+    memory_sub = memory.add_subparsers(dest="action", required=True)
+    for action in ("list", "validate", "revoke"):
+        mem = memory_sub.add_parser(action, help=f"{action} one agent's memory records")
+        _add_common(mem)
+        mem.add_argument("--agent-id", required=True)
+        if action != "list":
+            mem.add_argument("--memory-id", required=True)
+        if action == "validate":
+            mem.add_argument("--evidence", required=True)
+        if action == "revoke":
+            mem.add_argument("--reason", required=True)
+        if action == "list":
+            mem.add_argument("--status", choices=["candidate", "validated", "revoked"])
+        mem.set_defaults(handler=_memory)
 
     export = sub.add_parser("export", help="Export dialogue, events and artifact manifest")
     _add_common(export, allow_live=True)

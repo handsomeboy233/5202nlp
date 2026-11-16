@@ -55,7 +55,33 @@ table, the scheduler queue is filled by actual `delegate_task` calls.
   providers. Approval persists the call and remaining batch; approval executes
   once and rejection returns a structured tool error.
 - `finish_task` records **delivery only**. It does not create a verified-success
-  flag, completion rate or official score. Human acceptance remains `unverified`.
+  flag, completion rate or official score. A separate human verdict is
+  `unreviewed` by default and becomes `accepted` or `rejected` only through the
+  explicit `accept-task` / `reject-task` CLI commands with evidence/reason.
+  Acceptance is limited to delivered top-level tasks; pending, running and
+  budget-exhausted tasks are rejected. Execution status and `delivered` are not
+  changed by a verdict.
+
+## Private experience memory
+
+- Each role has its own `memory/<agent_id>.json` beside the session file, separate
+  from its message history and workspace. IDs, schema version, UTF-8 JSON, atomic
+  replacement, path confinement and symlinks are validated.
+- During normal team operation a model may call
+  `remember_experience(lesson, keywords, evidence)`. The record is only a
+  `candidate`; model-claimed success is not trusted and candidates are never
+  retrieved.
+- A human runs `memory validate --agent-id ... --memory-id ... --evidence ...`
+  only after the source task has an accepted verdict, or a rejected verdict with
+  an actual failure reason. Validation requires the human evidence argument and
+  never auto-promotes every memory when a task is accepted.
+- Only `validated` records are retrieved, using deterministic keyword overlap
+  against the current task/request. At most three bounded lesson/evidence pairs
+  are injected into the owning role's provider system context for that request
+  only; they are not appended permanently and never enter another role's context
+  or a group event.
+- `memory revoke` stops future retrieval. There are no vectors, new model calls,
+  benchmark answer caches or hardcoded task semantics.
 
 ## HTML slide exception and remaining policy
 
@@ -69,7 +95,8 @@ requests HTML slides. This milestone does not implement it, and the generic
 ## Still missing after this milestone
 
 - Internet search/data-retrieval tools and any Git version-control tool.
-- Per-agent long-term memory/evolution and cross-task learning.
+- Memory ablation/official-task evaluation; the private memory mechanism is
+  tested offline, but no verified self-improvement claim is made.
 - Task-scoped HTML slide exporter for the one explicit HTML exception.
 - Batch evaluation, official scoring/completion-rate reporting and final report.
 - Telegram/Slack/Gradio UI; only CLI is provided.
@@ -101,6 +128,13 @@ uv run nlp-team run --session runs/midtest/software/session.json --allow-live
 uv run nlp-team status --session runs/midtest/software/session.json
 uv run nlp-team start-task --session runs/midtest/software/session.json --task 2
 uv run nlp-team run --session runs/midtest/software/session.json --allow-live
+uv run nlp-team accept-task --session runs/midtest/software/session.json \
+  --task-id 1 --evidence 'Human reviewed the delivered artifact and checks.'
+uv run nlp-team memory list --session runs/midtest/software/session.json --agent-id lead
+uv run nlp-team memory validate --session runs/midtest/software/session.json \
+  --agent-id lead --memory-id mem-0123456789ab --evidence 'Human checked the lesson.'
+uv run nlp-team memory revoke --session runs/midtest/software/session.json \
+  --agent-id lead --memory-id mem-0123456789ab --reason 'Superseded.'
 uv run nlp-team export \
   --session runs/midtest/software/session.json \
   --output runs/midtest/software/export.md

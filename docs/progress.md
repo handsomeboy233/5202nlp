@@ -139,7 +139,7 @@ uv run ruff format .     # 29 files left unchanged
 uv run ruff check .      # All checks passed!
 uv run pytest -q         # 136 passed, 5 skipped (real Docker opt-in skipped by default)
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
-                         # 5 passed, 136 deselected
+                         # 5 passed, 143 deselected
 ```
 
 新增离线测试覆盖：实际 Markdown 格式的合成 fixture 解析、3 个稳定场景 id、四角色初始化、同 session task1→task2、委派目标、群聊/私聊路由、HITL 重启恢复且不重放写入、Python 审批批准/拒绝、全局 request 预算、失败尝试计数、未知角色/自委派/循环、状态文件无 provider 对象/密钥、Markdown 导出，以及 delegation → ask human → restart → answer → finish 的 scripted smoke。所有测试无网络、无真实模型调用。
@@ -149,3 +149,31 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ### 本阶段边界
 
 已实现可运行的模型驱动四角色 harness、外部场景加载、持久化 HITL/审批和全局预算。仍缺搜索/数据检索、Git、长期记忆/进化、任务级 HTML slide exporter、批量评测/官方完成率与性能报告、UI 及真实模型多 Agent 验证。Scenario 3 Task 2 的 HTML slides 是明确待实现例外；当前通用文件工具仍只允许 `.md`/`.txt`。scripted smoke 通过不代表官方任务成功、模型能力或课程正式评测成绩。
+
+## 2026-11-16：第六步（迭代 6），私有经验记忆与人工任务验收
+
+- 新增 `experience.py` / `ExperienceStore`：每个 Agent 独立 `memory/<agent_id>.json`（与 session 同级，和消息历史、workspace 分开），校验 Agent/memory ID、schema v1、记录字段、UTF-8 JSON、路径约束、root/file 符号链接；写入使用同目录临时文件 + fsync + 原子替换。限制 lesson 500 字符、最多 8 个关键词、5 条 evidence，每个 Agent 最多 200 条记录。
+- 记录字段为 `id`、`agent_id`、`source_task_id`、`lesson`、`keywords`、`evidence`、`status=candidate|validated|revoked`、`created_at`，验证/撤销时增加人工 evidence/时间或 reason/时间。没有向量、没有新模型调用、没有基准答案缓存或任务语义硬编码。
+- 动态团队工具新增 `remember_experience(lesson, keywords, evidence)`，source task 由运行时当前任务决定，模型不能自选。模型只能创建 candidate；candidate 不会因模型声称成功而可信，也不会被检索。模型没有验收或验证记忆的工具。
+- 只有 validated 记录可按当前任务文本的确定性关键词重叠检索，最多 3 条有界 lesson+evidence。内容仅拼入所属 Agent 本次请求的 system context，不永久追加历史，不进其他 Agent 上下文，也不写入群聊事件或公开对话。`revoke` 后立即停止检索。
+- 任务增加独立 `acceptance` 表，默认 `unreviewed`，verdict 为 `accepted|rejected|unreviewed`，不修改任务 `status`、`delivered` 或旧 `human_acceptance` 字段。旧 v1 session 缺少该表时加载自动补默认值。
+- 新增 `nlp-team accept-task --task-id --evidence`、`reject-task --task-id --reason`、`memory list/validate/revoke --agent-id ...`。accept/reject 只允许已交付的顶层任务；accept 必须 evidence，reject 必须 reason。pending/running/budget_exhausted 不能验收。
+- `memory validate` 必须提供人工 evidence，且源任务 verdict 为 accepted，或为 rejected 并带实际失败 reason；不会在任务验收时批量自动提升。`memory revoke` 必须提供原因。
+- `summary`/Markdown 导出增加每任务 verdict 和 accepted/rejected/unreviewed 计数，明确分母是顶层任务总数，并标注这是人工 verdict 统计而非官方完成率。
+- 新增离线测试：candidate 排除、人工验证/撤销、accepted+evidence 门禁、pending/running/budget_exhausted 拒绝、同一团队 task1→task2 的私有检索、失败经验必须有人工 rejection reason、旧 session 默认兼容、损坏 JSON/schema/文件及 root 符号链接拒绝、CLI 全流程和记忆提升→重启→检索 smoke。没有使用官方任务答案夹具。
+
+### 验证（第六步）
+
+```text
+uv run ruff format .     # 31 files left unchanged
+uv run ruff check .      # All checks passed!
+uv run pytest -q         # 143 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+                         # 5 passed, 143 deselected
+```
+
+未调用任何真实模型；未读取 `.env*`、`env.student*` 或凭据文件；未提交或推送。Docker 仅运行既有 opt-in 用例验证回归。
+
+### 本阶段边界
+
+记忆机制只通过离线/重启/隔离测试，未做消融实验，未在官方任务上验证，因此不能声称模型自我改进或官方完成率提升。仍缺搜索/数据检索、Git、任务级 HTML slide exporter、批量评测/官方成绩、UI 和真实模型多 Agent 验证。人工 verdict 是本地记录，不是课程官方成绩。

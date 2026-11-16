@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
 
+from nlp_agents.experience import ExperienceError, ExperienceStore
 from nlp_agents.providers import CallBudget, ProviderError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.scenario import load_scenario
@@ -40,6 +41,7 @@ DEFAULT_MAX_DEPTH = 4
 GROUP_RECIPIENTS = frozenset({"group", "all", "everyone", "*"})
 LIVE_PROVIDERS = frozenset({"school", "deepseek"})
 EXECUTION_TOOL = "execute_python"
+MEMORY_TOOL = "remember_experience"
 COLLAB_TOOL_NAMES = frozenset({"delegate_task", "send_message", "ask_human", "finish_task"})
 TASK_STATUSES = frozenset(
     {"pending", "running", "waiting_human", "delivered", "failed", "budget_exhausted"}
@@ -81,6 +83,10 @@ SandboxFactory = Callable[[Workspace], Any]
 
 def _now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _unreviewed() -> dict:
+    return {"verdict": "unreviewed", "evidence": None, "reason": None, "reviewed_at": None}
 
 
 def _positive_int(name: str, value: object) -> int:
@@ -241,6 +247,24 @@ def _collab_tool_definitions() -> list[dict]:
                 ),
             },
         },
+        {
+            "type": "function",
+            "function": {
+                "name": MEMORY_TOOL,
+                "description": (
+                    "Propose a private candidate lesson for this role; it stays untrusted "
+                    "and unusable until a human validates it."
+                ),
+                "parameters": schema(
+                    {
+                        "lesson": {"type": "string"},
+                        "keywords": {"type": "array", "items": {"type": "string"}},
+                        "evidence": {"type": "array", "items": {"type": "string"}},
+                    },
+                    ["lesson", "keywords", "evidence"],
+                ),
+            },
+        },
     ]
 
 
@@ -334,7 +358,10 @@ def _validate_state(state: object) -> dict:
     _check_forbidden_keys(state)
     if state.get("schema_version") != SCHEMA_VERSION:
         raise TeamError("Unsupported team state schema version", "unsupported_schema")
+    if "acceptance" not in state:
+        state["acceptance"] = {}
     for key in (
+        "acceptance",
         "session_id",
         "created_at",
         "updated_at",
@@ -420,6 +447,27 @@ def _validate_state(state: object) -> dict:
             raise TeamError("Task delivered flag must be boolean", "invalid_state")
         if task.get("human_acceptance") not in {"unverified", "pending"}:
             raise TeamError("Invalid human acceptance state", "invalid_state")
+
+    acceptance = state["acceptance"]
+    if not isinstance(acceptance, dict) or set(acceptance) - set(task_ids):
+        raise TeamError("Acceptance table is invalid", "invalid_state")
+    for task_id in task_ids:
+        entry = acceptance.setdefault(task_id, _unreviewed())
+        if not isinstance(entry, dict) or entry.get("verdict") not in {
+            "accepted",
+            "rejected",
+            "unreviewed",
+        }:
+            raise TeamError("Invalid task verdict", "invalid_state")
+        if any(
+            not isinstance(entry.get(k), (str, type(None)))
+            for k in ("evidence", "reason", "reviewed_at")
+        ):
+            raise TeamError("Invalid task verdict details", "invalid_state")
+        if entry["verdict"] == "accepted" and not entry.get("evidence"):
+            raise TeamError("Accepted task needs evidence", "invalid_state")
+        if entry["verdict"] == "rejected" and not entry.get("reason"):
+            raise TeamError("Rejected task needs a reason", "invalid_state")
 
     config = state["config"]
     if not isinstance(config, dict):
@@ -693,6 +741,7 @@ class TeamRuntime:
                 }
                 for task in scenario.tasks
             },
+            "acceptance": {task.task_id: _unreviewed() for task in scenario.tasks},
             "active_task_id": None,
             "active_item": None,
             "queue": [],
@@ -764,6 +813,131 @@ class TeamRuntime:
         text = json.dumps(self.state, ensure_ascii=False, indent=2, sort_keys=True)
         _atomic_write_text(self.session_path, f"{text}\n")
 
+    def memory_store(self, agent_id: str) -> ExperienceStore:
+        if agent_id not in self.state["agents"]:
+            raise TeamError(f"Unknown agent: {agent_id}", "unknown_agent")
+        return ExperienceStore(self.session_path.parent / "memory", agent_id)
+
+    def _reviewable_task(self, task_id: str) -> dict:
+        task = self.state["tasks"].get(task_id)
+        if task is None or task_id not in {
+            item["task_id"] for item in self.state["scenario"]["tasks"]
+        }:
+            raise TeamError(f"Unknown top-level task: {task_id}", "unknown_task")
+        if task["status"] != "delivered" or not task["delivered"]:
+            raise TeamError("Only a delivered task can be reviewed", "task_not_delivered")
+        return task
+
+    def _record_verdict(
+        self, task_id: str, *, evidence: str | None = None, reason: str | None = None
+    ) -> dict:
+        task_id = str(task_id)
+        task = self._reviewable_task(task_id)
+        field = "reason" if reason is not None else "evidence"
+        value = reason if reason is not None else evidence
+        if not isinstance(value, str) or not value.strip():
+            raise TeamError(f"{field.capitalize()} is required", f"invalid_{field}")
+        value = value.strip()
+        if len(value) > 2000:
+            raise TeamError(f"{field.capitalize()} is too long", f"invalid_{field}")
+        verdict = "rejected" if field == "reason" else "accepted"
+        entry = _unreviewed() | {"verdict": verdict, "reviewed_at": _now(), field: value}
+        self.state["acceptance"][task_id] = entry
+        self._event(
+            f"task_{verdict}",
+            sender="human",
+            recipients=["human"],
+            status=verdict,
+            task_id=task_id,
+            private=True,
+        )
+        self._save()
+        return {
+            "status": verdict,
+            "task_id": task_id,
+            "verdict": verdict,
+            field: value,
+            "execution_status": task["status"],
+            "delivered": task["delivered"],
+            "summary": self.summary(),
+        }
+
+    def accept_task(self, task_id: str, evidence: str) -> dict:
+        return self._record_verdict(task_id, evidence=evidence)
+
+    def reject_task(self, task_id: str, reason: str) -> dict:
+        return self._record_verdict(task_id, reason=reason)
+
+    def list_memories(self, agent_id: str, status: str | None = None) -> dict:
+        records = self.memory_store(agent_id).records(status)
+        counts = {
+            name: sum(r["status"] == name for r in records)
+            for name in ("candidate", "validated", "revoked")
+        }
+        return {"agent_id": agent_id, "records": records, "counts": counts}
+
+    def validate_memory(self, agent_id: str, memory_id: str, evidence: str) -> dict:
+        store = self.memory_store(agent_id)
+        record = store.get(memory_id)
+        source = self.state["acceptance"].get(record["source_task_id"])
+        if source is None or source["verdict"] == "unreviewed":
+            raise TeamError("Source task needs a human verdict", "memory_source_unreviewed")
+        if source["verdict"] == "rejected" and not source.get("reason"):
+            raise TeamError(
+                "Rejected source task needs failure evidence", "memory_source_failure_evidence"
+            )
+        record = store.validate(memory_id, evidence)
+        self._event(
+            "memory_validated",
+            sender="human",
+            recipients=[agent_id],
+            status="validated",
+            task_id=record["source_task_id"],
+            memory_id=memory_id,
+            private=True,
+        )
+        self._save()
+        return record
+
+    def revoke_memory(self, agent_id: str, memory_id: str, reason: str) -> dict:
+        record = self.memory_store(agent_id).revoke(memory_id, reason)
+        self._event(
+            "memory_revoked",
+            sender="human",
+            recipients=[agent_id],
+            status="revoked",
+            task_id=record["source_task_id"],
+            memory_id=memory_id,
+            private=True,
+        )
+        self._save()
+        return record
+
+    def _experience_context(self, agent_id: str, task_id: str, item: dict) -> str:
+        request = next(
+            (t["text"] for t in self.state["scenario"]["tasks"] if t["task_id"] == task_id), ""
+        )
+        last_user = next(
+            (
+                m.get("content") or ""
+                for m in reversed(self.state["agents"][agent_id]["messages"])
+                if m.get("role") == "user"
+            ),
+            "",
+        )
+        try:
+            records = self.memory_store(agent_id).search(
+                f"{request}\n{item.get('task', '')}\n{last_user}", 3
+            )
+        except ExperienceError as exc:
+            raise TeamError(str(exc), exc.code) from exc
+        if not records:
+            return ""
+        return "\n".join(
+            ["[Validated private experience for this role only]"]
+            + [f"- Lesson: {r['lesson']} | Evidence: {'; '.join(r['evidence'])}" for r in records]
+        )
+
     def _event(
         self, event_type: str, *, sender: str, recipients: list[str], status: str, **extra: Any
     ) -> dict:
@@ -798,11 +972,14 @@ class TeamRuntime:
         self._append_message(agent_id, observation)
         return observation
 
-    def _provider_messages(self, agent_id: str) -> list[dict]:
+    def _provider_messages(self, agent_id: str, experience_context: str = "") -> list[dict]:
         agent = self.state["agents"][agent_id]
         limit = self.state["config"]["max_history_messages"]
+        system = agent["prompt"]
+        if experience_context:
+            system = f"{system}\n\n{experience_context}"
         return [
-            {"role": "system", "content": agent["prompt"]},
+            {"role": "system", "content": system},
             *copy.deepcopy(agent["messages"][-limit:]),
         ]
 
@@ -1168,6 +1345,22 @@ class TeamRuntime:
             "note": "Delivery is not human-verified success.",
         }
 
+    def _handle_remember(self, agent_id: str, task_id: str, args: dict) -> dict:
+        try:
+            record = self.memory_store(agent_id).add_candidate(
+                source_task_id=task_id,
+                lesson=args.get("lesson"),
+                keywords=args.get("keywords"),
+                evidence=args.get("evidence"),
+            )
+        except ExperienceError as exc:
+            return {"error": str(exc), "code": exc.code}
+        return {
+            "status": "candidate",
+            "memory_id": record["id"],
+            "note": "Candidate only; a human must validate it before retrieval.",
+        }
+
     def _execute_python(self, agent_id: str, call: dict) -> dict:
         args, error = self._parse_arguments(call)
         if error is not None:
@@ -1307,6 +1500,18 @@ class TeamRuntime:
                 if payload.get("status") == "delivered":
                     return "delivered"
                 continue
+            elif name == MEMORY_TOOL:
+                args, error = self._parse_arguments(call)
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(args, {"lesson", "keywords", "evidence"})
+                    payload = (
+                        {"error": extra, "code": "invalid_arguments"}
+                        if extra
+                        else self._handle_remember(agent_id, task_id, args)
+                    )
             else:
                 payload = execute_tool(call, self.workspaces[agent_id], self.sandboxes[agent_id])
 
@@ -1403,8 +1608,9 @@ class TeamRuntime:
         budget["requests_used"] += 1
         try:
             provider = self._provider_for(agent_id)
+            context = self._experience_context(agent_id, task_id, item)
             reply = provider.respond(
-                self._provider_messages(agent_id),
+                self._provider_messages(agent_id, context),
                 team_tool_definitions(self.sandboxes[agent_id]),
             )
             self._record_usage(provider)
@@ -1623,11 +1829,18 @@ class TeamRuntime:
                     "status": task["status"],
                     "delivered": task["delivered"],
                     "human_acceptance": task["human_acceptance"],
+                    "verdict": self.state["acceptance"][task_id]["verdict"],
                     "summary": task["summary"],
                     "error": task["error"],
                 }
                 for task_id, task in self.state["tasks"].items()
             },
+            "acceptance": copy.deepcopy(self.state["acceptance"]),
+            "acceptance_counts": {
+                name: sum(e["verdict"] == name for e in self.state["acceptance"].values())
+                for name in ("accepted", "rejected", "unreviewed")
+            }
+            | {"denominator": len(self.state["tasks"])},
             "active_task_id": self.state["active_task_id"],
             "active_agent": active_item["recipient"] if active_item else None,
             "active_item": copy.deepcopy(active_item),
@@ -1735,6 +1948,24 @@ class TeamRuntime:
             )
             if task.get("summary"):
                 lines.append(f"\n**Task {task_id} delivered summary:** {task['summary']}\n")
+        counts = summary["acceptance_counts"]
+        denominator = counts["denominator"]
+        lines.extend(
+            [
+                "",
+                "## Human task verdicts",
+                "",
+                (
+                    f"Accepted: {counts['accepted']} / {denominator}; "
+                    f"Rejected: {counts['rejected']} / {denominator}; "
+                    f"Unreviewed: {counts['unreviewed']} / {denominator}."
+                ),
+                (
+                    "Denominator is top-level scenario tasks. These are human-recorded "
+                    "verdicts, not an official completion rate or model success claim."
+                ),
+            ]
+        )
         lines.extend(["", "## Group conversation", ""])
         group_events = [
             event
