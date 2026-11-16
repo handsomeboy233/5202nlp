@@ -1,3 +1,4 @@
+import copy
 import json
 
 import pytest
@@ -58,10 +59,11 @@ def call(call_id, name, **arguments):
     }
 
 
-def assistant(content=None, calls=None):
+def assistant(content=None, calls=None, **extra):
     payload = {"role": "assistant", "content": content}
     if calls:
         payload["tool_calls"] = calls
+    payload.update(extra)
     return payload
 
 
@@ -474,3 +476,206 @@ def test_unknown_human_request_and_wrong_agent_state_are_rejected(tmp_path, scen
     with pytest.raises(TeamError) as secret:
         runtime._save()
     assert secret.value.code == "secret_in_state"
+
+
+def test_retry_after_output_limit_preserves_history_budget_and_skips_prior_tool_batch(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("py1", "execute_python", code="print('once')")]),
+            assistant(
+                calls=[call("w2", "write_text", path="must-not.md", content="partial")],
+                finish_reason="length",
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Retried task delivered.")]),
+        ]
+    }
+    runtime, _, book = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert book.calls == ["print('once')"]
+    started_at = runtime.state["tasks"]["1"]["started_at"]
+    history = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
+    usage = copy.deepcopy(runtime.state["budget"]["usage"])
+
+    failed = runtime.step()
+    assert failed["status"] == "failed"
+    assert book.calls == ["print('once')"]
+    assert not (runtime.workspaces["lead"].agent_dir / "must-not.md").exists()
+    assert runtime.state["budget"]["requests_used"] == 2
+    assert runtime.state["budget"]["steps_used"] == 2
+    failure = runtime.state["tasks"]["1"]["error"]
+    assert failure["code"] == "provider_output_limit"
+    assert failure["finish_reason"] == "length"
+    assert runtime.state["tasks"]["1"]["retry_item"]["recipient"] == "lead"
+    assert runtime.state["tasks"]["1"]["failed_agent"] == "lead"
+
+    resumed, _, _ = load_runtime(tmp_path, scenario_root, scripts)
+    retried = resumed.retry_task(
+        "1",
+        "Explicit admin retry after a truncated provider response",
+        max_output_tokens=1024,
+    )
+
+    assert retried["status"] == "retry_queued"
+    assert retried["agent_id"] == "lead"
+    assert retried["old_max_output_tokens"] == 512
+    assert retried["new_max_output_tokens"] == 1024
+    assert resumed.state["config"]["requested_output_tokens"] == 1024
+    assert resumed.state["budget"]["requests_used"] == 2
+    assert resumed.state["budget"]["steps_used"] == 2
+    assert resumed.state["budget"]["usage"] == usage
+    assert resumed.state["tasks"]["1"]["started_at"] == started_at
+    assert resumed.state["tasks"]["1"]["status"] == "running"
+    assert resumed.state["tasks"]["1"]["error"] is None
+    assert resumed.state["tasks"]["1"]["delivered"] is False
+    assert resumed.state["acceptance"]["1"]["verdict"] == "unreviewed"
+    assert resumed.state["agents"]["lead"]["messages"] == history
+    assert len(resumed.state["queue"]) == 1
+    assert resumed.state["queue"][0]["recipient"] == "lead"
+    assert resumed.state["queue"][0]["task_id"] == "1"
+    assert "remaining_calls" not in resumed.state["queue"][0]
+
+    retry_event = next(
+        event for event in resumed.state["event_log"] if event["type"] == "task_retry"
+    )
+    assert retry_event["old_max_output_tokens"] == 512
+    assert retry_event["new_max_output_tokens"] == 1024
+    assert retry_event["reason"] == "Explicit admin retry after a truncated provider response"
+    assert retry_event["original_error"] == failure
+    assert any(event["type"] == "provider_error" for event in resumed.state["event_log"])
+
+    reloaded = TeamRuntime.load(resumed.session_path)
+    assert reloaded.state["config"]["requested_output_tokens"] == 1024
+
+    delivered = resumed.step()
+    assert delivered["status"] == "delivered"
+    assert resumed.state["budget"]["requests_used"] == 3
+    assert resumed.state["budget"]["steps_used"] == 3
+    assert resumed.state["tasks"]["1"]["delivered"] is True
+    assert book.calls == ["print('once')"]
+    assert not (resumed.workspaces["lead"].agent_dir / "must-not.md").exists()
+
+
+def test_old_failed_session_without_retry_item_recovers_last_activated_agent(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call(
+                        "d1",
+                        "delegate_task",
+                        recipient="dev",
+                        task="Continue the failed delegated task.",
+                    )
+                ]
+            ),
+            assistant("Lead finished its turn and left the delegation queued."),
+        ],
+        "dev": [
+            assistant(content=None),
+            assistant(calls=[call("f1", "finish_task", summary="Recovered delivery.")]),
+        ],
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "failed"
+    assert runtime.state["tasks"]["1"]["retry_item"]["recipient"] == "dev"
+
+    # Simulate an old failed session persisted before retry context was stored.
+    del runtime.state["tasks"]["1"]["retry_item"]
+    del runtime.state["tasks"]["1"]["failed_agent"]
+    runtime._save()
+
+    resumed, _, _ = load_runtime(tmp_path, scenario_root, scripts)
+    retried = resumed.retry_task("1", "Recover an old failed session")
+
+    assert retried["agent_id"] == "dev"
+    assert resumed.state["queue"][0]["recipient"] == "dev"
+    assert resumed.state["queue"][0]["recovered"] is True
+    assert resumed.state["queue"][0]["recipient"] != "lead"
+    assert "remaining_calls" not in resumed.state["queue"][0]
+    assert resumed.step()["status"] == "delivered"
+
+
+def _failed_runtime(path, scenario_root, *, max_requests=12):
+    runtime, _, _ = new_runtime(
+        path,
+        scenario_root,
+        {"lead": [assistant(content=None)]},
+        max_requests=max_requests,
+    )
+    runtime.start_task("1")
+    assert runtime.step()["status"] in {"failed", "budget_exhausted"}
+    return runtime
+
+
+def test_retry_rejects_invalid_reason_cap_pending_budget_and_reviewed_tasks(
+    tmp_path, scenario_root
+):
+    failed = _failed_runtime(tmp_path / "invalid", scenario_root)
+    with pytest.raises(TeamError) as missing_reason:
+        failed.retry_task("1", "   ")
+    assert missing_reason.value.code == "invalid_reason"
+    for cap in (0, -1, 8193):
+        with pytest.raises(TeamError) as invalid_cap:
+            failed.retry_task("1", "Change the cap", max_output_tokens=cap)
+        assert invalid_cap.value.code == "invalid_max_output_tokens"
+    assert failed.state["tasks"]["1"]["status"] == "failed"
+
+    exhausted = _failed_runtime(tmp_path / "budget", scenario_root, max_requests=1)
+    assert exhausted.state["tasks"]["1"]["status"] == "budget_exhausted"
+    with pytest.raises(TeamError) as budget:
+        exhausted.retry_task("1", "Try again")
+    assert budget.value.code == "budget_exhausted"
+
+    waiting, _, _ = new_runtime(
+        tmp_path / "pending",
+        scenario_root,
+        {"lead": [assistant(calls=[call("h1", "ask_human", question="Continue?")])]},
+    )
+    waiting.start_task("1")
+    assert waiting.step()["status"] == "waiting_human"
+    with pytest.raises(TeamError) as pending:
+        waiting.retry_task("1", "Retry while waiting")
+    assert pending.value.code == "waiting_human"
+
+    reviewed = _failed_runtime(tmp_path / "reviewed", scenario_root)
+    reviewed.state["acceptance"]["1"] = {
+        "verdict": "accepted",
+        "evidence": "Human reviewed the failed task record.",
+        "reason": None,
+        "reviewed_at": "2026-11-16T00:00:00+00:00",
+    }
+    reviewed._save()
+    with pytest.raises(TeamError) as verdict:
+        reviewed.retry_task("1", "Retry a reviewed task")
+    assert verdict.value.code == "task_reviewed"
+
+
+def test_execute_tool_observation_content_is_not_double_encoded(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("w1", "write_text", path="note.md", content="hello")]),
+            assistant("Lead finished the turn."),
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    runtime.step()
+
+    observation = next(
+        message
+        for message in runtime.state["agents"]["lead"]["messages"]
+        if message["role"] == "tool"
+    )
+    payload = json.loads(observation["content"])
+    assert payload == {"path": "note.md", "size_bytes": 5, "created": True}
+    assert "role" not in payload
+    assert "tool_call_id" not in payload

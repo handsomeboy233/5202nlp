@@ -259,3 +259,24 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ### 本阶段边界
 
 HTML exporter 只支持单个 standalone `.html`，没有 PDF/PPT、主题系统、图片/远程资产、浏览器自动化或视觉验收。报告是本地 harness 的六任务视图，不是官方 benchmark、自动质量评分或模型能力证明；无真实 session 时所有任务明确为 NOT_RUN。没有执行官方任务、真实模型调用、网页/GitHub 请求或凭据读取。
+
+## 2026-11-16：真实 HKGAI 会话输出上限失败与显式 `retry-task` 恢复
+
+- 故障证据（coordinator 观察，不是本仓库测试的成功案例）：第一次真实请求检查 workspace；人工批准后 `execute_python` 成功返回 exit0（workspace 为空）。第二次 `respond` 消耗 `completion_tokens=512`（当时 per-request cap 为 512），既没有 `content` 也没有 `tool_calls`。运行时记录 `invalid_model_reply`，task 1 变为 `failed`，`active_item=None`，`queue=[]`，`requests_used=2`，全局 `max_requests=12`，usage total=3936。该 session 当时丢弃了 `finish_reason`，因此不能事后断言实际值。**已完成的工具调用和人工审批不得重跑。**
+- `_post_chat` / `_portable_reply` 现在读取 `choices[0].finish_reason`。`length` / `max_tokens` 转为 `ProviderOutputLimitError`（`code=provider_output_limit`）；即使响应带部分或看似合法的 tool call，也不会进入工具批次。失败诊断只保留有界、清洗后的 `finish_reason`，不含响应正文、reasoning、请求头或密钥。usage 在成功和失败路径各只记一次；没有自动重试或自动提高 cap。普通 `stop` / `tool_calls` 响应的可移植形状保持不变。
+- 新增 `TeamRuntime.retry_task(task_id, reason, max_output_tokens=None)` 与 `nlp-team retry-task`。仅 `failed` 且 verdict 仍为 `unreviewed` 的任务可重试；`delivered`、已 accepted/rejected、active、`pending_human`、`budget_exhausted` 均拒绝。重试保留 requests/steps/usage、原始 `started_at`、历史消息/tool observations、artifact、memory 和故障事件；只重新入队失败角色/action context，不重放旧 tool batch 或审批。
+- 新失败在 task 上保存 `retry_item` / `failed_agent`。旧 failed session 缺少这两个字段时，从该任务最后一条 `agent_activated` 事件恢复失败角色，不会静默回退到 scenario leader。预算耗尽时拒绝，不重置预算。`max_output_tokens` 可选，必须为正整数且不超过 8192；只持久化 per-request cap，全局 `max_requests` 不变。`task_retry` 事件记录 old/new cap、reason 和 original error；原 `provider_error` 事件保留；重试只清除执行失败状态，不修改 scenario 任务源文本。
+- 修复 `_append_observation` 对 `execute_tool` 结果的双重 JSON 编码：现在直接使用结果 envelope 的 `content`，模型看到的是简单 tool result，而不是嵌套的 `{role, tool_call_id, content}`。历史 session 不会被自动重写。
+- 新增离线回归：`length`/`max_tokens` 的空响应和部分 tool call 在本地执行前失败且 usage 只记一次；正常 `stop`/`tool_calls` 不变；失败跨重启重试保留历史/预算/原始开始时间且不重复执行已成功的 `execute_python`；旧 failed 状态缺 `retry_item` 时恢复最后激活角色而非 leader；invalid reason/cap、pending、budget、accepted/reviewed 重试被拒绝；显式 cap 持久化；`retry-task` CLI 不构造 provider；工具 observation 不再双重编码。
+
+### 验证（本次修复）
+
+```text
+.venv/bin/ruff format .      # 40 files left unchanged
+.venv/bin/ruff check .       # All checks passed!
+.venv/bin/pytest -q          # 200 passed, 5 skipped (real Docker opt-in skipped)
+NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
+                             # 5 passed, 200 deselected
+```
+
+本轮未读取、写入或恢复任何 live session，未调用真实模型、网页或 GitHub，未读取 `.env*`、`env.student*` 或凭据文件，未提交或推送。上述真实 HKGAI 故障只有 coordinator 提供的观测事实；本地离线/重启测试通过不代表该真实任务已恢复成功，也不代表模型能力或课程成绩。

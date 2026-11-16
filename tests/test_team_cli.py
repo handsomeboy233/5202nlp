@@ -130,3 +130,90 @@ def test_live_run_requires_allow_live_before_provider_construction(tmp_path, sce
     runtime = TeamRuntime.load(session)
     assert runtime.state["provider"]["live"] is True
     assert runtime.state["budget"]["requests_used"] == 0
+
+
+def test_retry_task_cli_persists_explicit_cap_without_provider_construction(
+    tmp_path, scenario_root, capsys
+):
+    script = tmp_path / "retry-script.json"
+    script.write_text(
+        json.dumps(
+            {
+                "agents": {
+                    "lead": [
+                        {"role": "assistant", "content": None},
+                        {
+                            "role": "assistant",
+                            "content": None,
+                            "tool_calls": [
+                                {
+                                    "id": "finish-1",
+                                    "type": "function",
+                                    "function": {
+                                        "name": "finish_task",
+                                        "arguments": json.dumps(
+                                            {"summary": "Retried CLI delivery."}
+                                        ),
+                                    },
+                                }
+                            ],
+                        },
+                    ]
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    session = tmp_path / "runs" / "retry.json"
+
+    assert (
+        team_cli.main(
+            [
+                "init",
+                "--scenario-dir",
+                str(scenario_root),
+                "--scenario",
+                "scenario_1_software_engineering",
+                "--session",
+                str(session),
+                "--provider",
+                "scripted",
+                "--script-file",
+                str(script),
+            ]
+        )
+        == 0
+    )
+    capsys.readouterr()
+    assert team_cli.main(["start-task", "--session", str(session), "--task", "1"]) == 0
+    capsys.readouterr()
+    assert team_cli.main(["run", "--session", str(session)]) == 1
+    failed = json.loads(capsys.readouterr().out)
+    assert failed["status"] == "failed"
+
+    assert (
+        team_cli.main(
+            [
+                "retry-task",
+                "--session",
+                str(session),
+                "--task-id",
+                "1",
+                "--reason",
+                "Explicit admin retry after invalid model reply",
+                "--max-output-tokens",
+                "2048",
+            ]
+        )
+        == 0
+    )
+    retried = json.loads(capsys.readouterr().out)
+    assert retried["status"] == "retry_queued"
+    assert retried["new_max_output_tokens"] == 2048
+    assert TeamRuntime.load(session).state["config"]["requested_output_tokens"] == 2048
+    assert retried["summary"]["budget"]["requests_used"] == 1
+
+    assert team_cli.main(["run", "--session", str(session)]) == 0
+    resumed = json.loads(capsys.readouterr().out)
+    assert resumed["status"] == "delivered"
+    assert resumed["summary"]["budget"]["requests_used"] == 2

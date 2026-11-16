@@ -248,6 +248,18 @@ def _accept_or_reject(args: argparse.Namespace) -> int:
     return 0
 
 
+def _retry_task(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    _print_json(
+        runtime.retry_task(
+            str(args.task_id),
+            args.reason,
+            max_output_tokens=args.max_output_tokens,
+        )
+    )
+    return 0
+
+
 def _memory(args: argparse.Namespace) -> int:
     runtime = _load_runtime(args, needs_provider=False)
     if args.action == "list":
@@ -457,6 +469,21 @@ def build_parser() -> argparse.ArgumentParser:
         verdict.add_argument("--task-id", required=True)
         verdict.add_argument("--evidence" if name == "accept-task" else "--reason", required=True)
         verdict.set_defaults(handler=_accept_or_reject)
+
+    retry = sub.add_parser(
+        "retry-task",
+        help="Explicitly requeue one failed task without resetting budget or history",
+    )
+    _add_common(retry, allow_live=True)
+    retry.add_argument("--task-id", required=True)
+    retry.add_argument("--reason", required=True, help="Why this failed task is being retried")
+    retry.add_argument(
+        "--max-output-tokens",
+        type=int,
+        default=None,
+        help="Optional explicit per-request cap for the retry (positive, at most 8192)",
+    )
+    retry.set_defaults(handler=_retry_task)
 
     memory = sub.add_parser("memory", help="List or review private per-agent memory")
     memory_sub = memory.add_subparsers(dest="action", required=True)

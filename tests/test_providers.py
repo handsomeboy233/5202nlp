@@ -10,6 +10,7 @@ from nlp_agents.providers import (
     CallBudget,
     DeepSeekProvider,
     ProviderError,
+    ProviderOutputLimitError,
     ReplayProvider,
     SchoolProvider,
 )
@@ -415,3 +416,95 @@ def test_school_rejects_invalid_auth_mode(monkeypatch):
 
     with pytest.raises(ValueError, match="SCHOOL_AUTH_MODE must be api-key or bearer"):
         SchoolProvider()
+
+
+@pytest.mark.parametrize("finish_reason", ["length", "max_tokens"])
+@pytest.mark.parametrize(
+    "message",
+    [
+        {"role": "assistant", "content": None},
+        {
+            "role": "assistant",
+            "content": "partial",
+            "tool_calls": [
+                {
+                    "id": "call-partial",
+                    "type": "function",
+                    "function": {"name": "write_text", "arguments": '{"path": "partial.md"'},
+                }
+            ],
+        },
+    ],
+)
+def test_output_limit_finish_reason_rejects_empty_and_partial_replies_once(
+    monkeypatch, finish_reason, message
+):
+    set_school_env(monkeypatch)
+    state = install_client(
+        monkeypatch,
+        payload={
+            "choices": [{"message": message, "finish_reason": finish_reason}],
+            "usage": {"prompt_tokens": 7, "completion_tokens": 512, "total_tokens": 519},
+        },
+    )
+    budget = CallBudget(max_calls=2, max_output_tokens=512, timeout=5)
+
+    with pytest.raises(ProviderOutputLimitError) as raised:
+        SchoolProvider(budget=budget).respond([{"role": "user", "content": "hello"}], [])
+
+    assert raised.value.code == "provider_output_limit"
+    assert raised.value.finish_reason == finish_reason
+    assert budget.request_count == 1
+    assert len(state["calls"]) == 1
+    assert budget.usage == {
+        "prompt_tokens": 7,
+        "completion_tokens": 512,
+        "total_tokens": 519,
+        "unknown_calls": 0,
+    }
+    assert budget.completion_tokens == 512
+
+
+def test_normal_stop_and_tool_call_finish_reasons_keep_portable_shape(monkeypatch):
+    set_school_env(monkeypatch)
+    install_client(
+        monkeypatch,
+        payload={
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": "ok"},
+                    "finish_reason": "stop",
+                }
+            ]
+        },
+    )
+    budget = CallBudget(max_calls=1, max_output_tokens=10, timeout=5)
+
+    assert SchoolProvider(budget=budget).respond([{"role": "user", "content": "hello"}], []) == {
+        "role": "assistant",
+        "content": "ok",
+    }
+
+    tool_call = {
+        "id": "call-1",
+        "type": "function",
+        "function": {"name": "count_words", "arguments": '{"text": "a b"}'},
+    }
+    install_client(
+        monkeypatch,
+        payload={
+            "choices": [
+                {
+                    "message": {"role": "assistant", "content": None, "tool_calls": [tool_call]},
+                    "finish_reason": "tool_calls",
+                }
+            ]
+        },
+    )
+    budget = CallBudget(max_calls=1, max_output_tokens=10, timeout=5)
+
+    assert SchoolProvider(budget=budget).respond([{"role": "user", "content": "hello"}], []) == {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [tool_call],
+    }

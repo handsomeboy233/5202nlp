@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -19,10 +20,22 @@ DEFAULT_MAX_OUTPUT_TOKENS = 512
 DEFAULT_TIMEOUT_SECONDS = 60.0
 SCHOOL_AUTH_MODES = ("api-key", "bearer")
 SCHOOL_TOKEN_PARAMETERS = ("max_tokens", "max_completion_tokens")
+OUTPUT_LIMIT_FINISH_REASONS = frozenset({"length", "max_tokens"})
 
 
 class ProviderError(RuntimeError):
     """A model provider failure with a message safe to show in CLI output."""
+
+
+class ProviderOutputLimitError(ProviderError):
+    """The provider stopped because the per-request output cap was reached."""
+
+    def __init__(self, provider_name: str, finish_reason: str | None):
+        self.code = "provider_output_limit"
+        self.finish_reason = finish_reason
+        super().__init__(
+            f"{provider_name} output limit reached (finish_reason={finish_reason or 'unavailable'})"
+        )
 
 
 class ReplayFixtureError(ValueError):
@@ -266,11 +279,26 @@ class ReplayProvider:
         return deepcopy(exchange["response"])
 
 
+def _sanitize_finish_reason(value: object) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    # Keep the diagnostic compact and free of arbitrary provider text.
+    return re.sub(r"[^A-Za-z0-9_.:-]", "_", value.strip())[:64]
+
+
 def _portable_reply(payload: object, provider_name: str) -> dict:
     try:
-        reply = payload["choices"][0]["message"]  # type: ignore[index]
+        choice = payload["choices"][0]  # type: ignore[index]
     except (KeyError, IndexError, TypeError) as exc:
         raise ProviderError(f"{provider_name} response did not contain a message") from exc
+    if not isinstance(choice, dict):
+        raise ProviderError(f"{provider_name} response did not contain a message")
+    finish_reason = _sanitize_finish_reason(choice.get("finish_reason"))
+    if finish_reason is not None and finish_reason.casefold() in OUTPUT_LIMIT_FINISH_REASONS:
+        # The output was cut off. Never hand partial content or partial tool calls
+        # to the runtime, and never retry or raise the cap implicitly.
+        raise ProviderOutputLimitError(provider_name, finish_reason)
+    reply = choice.get("message")
     if not isinstance(reply, dict):
         raise ProviderError(f"{provider_name} response message was not an object")
     if reply.get("role", "assistant") != "assistant":
@@ -278,7 +306,12 @@ def _portable_reply(payload: object, provider_name: str) -> dict:
     if "tool_calls" in reply and not isinstance(reply["tool_calls"], list):
         raise ProviderError(f"{provider_name} response tool_calls was not a list")
     # Keep wire messages portable; do not retain unrelated provider metadata.
-    return {k: reply[k] for k in ("role", "content", "tool_calls") if k in reply}
+    portable = {k: reply[k] for k in ("role", "content", "tool_calls") if k in reply}
+    if finish_reason is not None and finish_reason not in {"stop", "tool_calls"}:
+        # Preserve only a sanitized finish reason for failure diagnostics. Normal
+        # stop/tool-call replies keep their existing portable shape.
+        portable["finish_reason"] = finish_reason
+    return portable
 
 
 def _post_chat(

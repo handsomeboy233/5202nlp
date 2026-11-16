@@ -93,6 +93,26 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 `ask_human` 会持久化 waiting 状态、请求 id、角色、任务、问题和精确的剩余工具批次，并在同一响应后续工具调用（包括文件写入）之前返回。`reply` 只接受一次并恢复正确角色。live 团队默认要求对关键 Python 执行做人工审批：待执行调用与剩余批次持久化，批准后仅执行一次，拒绝则返回 `human_rejected` 工具错误。
 
+### 失败诊断与显式 `retry-task` 恢复
+
+2026-11-16 的一个真实 HKGAI session（不是本仓库测试的成功案例）：第一次请求检查 workspace，人工批准后 `execute_python` 成功返回 exit0（workspace 为空）；第二次响应 `completion_tokens=512`（当时 per-request cap 为 512），既没有 `content` 也没有 `tool_calls`。运行时记录 `invalid_model_reply`，task 1 变为 `failed`，`active_item=None`，`queue=[]`，`requests_used=2`，全局 `max_requests=12`，usage total=3936。该 session 当时未保存 `finish_reason`，因此不能事后断言其值。**已完成的工具调用和人工审批不得重跑。**
+
+现在 provider 会读取 `choices[0].finish_reason`；若为 `length` 或 `max_tokens`，立即抛出 `ProviderOutputLimitError`（`code=provider_output_limit`），即使响应里含部分或看似合法的 `tool_calls` 也不会执行。失败诊断只保留有界、清洗后的 `finish_reason`，不带响应正文、reasoning 或密钥；usage 仍只记一次。不会自动重试，也不会自动提高 output cap。普通 `stop` / `tool_calls` 响应的既有形状不变。
+
+只有 `failed` 且人工 verdict 仍为 `unreviewed` 的任务可以显式重试；`delivered` / `accepted` / 已 review / active / `pending_human` / `budget_exhausted` 都会被拒绝。重试保留 requests/steps/usage、原始 `started_at`、历史消息与 tool observations、artifact、memory 和故障事件，只把失败角色/action context 重新入队，不重放先前的 tool batch 或审批。新失败会保存 `retry_item` / `failed_agent`；旧 session 缺失这两个字段时，从该任务最后一次 `agent_activated` 恢复失败角色，不会静默退回 scenario leader。若预算已耗尽则拒绝，不重置。
+
+```bash
+# 只加载 session、不构造 provider、不发网络请求
+uv run nlp-team retry-task --session runs/midtest/software/session.json \
+  --task-id 1 \
+  --reason 'Explicit admin retry after provider_output_limit; prior tools must not rerun' \
+  --max-output-tokens 2048
+# 真正执行重试步骤时仍需显式 live 开关
+uv run nlp-team step --session runs/midtest/software/session.json --allow-live
+```
+
+`--max-output-tokens` 可选，必须为正整数且不超过 8192；修改只针对该 session 的 per-request cap 并持久化，全局 `max_requests` 不变。`task_retry` 事件记录 old/new cap、reason 和 original error；原 `provider_error` 事件保留。重试只清除执行失败状态，不修改 scenario 任务原文。该机制尚未在该真实 session 上执行，不能据此声称任务已恢复成功。
+
 `finish_task` 只表示**交付**，不是已验证成功，也不会自动产生 accepted 记忆。`accept-task` 仅接受已交付的顶层任务且必须提供显式 evidence；`reject-task` 必须提供 reason。人工 verdict（`accepted` / `rejected` / `unreviewed`）单独持久化，不改变任务的 `status`、`delivered` 或旧 `human_acceptance` 字段。pending/running/budget_exhausted 任务不能验收，模型没有验收或验证工具。
 
 新增 `remember_experience(lesson, keywords, evidence)` 工具：模型只能提出**候选**记忆，候选不会因模型声称成功而被信任或检索。每个 Agent 的候选/已验证/已撤销记录存放在 session 同级 `memory/<agent-id>.json`，与其他 Agent 的历史和 workspace 分开。人工 `memory validate` 要求源任务已被 `accept-task` 接受，或已被 `reject-task` 拒绝且给出实际失败原因；不会因任务验收而批量自动提升。只有 validated 记录会按当前任务文本的确定性关键词重叠检索，最多 3 条 lesson+evidence，仅注入**所属 Agent** 的 provider system context，不永久追加到历史，也不会进入其他 Agent 上下文或群聊事件。`memory revoke` 立即停止检索。导出 Markdown 包含群聊、逐角色明确标注的私有对话、人工/管理员动作、完整事件日志、artifact manifest（size + sha256）、usage、计数、wall/active 时间，以及 accepted/rejected/unreviewed 计数和明确的顶层任务分母；这些是人工 verdict 统计，不是官方完成率。

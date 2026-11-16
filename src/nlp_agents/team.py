@@ -34,7 +34,7 @@ from nlp_agents.git_service import (
     validate_branch,
     validate_remote_url,
 )
-from nlp_agents.providers import CallBudget, ProviderError
+from nlp_agents.providers import CallBudget, ProviderError, ProviderOutputLimitError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.scenario import load_scenario
 from nlp_agents.slides import (
@@ -73,6 +73,7 @@ SCHEMA_VERSION = 1
 DEFAULT_MAX_REQUESTS = 12
 DEFAULT_MAX_STEPS = 24
 DEFAULT_MAX_OUTPUT_TOKENS = 512
+MAX_RETRY_OUTPUT_TOKENS = 8192
 DEFAULT_TIMEOUT_SECONDS = 60.0
 DEFAULT_MAX_HISTORY_MESSAGES = 40
 DEFAULT_MAX_TOOL_CALLS = 8
@@ -402,37 +403,55 @@ class ScriptedTeamProvider:
         return copy.deepcopy(self.responses[position])
 
 
+def _invalid_model_reply(message: str, value: object) -> TeamError:
+    error = TeamError(message, "invalid_model_reply")
+    if isinstance(value, dict):
+        finish_reason = value.get("finish_reason")
+        if isinstance(finish_reason, str) and finish_reason.strip():
+            error.finish_reason = re.sub(r"[^A-Za-z0-9_.:-]", "_", finish_reason.strip())[:64]
+    return error
+
+
 def _validate_reply(value: object) -> dict:
     if not isinstance(value, dict):
-        raise TeamError("Model reply was not an object", "invalid_model_reply")
+        raise _invalid_model_reply("Model reply was not an object", value)
+    finish_reason = value.get("finish_reason")
+    if isinstance(finish_reason, str) and finish_reason.casefold() in {
+        "length",
+        "max_tokens",
+    }:
+        sanitized = re.sub(r"[^A-Za-z0-9_.:-]", "_", finish_reason.strip())[:64]
+        # A truncated reply must never reach the tool batch, even if it contains
+        # a syntactically valid-looking partial tool call.
+        raise ProviderOutputLimitError("Provider", sanitized or None)
     if value.get("role") != "assistant":
-        raise TeamError("Model reply role was not assistant", "invalid_model_reply")
+        raise _invalid_model_reply("Model reply role was not assistant", value)
     content = value.get("content")
     if content is not None and not isinstance(content, str):
-        raise TeamError("Model reply content was not text", "invalid_model_reply")
+        raise _invalid_model_reply("Model reply content was not text", value)
     tool_calls = value.get("tool_calls")
     if tool_calls is None:
         tool_calls = []
     if not isinstance(tool_calls, list):
-        raise TeamError("Model reply tool_calls was not a list", "invalid_model_reply")
+        raise _invalid_model_reply("Model reply tool_calls was not a list", value)
     if content is None and not tool_calls:
-        raise TeamError("Model reply had neither content nor tool calls", "invalid_model_reply")
+        raise _invalid_model_reply("Model reply had neither content nor tool calls", value)
     normalized_calls: list[dict] = []
     for call in tool_calls:
         if not isinstance(call, dict):
-            raise TeamError("Model reply contained a malformed tool call", "invalid_model_reply")
+            raise _invalid_model_reply("Model reply contained a malformed tool call", value)
         call_id = call.get("id")
         if not isinstance(call_id, str) or not call_id:
-            raise TeamError("Model reply tool call had no id", "invalid_model_reply")
+            raise _invalid_model_reply("Model reply tool call had no id", value)
         function = call.get("function")
         if not isinstance(function, dict):
-            raise TeamError("Model reply tool call had no function", "invalid_model_reply")
+            raise _invalid_model_reply("Model reply tool call had no function", value)
         name = function.get("name")
         if not isinstance(name, str) or not name:
-            raise TeamError("Model reply tool call had no name", "invalid_model_reply")
+            raise _invalid_model_reply("Model reply tool call had no name", value)
         arguments = function.get("arguments", "{}")
         if not isinstance(arguments, str):
-            raise TeamError("Model reply tool arguments were not text", "invalid_model_reply")
+            raise _invalid_model_reply("Model reply tool arguments were not text", value)
         normalized_calls.append(
             {
                 "id": call_id,
@@ -452,13 +471,17 @@ def _safe_failure(exc: Exception, phase: str) -> dict:
     else:
         # Never copy arbitrary exception text, headers or response bodies.
         message = f"{type(exc).__name__} during {phase}"
-    return {
+    diagnostic = {
         "type": type(exc).__name__,
         "code": getattr(exc, "code", None),
         "message": message[:500],
         "phase": phase,
         "at": _now(),
     }
+    finish_reason = getattr(exc, "finish_reason", None)
+    if isinstance(finish_reason, str) and finish_reason:
+        diagnostic["finish_reason"] = finish_reason[:64]
+    return diagnostic
 
 
 def _validate_state(state: object) -> dict:
@@ -1272,10 +1295,20 @@ class TeamRuntime:
 
     def _append_observation(self, agent_id: str, call: dict, payload: dict) -> dict:
         call_id = call.get("id") if isinstance(call, dict) else None
+        # ``execute_tool`` already returns a wire tool message. Use its content
+        # directly instead of JSON-encoding the whole envelope a second time.
+        if (
+            isinstance(payload, dict)
+            and payload.get("role") == "tool"
+            and isinstance(payload.get("content"), str)
+        ):
+            content = payload["content"]
+        else:
+            content = json.dumps(payload, ensure_ascii=False)
         observation = {
             "role": "tool",
             "tool_call_id": call_id if isinstance(call_id, str) and call_id else "unknown",
-            "content": json.dumps(payload, ensure_ascii=False),
+            "content": content,
         }
         self._append_message(agent_id, observation)
         return observation
@@ -2113,12 +2146,33 @@ class TeamRuntime:
             )
         return "continue"
 
-    def _failure(self, task_id: str, exc: Exception, phase: str) -> None:
+    def _failure(
+        self,
+        task_id: str,
+        exc: Exception,
+        phase: str,
+        *,
+        item: dict | None = None,
+        agent_id: str | None = None,
+    ) -> None:
         task = self.state["tasks"].get(task_id)
         diagnostic = _safe_failure(exc, phase)
         self.state["last_error"] = diagnostic
         budget = self.state["budget"]
         if task is not None:
+            context = item if isinstance(item, dict) else self.state.get("active_item")
+            context_agent = agent_id
+            if not (isinstance(context_agent, str) and context_agent in self.state["agents"]):
+                context_agent = context.get("recipient") if isinstance(context, dict) else None
+            if (
+                isinstance(context, dict)
+                and context.get("task_id") == task_id
+                and context_agent in self.state["agents"]
+            ):
+                task["retry_item"] = copy.deepcopy(context)
+                task["failed_agent"] = context_agent
+            elif context_agent in self.state["agents"]:
+                task["failed_agent"] = context_agent
             task["error"] = diagnostic
             if budget["requests_used"] >= budget["max_requests"]:
                 task["status"] = "budget_exhausted"
@@ -2136,6 +2190,11 @@ class TeamRuntime:
             error_type=diagnostic["type"],
             error_code=diagnostic.get("code"),
             message=diagnostic["message"],
+            **(
+                {"finish_reason": diagnostic["finish_reason"]}
+                if "finish_reason" in diagnostic
+                else {}
+            ),
         )
         if budget["exhausted"]:
             self._event(
@@ -2146,6 +2205,178 @@ class TeamRuntime:
                 task_id=task_id,
                 reason=budget["exhausted_reason"],
             )
+
+    def _valid_retry_item(self, item: object, task_id: str) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if item.get("recipient") not in self.state["agents"]:
+            return False
+        if item.get("task_id") != task_id:
+            return False
+        chain = item.get("chain")
+        if not isinstance(chain, list) or not all(
+            isinstance(role, str) and role in self.state["agents"] for role in chain
+        ):
+            return False
+        depth = item.get("depth")
+        return isinstance(depth, int) and not isinstance(depth, bool) and depth >= 0
+
+    def _recover_retry_item(self, task_id: str, task: dict) -> tuple[dict, str]:
+        stored = task.get("retry_item")
+        if self._valid_retry_item(stored, task_id):
+            assert isinstance(stored, dict)
+            item = copy.deepcopy(stored)
+            item["created_at"] = _now()
+            return item, item["recipient"]
+
+        failed_agent = task.get("failed_agent")
+        if not (isinstance(failed_agent, str) and failed_agent in self.state["agents"]):
+            failed_agent = None
+        activation: dict | None = None
+        for event in reversed(self.state["event_log"]):
+            if event.get("type") != "agent_activated" or event.get("task_id") != task_id:
+                continue
+            recipients = event.get("recipients")
+            if (
+                isinstance(recipients, list)
+                and recipients
+                and recipients[0] in self.state["agents"]
+            ):
+                activation = event
+                if failed_agent is None:
+                    failed_agent = recipients[0]
+                break
+        if failed_agent is None:
+            raise TeamError(
+                "No failed agent context can be recovered for this task",
+                "retry_context_unavailable",
+            )
+
+        scenario_task = next(
+            item for item in self.state["scenario"]["tasks"] if item["task_id"] == task_id
+        )
+        chain = activation.get("chain") if activation is not None else None
+        if not isinstance(chain, list) or not all(
+            isinstance(role, str) and role in self.state["agents"] for role in chain
+        ):
+            chain = [failed_agent]
+        depth = activation.get("depth", 0) if activation is not None else 0
+        if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
+            depth = 0
+        sender = activation.get("sender") if activation is not None else "human"
+        if not isinstance(sender, str) or not sender:
+            sender = "human"
+        return (
+            {
+                "recipient": failed_agent,
+                "sender": sender,
+                "task": scenario_task["text"],
+                "task_id": task_id,
+                "kind": "task",
+                "depth": depth,
+                "chain": list(chain),
+                "parent": sender,
+                "created_at": _now(),
+                "recovered": True,
+            },
+            failed_agent,
+        )
+
+    def retry_task(
+        self,
+        task_id: str,
+        reason: str,
+        max_output_tokens: int | None = None,
+    ) -> dict:
+        """Explicitly requeue one failed task without resetting budget or history."""
+        task_id = str(task_id)
+        if task_id not in self.state["tasks"]:
+            raise TeamError(f"Unknown task: {task_id}", "unknown_task")
+        if not isinstance(reason, str) or not reason.strip():
+            raise TeamError("Retry reason is required", "invalid_reason")
+        reason = reason.strip()
+        if len(reason) > 2000:
+            raise TeamError("Retry reason is too long", "invalid_reason")
+        if max_output_tokens is not None:
+            if (
+                not isinstance(max_output_tokens, int)
+                or isinstance(max_output_tokens, bool)
+                or max_output_tokens < 1
+            ):
+                raise TeamError(
+                    "max_output_tokens must be a positive integer",
+                    "invalid_max_output_tokens",
+                )
+            if max_output_tokens > MAX_RETRY_OUTPUT_TOKENS:
+                raise TeamError(
+                    f"max_output_tokens must be at most {MAX_RETRY_OUTPUT_TOKENS}",
+                    "invalid_max_output_tokens",
+                )
+        if self.state["pending_human"] is not None:
+            raise TeamError("Reply to the pending human request first", "waiting_human")
+        if self.state["active_item"] is not None:
+            raise TeamError("A task step is still active", "task_active")
+        task = self.state["tasks"][task_id]
+        if task["status"] == "delivered" or task["delivered"]:
+            raise TeamError("Task was already delivered", "task_delivered")
+        budget = self.state["budget"]
+        if (
+            task["status"] == "budget_exhausted"
+            or budget["exhausted"]
+            or budget["requests_used"] >= budget["max_requests"]
+            or budget["steps_used"] >= budget["max_steps"]
+        ):
+            raise TeamError(
+                "Task cannot be retried after its request/step budget is exhausted",
+                "budget_exhausted",
+            )
+        if task["status"] != "failed":
+            raise TeamError("Only a failed task can be retried", "task_not_failed")
+        verdict = self.state["acceptance"].get(task_id, _unreviewed())["verdict"]
+        if verdict != "unreviewed":
+            raise TeamError("A reviewed task cannot be retried", "task_reviewed")
+
+        retry_item, agent_id = self._recover_retry_item(task_id, task)
+        original_error = copy.deepcopy(task.get("error"))
+        old_cap = self.state["config"]["requested_output_tokens"]
+        new_cap = old_cap if max_output_tokens is None else max_output_tokens
+        if max_output_tokens is not None:
+            self.state["config"]["requested_output_tokens"] = new_cap
+            self._call_budget.max_output_tokens = new_cap
+
+        task["status"] = "running"
+        task["error"] = None
+        task["finished_at"] = None
+        self.state["last_error"] = None
+        self.state["active_task_id"] = task_id
+        self.state["queue"].insert(0, retry_item)
+        self.state["agents"][agent_id]["status"] = "available"
+        event = self._event(
+            "task_retry",
+            sender="human",
+            recipients=[agent_id],
+            status="queued",
+            task_id=task_id,
+            agent_id=agent_id,
+            reason=reason,
+            old_max_output_tokens=old_cap,
+            new_max_output_tokens=new_cap,
+            original_error=original_error,
+        )
+        self._save()
+        return {
+            "status": "retry_queued",
+            "task_id": task_id,
+            "agent_id": agent_id,
+            "event_id": event["event_id"],
+            "reason": reason,
+            "old_max_output_tokens": old_cap,
+            "new_max_output_tokens": new_cap,
+            "requests_used": self.state["budget"]["requests_used"],
+            "steps_used": self.state["budget"]["steps_used"],
+            "queue_length": len(self.state["queue"]),
+            "summary": self.summary(),
+        }
 
     def step(self) -> dict:
         if self.state["pending_human"] is not None:
@@ -2209,7 +2440,7 @@ class TeamRuntime:
             # after a successful response still count once, not twice.
             if provider is not None:
                 self._record_usage(provider)
-            self._failure(task_id, exc, "provider")
+            self._failure(task_id, exc, "provider", item=item, agent_id=agent_id)
             self._account_step()
             self._save()
             return self._outcome(self.state["tasks"][task_id]["status"])
@@ -2251,6 +2482,8 @@ class TeamRuntime:
                 task_id,
                 TeamError("Too many tool calls in one response", "tool_limit"),
                 "tool_batch",
+                item=item,
+                agent_id=agent_id,
             )
             self._account_step()
             self._save()
