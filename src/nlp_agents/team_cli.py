@@ -17,6 +17,9 @@ from nlp_agents.experience import ExperienceError
 from nlp_agents.providers import DeepSeekProvider, ProviderError, SchoolProvider
 from nlp_agents.scenario import ScenarioError, inspect_scenario, list_scenarios
 from nlp_agents.team import (
+    DEFAULT_GIT_MAX_FILE_BYTES,
+    DEFAULT_GIT_MAX_FILES,
+    DEFAULT_GIT_MAX_TOTAL_BYTES,
     DEFAULT_MAX_DEPTH,
     DEFAULT_MAX_HISTORY_MESSAGES,
     DEFAULT_MAX_HOPS,
@@ -25,6 +28,12 @@ from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
     DEFAULT_MAX_TOOL_CALLS,
     DEFAULT_TIMEOUT_SECONDS,
+    DEFAULT_WEB_DNS_MODE,
+    DEFAULT_WEB_MAX_BYTES,
+    DEFAULT_WEB_MAX_REQUESTS,
+    DEFAULT_WEB_MAX_RESULTS,
+    DEFAULT_WEB_TIMEOUT_SECONDS,
+    WEB_DNS_MODES,
     ScriptedTeamProvider,
     TeamError,
     TeamRuntime,
@@ -125,6 +134,8 @@ def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRunt
         args.session,
         provider_factory=None,
         allow_live=bool(getattr(args, "allow_live", False)),
+        allow_web=bool(getattr(args, "allow_web", False)),
+        allow_git=bool(getattr(args, "allow_git", False)),
     )
     if needs_provider:
         if runtime.state["provider"]["live"] and not args.allow_live:
@@ -162,6 +173,18 @@ def _init(args: argparse.Namespace) -> int:
         max_hops=args.max_hops,
         max_depth=args.max_depth,
         script_file=args.script_file,
+        allow_web=args.allow_web,
+        web_max_requests=args.web_max_requests,
+        web_max_results=args.web_max_results,
+        web_max_bytes=args.web_max_bytes,
+        web_timeout=args.web_timeout,
+        web_dns_mode=args.web_dns_mode,
+        allow_git=args.allow_git,
+        git_remote_url=args.git_remote_url,
+        git_branch=args.git_branch,
+        git_max_file_bytes=args.git_max_file_bytes,
+        git_max_files=args.git_max_files,
+        git_max_total_bytes=args.git_max_total_bytes,
         force=args.force,
     )
     _print_json(runtime.summary())
@@ -270,6 +293,19 @@ def _add_common(parser: argparse.ArgumentParser, *, allow_live: bool = False) ->
         )
 
 
+def _add_service_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--allow-web",
+        action="store_true",
+        help="Explicitly enable the web service for this process even if init left it off",
+    )
+    parser.add_argument(
+        "--allow-git",
+        action="store_true",
+        help="Explicitly enable the Git service for this process even if init left it off",
+    )
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nlp-team",
@@ -302,6 +338,35 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--max-hops", type=int, default=DEFAULT_MAX_HOPS)
     init.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH)
     init.add_argument(
+        "--allow-web",
+        action="store_true",
+        help="Enable the bounded public WebResearch service (default: off)",
+    )
+    init.add_argument("--web-max-requests", type=int, default=DEFAULT_WEB_MAX_REQUESTS)
+    init.add_argument("--web-max-results", type=int, default=DEFAULT_WEB_MAX_RESULTS)
+    init.add_argument("--web-max-bytes", type=int, default=DEFAULT_WEB_MAX_BYTES)
+    init.add_argument("--web-timeout", type=float, default=DEFAULT_WEB_TIMEOUT_SECONDS)
+    init.add_argument(
+        "--web-dns-mode",
+        choices=WEB_DNS_MODES,
+        default=DEFAULT_WEB_DNS_MODE,
+        help="Destination DNS validation: strict OS resolver or fixed public DoH",
+    )
+    init.add_argument(
+        "--allow-git",
+        action="store_true",
+        help="Enable the host-controlled local Git snapshot service (default: off)",
+    )
+    init.add_argument(
+        "--git-remote-url",
+        default=None,
+        help="Fixed HTTPS github.com/<owner>/<repo>.git remote (no credentials)",
+    )
+    init.add_argument("--git-branch", default="main", help="Fixed target branch (default: main)")
+    init.add_argument("--git-max-file-bytes", type=int, default=DEFAULT_GIT_MAX_FILE_BYTES)
+    init.add_argument("--git-max-files", type=int, default=DEFAULT_GIT_MAX_FILES)
+    init.add_argument("--git-max-total-bytes", type=int, default=DEFAULT_GIT_MAX_TOTAL_BYTES)
+    init.add_argument(
         "--require-execution-approval",
         action=argparse.BooleanOptionalAction,
         default=None,
@@ -317,17 +382,20 @@ def build_parser() -> argparse.ArgumentParser:
 
     step = sub.add_parser("step", help="Run one bounded model/tool step")
     _add_common(step, allow_live=True)
+    _add_service_flags(step)
     step.add_argument("--script-file", default=None)
     step.set_defaults(handler=_step)
 
     run = sub.add_parser("run", help="Run bounded steps until wait/idle/delivery/budget")
     _add_common(run, allow_live=True)
+    _add_service_flags(run)
     run.add_argument("--script-file", default=None)
     run.add_argument("--max-steps", type=int, default=None)
     run.set_defaults(handler=_run)
 
     reply = sub.add_parser("reply", help="Answer a persisted human request exactly once")
     _add_common(reply, allow_live=True)
+    _add_service_flags(reply)
     reply.add_argument("--request-id", required=True)
     reply.add_argument("--text", default="")
     reply.add_argument("--approve", action="store_true")

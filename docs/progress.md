@@ -177,3 +177,53 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ### 本阶段边界
 
 记忆机制只通过离线/重启/隔离测试，未做消融实验，未在官方任务上验证，因此不能声称模型自我改进或官方完成率提升。仍缺搜索/数据检索、Git、任务级 HTML slide exporter、批量评测/官方成绩、UI 和真实模型多 Agent 验证。人工 verdict 是本地记录，不是课程官方成绩。
+
+## 2026-11-16：第七步（迭代 7），有界网页研究与受控 Git 快照/推送
+
+- 新增 `web_research.py` / `WebResearch`：`search_web(query, max_results)` 只访问固定 DuckDuckGo HTML 端点，`max_results` 限制 1–5；用 `httpx` + stdlib `HTMLParser` 解析。`fetch_text(url, max_bytes)` 流式读取有界字节，去掉 `script`/`style`/`noscript` 等后返回可见文本。结果保留来源 URL/`retrieved_at`/标题/文本；无结果返回空列表，不生成假来源。
+- 公开目标检查拒绝 URL 凭据、localhost、私有/回环/链路本地/组播/保留地址；每次重定向重新 DNS 解析并检查，重定向次数有限；超时、HTTP 错误、反爬/挑战页、provider 不可用返回明确错误码（`web_blocked`、`web_unavailable`、`private_address` 等），不会伪装成功。DNS 检查明确记录为 best-effort SSRF 防护，不是加固代理。
+- Web 服务在 Docker 之外；代码容器继续 `--network none`。全局 session 请求预算由一个服务实例共享，发请求前计数，失败尝试也计数，并持久化到 session 服务目录；重启后继续使用，不按 Agent 数量放大。工具仅在 `--allow-web` 或持久化开关启用时注入；旧 session 默认关闭。
+- 新增 `git_service.py` / `GitWorkspaceService`：独立 bare 仓库位于 session 服务目录，不在任何 Agent 工作区或 Docker mount 内。服务只接受显式选择的普通文本文件；拒绝绝对路径、`..`、隐藏/`.git`、符号链接、非文本后缀、超大文件和总字节超限。用 `hash-object --no-filters`、受控临时 index、`write-tree`、`commit-tree` 创建真实 commit 和 manifest，author 是显式非人类默认身份。
+- Git 远端只接受初始化时的 `https://github.com/<owner>/<repo>.git`，固定目标 `refs/heads/<safe-branch>`；push 只推送服务已记录的不可变 commit，无 force/delete/任意 refspec，命令为参数列表且使用受控最小 Git 环境。token 只从宿主 `NLP_GITHUB_TOKEN` 读取，缺失时返回可操作错误；不写入 session/服务状态/日志，不出现在 argv。
+- `nlp-team init` 增加 `--allow-web`、web 请求/结果/字节/超时限制，以及 `--allow-git`、固定远端、分支和 Git 文件限制；配置只持久化开关/限制/远端/分支，不保存凭据。`step`/`run`/`reply` 也接受 `--allow-web`/`--allow-git` 显式启用当前进程。服务工具加入四角色运行时；research 错误不会变成伪造来源。
+- push 复用现有通用 HITL pending action：`kind=approval` 冻结 commit、remote、target branch preview；approve 才调用一次 push，reject 不调用，恢复后第二次 reply 被拒绝。模型若把待审批参数改成另一个 commit，会得到 `approval_mismatch`，不会推送非冻结 commit。
+- `summary`/Markdown export 增加 web 已用请求数/上限和 Git snapshot/push 状态，不改变“交付不等于人工 accepted”的语义。修复 `TeamRuntime.step` 在 `respond` 成功后 `_validate_reply` 失败时 usage 可能被重复记录的问题：成功/失败两条路径各只调用一次 `_record_usage`，并加入回归测试。
+- 新增离线测试覆盖：搜索 HTML 解析与来源保留、script/style 去除、公开重定向逐跳 DNS、私有重定向拒绝、挑战页/凭据/私有地址/预算/字节上限错误、失败请求计数与重启持久化；真实本地 Git tree/commit/manifest、嵌套路径、symlink/隐藏路径/大小/后缀拒绝、恶意 `.git/config`/`.gitattributes` 不执行、无 token 错误、固定 push 命令、token 不落盘、审批冻结/批准/拒绝/篡改、web 工具启用开关、CLI 配置持久化和 usage 单次计数。所有默认测试离线，未访问真实网页/GitHub。
+
+### 验证（第七步）
+
+```text
+uv run ruff format .     # 36 files left unchanged
+uv run ruff check .      # All checks passed!
+uv run pytest -q         # 166 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+                         # 5 passed, 166 deselected
+```
+
+未调用任何真实模型；未执行真实网页查询、未读取或写入 GitHub 凭据、未执行真实 Git push；未读取 `.env*`、`env.student*` 或凭据文件；未提交或推送。真实 Git 测试只在 `tmp_path` 中创建本地 bare 仓库并检查对象。
+
+### 本阶段边界
+
+已实现有界公开网页研究、全局持久化请求预算、宿主受控 Git snapshot/commit 和固定分支 push 审批。仍缺任务级 HTML slide exporter、批量评测/官方完成率/性能报告、UI、记忆消融实验和真实模型多 Agent 验证；网页检索不提供浏览器渲染、Cookie 会话或加固 SSRF 代理；Git 不提供多远端、merge、branch 管理、PR 或 force/delete。scripted/离线测试通过不代表官方任务成功或模型能力。
+
+## 2026-11-16：第七步补充，`system` / `public-doh` DNS 模式与真实网络验收
+
+- Coordinator 的真实网络验收发现本机 OS DNS 返回合成地址（`example.com=198.19.2.1`、`html.duckduckgo.com=198.19.2.2`、`www.ust.hk=198.19.2.3`），因此原严格公有地址检查会阻断所有真实 `fetch`/`search`。没有放宽私有/保留地址规则。
+- `WebResearch` 新增显式可选 `dns_mode=system|public-doh`，默认 `system`，保持原有严格检查。`public-doh` 只通过固定 `https://cloudflare-dns.com/dns-query`、`Accept: application/dns-json` 查询 A 和 AAAA；拒绝非零 DNS status、重定向、超过 16 KiB、超时、畸形响应、私有/保留记录，并要求至少一个可用公有 IP。DoH 只做目标主机名校验，不直连返回 IP，TLS/主机路由仍由正常 HTTP 客户端处理；每次 lookup 和源 HTTP 共用现有持久化请求预算。
+- 没有 DoH 自动回退：不 opt-in 时不会使用 `public-doh`；DoH 失败也不会退回未校验主机。未实现无界缓存，当前每次请求重新查询。
+- 文档明确：`public-doh` 兼容“本地 OS DNS 合成地址、真实出网经代理”的环境，但不是 DNS/代理 rebinding 加固，不能保证出站代理实际连接地址；拥有宿主网络权限的进程仍不受此边界约束。
+- `nlp-team init` 增加 `--web-dns-mode` 并持久化 `web_dns_mode`；旧 session 缺少该键时向后兼容恢复为 `system`。`summary` 的 web 服务状态显示模式。
+- 新增离线测试：默认 `system` 对合成地址失败、`public-doh` 公有 A/AAAA 成功、混合/私有/畸形/非零 status/重定向/超大/超时/空回答拒绝、lookup 与源 HTTP 计数及重启持久化、CLI 持久化模式、旧 session 默认兼容；既有注入 resolver 测试保持默认 `system`。
+- 真实网络验收（未使用模型/API key/凭据，未规避 captcha）：`WebResearch(dns_mode="public-doh", max_requests=9, timeout=12, max_bytes=65536)` 的 `fetch_text("https://example.com")` 返回 `ok`/标题 `Example Domain`，用 3 次请求；`search_web("HKUST artificial intelligence campus", max_results=2)` 返回 2 条真实结果，累计 6 次请求。固定 DoH 查询 `html.duckduckgo.com` A 记录实测 HTTP 200、`20.43.161.105`。
+
+### 验证（第七步补充）
+
+```text
+.venv/bin/ruff format .  # 2 files reformatted, 34 files left unchanged
+.venv/bin/ruff check .   # All checks passed!
+.venv/bin/pytest -q      # 176 passed, 5 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
+                         # 5 passed, 176 deselected
+```
+
+本轮只做上述 issue 的窄范围修改；未调用真实模型、未读取凭据、未提交或推送。真实网页验收仅使用免费 HTTP 与固定 DoH。

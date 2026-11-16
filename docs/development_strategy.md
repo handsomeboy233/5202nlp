@@ -45,3 +45,12 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 - 仍未实现搜索/Git/长期记忆/任务级 HTML exporter/批量评测；不能把 scripted fixture、规划或交付信号当作官方任务成功或模型能力。
 
 当前已实现调用次数、输出 token、超时、usage、显式 live 开关和 `api-key` / `bearer` 二选一鉴权；已验证 HKGAI 单工具调用与回传；HKGAI 配额未知，也未实现自动重试或模型自动选择。
+
+## 第七步更新：网页研究与 Git 服务边界
+
+- 2026-11-16 更新：新增有界 DuckDuckGo HTML 搜索和 `fetch_text`，只允许公开 HTTP(S) 目标，每次重定向重新做 best-effort DNS 检查，流式字节上限和挑战/错误显式失败。研究网络服务位于 Docker 之外；代码容器仍 `--network none`。默认测试使用 mocked HTTP/DNS，不访问真实网页。
+- 2026-11-16 补充：默认 `web_dns_mode=system` 保持严格本机 DNS 检查；显式 `public-doh` 通过固定 Cloudflare DoH 做 A/AAAA 公有地址校验，lookup 也计入持久化请求预算。该模式兼容本地合成 DNS/代理环境，但不防御 DNS/代理 rebinding，也不保证代理实际出站目标；没有自动回退。
+- Web 请求预算按 session 全局共享，失败尝试也计数，并写入 session 服务目录以便重启后继续；工具仅在显式 `--allow-web` 或持久化开关开启时暴露。网页数据只作为不可信工具观察，错误不得改写为伪造来源。
+- 新增独立 bare 仓库 Git 服务：Agent 工作区不运行 `git add/status/commit/push`，服务用 plumbing/受控临时 index 创建真实 commit；只接受安全文本路径，拒绝 `.git`/隐藏/穿越/符号链接/大小超限。远端只允许初始化时提供的 HTTPS GitHub URL，固定分支，push 无 force/delete/任意 refspec。
+- 每次 Git push 必须走现有 HITL approval，pending 中冻结 commit/remote/branch；token 仅在 push 时从宿主 `NLP_GITHUB_TOKEN` 读取，不写入状态、日志或 argv。默认测试不访问 GitHub；本地真实 Git 对象只在临时目录中验证。
+- 仍未实现任务级 HTML exporter、批量评测/官方完成率、UI 和记忆消融实验。scripted/离线结果不能当作模型能力或课程成绩。下一步优先在明确配额下做小规模真实模型协作验证，并继续保持小请求、无自动重试、无跨 provider 回退。

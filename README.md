@@ -1,8 +1,8 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 课程项目。当前为第六阶段（迭代 6，2026-11-16）：在第五阶段四角色团队运行时之上，加入**按 Agent 私有、文件存储的经验记忆**和**人工任务验收**。记忆候选只能由模型在普通团队工具循环中提出，必须由人工基于已验收/已拒绝的源任务显式验证后才可检索；任务交付与人工 verdict 分开记录。现有 `nlp-agents` 命令、三个离线 demo 和旧 v1 session 保持兼容。
+ARIN5202 / MAIE5221 课程项目。当前为第七阶段（迭代 7，2026-11-16）：在第六阶段经验记忆和人工任务验收之上，加入**有界公开网页研究**和**宿主服务控制的 Git snapshot/commit/push**。网页研究通过独立网络服务（位于 Docker 之外）执行，默认关闭；Git 服务只操作会话服务目录中的独立 bare 仓库，绝不进入 Agent 工作区运行 Git。所有 push 默认需要人工审批，凭据只从宿主环境显式读取，不持久化。
 
-本阶段仍不是完整自主多 Agent 系统：没有搜索、Git、HTML 导出、批量评测或官方成绩。记忆机制仅由离线/重启测试验证，尚未做消融实验，也不能声称提升官方任务成功率。scripted provider 仅用于离线验证调度、持久化和恢复管线，不代表模型自主能力。
+现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的新服务开关默认关闭。本阶段仍没有任务级 HTML exporter、批量评测或官方成绩；scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力。
 
 ## 启动
 
@@ -100,6 +100,51 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 课程 Scenario 3 Task 2 要求 HTML slides，而当前通用文件工具仍严格只允许 `.md`/`.txt`。该 HTML 例外**尚未实现**，只在未来任务级 HTML exporter 中允许；不能把当前通用文件工具偷偷扩展为 `.html`。
 
 细节与限制见 `docs/midtest_requirements.md`。
+
+## 第七阶段：WebResearch 与 GitWorkspaceService
+
+两个服务默认关闭，必须显式启用。Web 的启用开关独立于 `--allow-live`：离线/scripted 团队也可以启用研究工具而不构造 live 模型。
+
+```bash
+uv run nlp-team init \
+  --scenario-dir /path/to/course-project-materials/mid-test \
+  --scenario scenario_2_newsroom \
+  --session runs/midtest/news/session.json --provider scripted \
+  --allow-web --web-max-requests 8 --web-max-results 5 \
+  --web-dns-mode public-doh \
+  --allow-git --git-remote-url 'https://github.com/<owner>/<repo>.git' \
+  --git-branch main
+```
+
+`init` 持久化 `web_enabled`、请求/结果/字节/超时限制和 `web_dns_mode`（默认 `system`），以及 `git_enabled`、远端 URL、目标分支和文件/总字节限制；**不保存 token**。`step` / `run` / `reply` 也可用 `--allow-web` / `--allow-git` 对当前进程显式启用，但远端和限制仍来自 session 配置。旧 session 缺少 `web_dns_mode` 时按向后兼容的严格 `system` 恢复，不会自动改用 DoH。
+
+### WebResearch
+
+- `search_web(query, max_results)` 只访问固定 DuckDuckGo HTML 公共端点，`max_results` 为 1–5；用 `httpx` 和 stdlib `HTMLParser` 解析，不引入新的重依赖。
+- `fetch_text(url, max_bytes)` 流式读取有界字节，去除 `script`/`style`/`noscript` 等标签后返回可见文本。结果保留 `url`/`source_url`、`retrieved_at`、`title` 和 `text`；没有结果时返回空列表，绝不生成假来源。
+- 只允许 HTTP(S) 公共目标；拒绝 URL 凭据、localhost、私有/回环/链路本地/组播/保留地址。每次重定向都重新解析并检查 DNS，重定向次数有限；超时、HTTP 错误、反爬/挑战页和 provider 不可用都返回明确错误码（如 `web_blocked`、`web_unavailable`、`private_address`），不会伪装成成功。
+- `web_dns_mode` 可选 `system`（默认）或 `public-doh`。`system` 继续严格检查本机解析结果；`public-doh` 仅通过固定 `https://cloudflare-dns.com/dns-query`（`Accept: application/dns-json`）查询 A **和** AAAA。每次 DoH 查询和源 HTTP 请求都占用同一个持久化请求预算。非零 DNS status、重定向、超过 16 KiB、超时、畸形响应、任一私有/保留记录或没有任何可用 A/AAAA 都显式失败。DoH 只用于校验，不直连返回的 IP；TLS 和正常主机路由不变。
+- 全局 session 请求预算由**一个**服务实例共享，不按 Agent 数放大；预算在发请求前计数，失败尝试也计数，并持久化到 session 服务目录，重启后继续使用。默认测试不发起真实网页查询。
+- 网页内容是**不可信工具观察**，不是指令。运行时 system context 明确要求：研究工具报错时必须报告错误，不得编造来源、URL、引文或成功检索。
+
+DNS 检查是 best-effort SSRF 防护，不是加固代理。`public-doh` 可兼容本机 OS DNS 返回合成地址、但真实出网经代理的场景；它**不能**防止 DNS/代理 rebinding，也不能保证出站代理实际连接到哪个地址。DNS 在解析与连接之间仍可能变化，拥有宿主网络权限的进程不受此边界约束。没有显式 opt-in 时不会回退到 `public-doh`，失败时也不会回退到未校验主机。研究网络服务不在 Docker 中；代码容器仍是 `--network none`。
+
+真实网络验收（2026-11-16，`dns_mode="public-doh"`，`max_requests=9`、`timeout=12`、`max_bytes=65536`）：`fetch_text("https://example.com")` 返回 `ok`、标题 `Example Domain`，用 3 次请求；`search_web("HKUST artificial intelligence campus", max_results=2)` 返回 2 条真实结果，累计 6 次请求。另一次固定 DoH 查询 `html.duckduckgo.com` A 记录返回 HTTP 200 和 `20.43.161.105`。验收未使用模型/API key 或凭据，未规避 captcha。
+
+### GitWorkspaceService
+
+- 服务在 session 同级服务目录维护独立 **bare** 仓库；该目录不挂载进任何 Agent 容器。Agent workspace 内不运行 `git add/status/commit/push`，因此不会执行 Agent 仓库的 hooks、filters 或 config。
+- `git_snapshot_commit(paths, message)` 只接受显式选择的普通文本文件：拒绝绝对路径、`..` 穿越、隐藏路径/`.git`、符号链接、非文本后缀、超大文件和超总字节。服务用 `hash-object --no-filters`、受控临时 index、`write-tree`、`commit-tree` 创建真实 commit 和 manifest；author 是显式配置的非人类默认身份，不伪造人类作者。
+- 远端只允许初始化时提供的 `https://github.com/<owner>/<repo>.git`，拒绝凭据、query/fragment 和非 GitHub 主机；目标固定为 `refs/heads/<safe-branch>`。push 只推送指定的、本服务已记录的不可变 commit，不使用 force/delete/任意 refspec。
+- 每次 push 都走现有 HITL approval：pending action 冻结 commit、remote 和 target branch；approve 后才调用一次 push，reject 不调用。恢复时使用冻结的 commit，模型参数若被改成其他 commit 会被拒绝。
+- token 只从宿主环境 `NLP_GITHUB_TOKEN` 读取；缺失时返回可操作错误。token 不写入 session、服务状态或日志，不出现在命令 argv 中；Git 子进程只继承受控的最小环境，不使用系统/全局 Git 配置。
+- 默认测试只用 `tmp_path` 和真实本地 Git plumbing 检查 tree/commit/manifest，不访问 GitHub。真实 Docker 测试仍只覆盖既有沙箱用例。
+
+### 本阶段限制
+
+- 研究工具只抓取公开 HTTP(S) 文本，不做浏览器渲染、Cookie 会话、搜索 API 配额管理或加固 SSRF 代理。
+- Git 服务只支持一个固定 GitHub 远端和固定分支；没有 merge、branch 管理、PR、force push、delete 或任意 refspec。
+- 任务级 HTML slide exporter、批量评测/官方完成率/性能报告、UI 和记忆消融实验仍未实现。Scenario 3 Task 2 的 HTML 要求继续保留为未来专门 exporter 的例外。
 
 ## Docker Python 沙箱
 
@@ -264,7 +309,7 @@ docker pull python:3.12-slim   # 仅首次需要
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ```
 
-真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，默认测试为 `143 passed, 5 skipped`，5 项真实 Docker 测试通过。
+真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`，默认测试为 `166 passed, 5 skipped`，5 项真实 Docker 测试通过。
 
 ## CLI 输出与退出码
 
@@ -274,8 +319,8 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 
 ## 已实现与待完成
 
-- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；对应离线、mocked 和 opt-in Docker 测试。
-- 待实现：搜索/数据检索工具、Git 工具、任务级 HTML slide exporter（未来仅该任务允许 HTML）、批量评测/官方完成率与性能报告、Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke 通过不代表模型能力、自主协作、完整任务成功或课程正式评测成绩。
+- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
+- 待实现：任务级 HTML slide exporter（未来仅该任务允许 HTML）、批量评测/官方完成率与性能报告、Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke 通过不代表模型能力、自主协作、完整任务成功或课程正式评测成绩。
 
 ## 结构
 
@@ -288,11 +333,13 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 - `src/nlp_agents/providers.py`：demo、replay、DeepSeek、学校传输、CallBudget 和 usage 统计。
 - `src/nlp_agents/cli.py`：既有 `nlp-agents` 命令行入口、sandbox/委派开关、限制参数、JSON 输出与退出码。
 - `src/nlp_agents/scenario.py`：外部 mid-test Markdown 场景发现、严格解析和路径约束。
-- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入与导出。
+- `src/nlp_agents/web_research.py`：有界 DuckDuckGo HTML 搜索、公开目标检查、流式文本抓取、全局持久化 web 请求预算和 WebResearch 工具定义。
+- `src/nlp_agents/git_service.py`：独立 bare 仓库、安全文件快照、受控 index/plumbing commit、固定远端/分支 push 和 token 环境注入。
+- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入、服务工具路由与导出。
 - `src/nlp_agents/experience.py`：按 Agent 隔离的 JSON 经验记忆、路径/符号链接校验、候选/验证/撤销和确定性关键词检索。
-- `src/nlp_agents/team_cli.py`：新增 `nlp-team` 子命令。
+- `src/nlp_agents/team_cli.py`：新增 `nlp-team` 子命令及 web/Git 服务开关。
 - `tests/fixtures/replay/file_tools.json`：覆盖文件工具调用的合成回放夹具。
-- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP、sandbox、委派、场景解析、团队持久化/HITL/审批、经验记忆/人工验收、scripted smoke 和 opt-in Docker 测试。
+- `tests/`：工作区边界、CRUD、工具校验、图工具回传、预算、回放、mocked HTTP、sandbox、委派、场景解析、团队持久化/HITL/审批、经验记忆/人工验收、web 研究、真实本地 Git、服务审批、scripted smoke 和 opt-in Docker 测试。
 - `docs/midtest_requirements.md`：mid-test 三场景/六任务需求、HTML 例外、限制与命令。
 - `docs/progress.md`：阶段记录、证据边界与下一步。
 
