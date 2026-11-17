@@ -1,0 +1,94 @@
+{
+  "date": "2026-11-17",
+  "scenario_task": "scenario_3_task_2",
+  "verdict": "accepted_with_coordinator_content_and_browser_review",
+  "official_grade": false,
+  "artifact_hashes": {
+    "slides.md": "2ac461cf63b71bbfabf70383335d2582134944357314cb92b545a80c78d4aa11",
+    "slides.html": "c216cc3b84d7de7aeb6f009b2ede3bf6ab6ee99734e73f3a0626e5c87dd1866c"
+  },
+  "slides": 10,
+  "source_cutoff": "2026-11-17 around07:38UTC; end2026 is outlook perspective, not fictional realized future data",
+  "task2_requests": 33,
+  "task2_reported_usage": {
+    "prompt_tokens": 526183,
+    "completion_tokens": 16242,
+    "total_tokens": 542425
+  },
+  "session_requests": 64,
+  "session_reported_usage": {
+    "completion_tokens": 35691,
+    "prompt_tokens": 966254,
+    "total_tokens": 1001945,
+    "unknown_calls": 1
+  },
+  "browser_validation": {
+    "ok": true,
+    "file": "slides.html",
+    "first": {
+      "title": "Semiconductors: end-2026 outlook",
+      "total": 10,
+      "active": 1,
+      "counter": "1 / 10",
+      "previousDisabled": true,
+      "nextDisabled": false,
+      "externalResources": []
+    },
+    "next": {
+      "title": "Semiconductors: end-2026 outlook",
+      "total": 10,
+      "active": 2,
+      "counter": "2 / 10",
+      "previousDisabled": false,
+      "nextDisabled": false,
+      "externalResources": []
+    },
+    "previous": {
+      "title": "Semiconductors: end-2026 outlook",
+      "total": 10,
+      "active": 1,
+      "counter": "1 / 10",
+      "previousDisabled": true,
+      "nextDisabled": false,
+      "externalResources": []
+    },
+    "last": {
+      "title": "Semiconductors: end-2026 outlook",
+      "total": 10,
+      "active": 10,
+      "counter": "10 / 10",
+      "previousDisabled": false,
+      "nextDisabled": true,
+      "externalResources": []
+    },
+    "checks": [
+      "local_file_render",
+      "keyboard_right",
+      "keyboard_left",
+      "next_button",
+      "end_boundary",
+      "no_automatic_network_resources"
+    ],
+    "screenshots": [
+      "local ignored QA captures (first and last slide), inspected by coordinator"
+    ]
+  },
+  "content_checks": [
+    "TSMCmonthlyYoY separated from cumulativeYoY,NTDmillions",
+    "NVIDIAfiscal versus calendar quarter and DataCentercategoryscope",
+    "Micronreported versus guidance,GAAP versus nonGAAP,netcapex",
+    "ASMLmanagement expectation confined to own equipment,not whole industry",
+    "BISannouncementlevel only; no legal applicability conclusion",
+    "Companysample not industry aggregate; margin drivers not causally identified",
+    "Customerconcentration/correlation labelled risk assumptions",
+    "No verifiedvaluation view/targetprice; gaps visible",
+    "No December2026 facts invented, no Task1rebalance or orders"
+  ],
+  "assistance_and_limitations": [
+    "Coordinator corrected periods, scope, sourceURLs, causaloverclaims and formatting for minimal renderer",
+    "Research output-limit call40 retained, explicitly retried at4096; no successful partial-tool claim",
+    "Renderer supports headings/bullets/plain paragraphs; richMarkdown tables/inlineformatting not implemented",
+    "Raw evidence-note draft has recorded errors; accepted correctedslides are canonical",
+    "No broad-market forecast validation or controlledmodel comparison performed"
+  ]
+}

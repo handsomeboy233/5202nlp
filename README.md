@@ -1,6 +1,6 @@
 # NLP Agent Platform
 
-课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)已通过辅助技术/编辑验收（5/6）；同组半导体HTML演示进行中。课程必交的[系统架构说明](docs/architecture.md)已补齐。
+课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)和[半导体HTML演示](deliverables/fund/semiconductor-outlook/README.md)已通过辅助技术/编辑验收（6/6），这是迭代开发后的集成验收，不是官方成绩或无人工介入成功率。课程必交的[系统架构说明](docs/architecture.md)已补齐。
 
 已交付软件场景两个任务：[预约 CLI](deliverables/meeting-room-booking/README.md)与[交互式使用率面板](deliverables/meeting-room-booking/DASHBOARD.md)。分别通过 9 项/组 Docker 技术检查；面板直接读取预约库，支持日期筛选和实际记录刷新。
 
