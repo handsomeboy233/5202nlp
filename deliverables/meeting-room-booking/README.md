@@ -75,3 +75,9 @@ OK: cancelled #3 Aurora 2026-01-02 10:00-11:00 (by alice)
 * No logins — `--by` is free text, so identity is not verified.
 * No recurring bookings, no multi-day events, one implicit timezone.
 * Times are on a 30-minute grid within 08:00–20:00.
+
+## Usage dashboard (Task 2)
+
+Use the same directory/database with `python3 dashboard.py --serve`, then open
+`http://127.0.0.1:8000/`. See [dashboard usage](DASHBOARD.md) and
+[technical acceptance](DASHBOARD_ACCEPTANCE.md).

@@ -365,3 +365,11 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 1. 同组 Task 2：使用实际 SQLite 记录完成任务并验收。
 2. 之后顺序完成 newsroom 两个任务、fund 两个任务，各场景保留同组上下文。
 3. 最后完成记忆对照实验、按官方要求补最小交互界面，并整理报告与展示。先完成基本课程范围，不增加额外导出、部署或 dashboard 框架。
+
+## 2026-11-17：同组 Task 2 面板交付
+
+- 沿用 Task 1 会话、库结构和全部预算计数；标准库本地 HTTP 面板支持日期筛选、逐房间数量/时长/使用率、忙碌日期/小时、取消率和摘要。未加依赖、账户或云部署。
+- 原 HKGAI 交付数值测试通过，但真实 HTML 因 CSS braces/str.format 冲突失败，协调者拒绝。dsh/DeepSeek 修复 CSS、总取消率显示和 HTTP400，保留原始版本及修复哈希。Task 1 源码未变。
+- 修复后打包目录的独立 Docker 验收通过 9/9 组；实际启动 HTTP、筛日期、取消后刷新，非仅检查源码。见 deliverables/meeting-room-booking/DASHBOARD_ACCEPTANCE.md。
+- Task 2 实际24次 HKGAI调用/493406 tokens，累计55次/724573；不含 dsh 开发调用，未证明成本下降。Task2为lead实现，不声称四角色都贡献。
+- 六任务辅助技术验收2/6；其余四任务未运行。下一步顺序执行 newsroom 两任务与 fund 两任务，再补记忆对照和课程交互/报告展示要求。

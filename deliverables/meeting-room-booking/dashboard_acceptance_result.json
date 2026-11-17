@@ -1,0 +1,19 @@
+{
+  "ok": true,
+  "passed": [
+    "actual_records_counts_minutes_utilisation_cancellations_and_busy_periods",
+    "date_filter_changes_actual_statistics",
+    "empty_ranges_and_empty_rooms",
+    "partial_hour_occupation",
+    "strict_and_reversed_date_validation",
+    "http_date_controls_charts_and_actual_summary",
+    "http_selected_range_updates_summary",
+    "http_bad_ranges_return_400",
+    "http_refresh_reads_actual_cancellation"
+  ],
+  "count": 9,
+  "source_sha256": "78391b676ddfb641233806817d1e84328b0c297fc99cece875c978071b781478",
+  "booking_source_sha256": "c75eff0604f70505a8cf4956050cf852a6d07f193d4e1c69a41d12cb5b9d30fe",
+  "date": "2026-11-17",
+  "implementation_note": "HKGAI initial delivery; dsh/DeepSeek targeted repair after coordinator rejection; independent coordinator acceptance."
+}
