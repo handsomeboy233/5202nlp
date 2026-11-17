@@ -59,6 +59,22 @@ def _list_files(workspace: Workspace | None, args: dict) -> dict:
     return _require_workspace(workspace).list_files()
 
 
+def _read_python(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).read_python(args["path"])
+
+
+def _write_python(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).write_python(
+        args["path"], args["content"], args.get("expected_sha256")
+    )
+
+
+def _append_python(workspace: Workspace | None, args: dict) -> dict:
+    return _require_workspace(workspace).append_python(
+        args["path"], args["content"], args["expected_sha256"]
+    )
+
+
 def _execute_python(sandbox: DockerSandbox | None, args: dict) -> dict:
     if sandbox is None:
         raise ToolCallError(
@@ -91,6 +107,18 @@ _PATH = {
     "description": "Relative path to an .md or .txt file inside this agent workspace.",
 }
 _CONTENT = {"type": "string", "description": "Full UTF-8 text content."}
+_PYTHON_PATH = {
+    "type": "string",
+    "description": "Relative path to a .py file inside this agent workspace; no hidden paths.",
+}
+_PYTHON_CONTENT = {
+    "type": "string",
+    "description": "One UTF-8 Python source chunk, at most 4096 bytes (about 40 lines).",
+}
+_EXPECTED_SHA256 = {
+    "type": "string",
+    "description": "SHA-256 hex digest returned by the previous read/write/append.",
+}
 _CODE = {
     "type": "string",
     "description": (
@@ -137,6 +165,47 @@ TOOL_SPECS = (
         description="List .md and .txt files in this agent workspace.",
         parameters=_object_schema({}, []),
         handler=_list_files,
+    ),
+    ToolSpec(
+        name="read_python",
+        description=(
+            "Read a .py source file from this agent workspace; returns bounded UTF-8 "
+            "content with its SHA-256."
+        ),
+        parameters=_object_schema({"path": _PYTHON_PATH}, ["path"]),
+        handler=_read_python,
+    ),
+    ToolSpec(
+        name="write_python",
+        description=(
+            "Create a .py source file with one chunk of at most 4096 bytes. "
+            "Overwriting requires expected_sha256 to match the existing file."
+        ),
+        parameters=_object_schema(
+            {
+                "path": _PYTHON_PATH,
+                "content": _PYTHON_CONTENT,
+                "expected_sha256": _EXPECTED_SHA256,
+            },
+            ["path", "content"],
+        ),
+        handler=_write_python,
+    ),
+    ToolSpec(
+        name="append_python",
+        description=(
+            "Append one source chunk of at most 4096 bytes to an existing .py file. "
+            "expected_sha256 must match the exact current file."
+        ),
+        parameters=_object_schema(
+            {
+                "path": _PYTHON_PATH,
+                "content": _PYTHON_CONTENT,
+                "expected_sha256": _EXPECTED_SHA256,
+            },
+            ["path", "content", "expected_sha256"],
+        ),
+        handler=_append_python,
     ),
 )
 TOOL_REGISTRY = {spec.name: spec for spec in TOOL_SPECS}

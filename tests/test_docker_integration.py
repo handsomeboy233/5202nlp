@@ -1,5 +1,6 @@
 """Opt-in real-Docker tests. They never pull images and are skipped by default."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -9,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from nlp_agents.sandbox import DEFAULT_DOCKER_IMAGE, DockerSandbox
+from nlp_agents.team import TeamRuntime
 from nlp_agents.workspace import Workspace
 
 IMAGE = os.environ.get("NLP_DOCKER_IMAGE", DEFAULT_DOCKER_IMAGE)
@@ -72,6 +74,113 @@ def test_real_container_executes_python_from_stdin(repo_tmp):
     assert "hello from docker sandbox" in result["stdout"]
     assert result["truncated"] is False
     assert result["duration_seconds"] >= 0
+
+
+def test_real_container_reads_python_source_written_in_owning_workspace(repo_tmp):
+    workspace = make_workspace(repo_tmp, "source-agent")
+    first = "def add(a, b):\n    return a + b\n"
+    second = "\nresult = add(2, 3)\n"
+    created = workspace.write_python("tiny_math.py", first)
+    workspace.append_python("tiny_math.py", second, expected_sha256=created["sha256"])
+    assert workspace.read_python("tiny_math.py")["content"] == first + second
+
+    sandbox = DockerSandbox(workspace, image=IMAGE, timeout=20)
+    code = (
+        "from pathlib import Path\n"
+        "namespace = {}\n"
+        "exec(Path('/workspace/tiny_math.py').read_text(encoding='utf-8'), namespace)\n"
+        "print(namespace['result'])\n"
+    )
+    result = sandbox.run(code)
+
+    assert result["exit_code"] == 0, result["stderr"]
+    assert result["stdout"].strip() == "5"
+    assert workspace.read_python("tiny_math.py")["content"] == first + second
+
+
+def _team_tool_call(call_id, name, **arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def test_real_container_runs_python_imported_from_another_role(repo_tmp, scenario_root):
+    def sandbox_factory(workspace):
+        return DockerSandbox(workspace, image=IMAGE, timeout=20)
+
+    runtime = TeamRuntime.create(
+        repo_tmp / "runs" / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="scripted",
+        sandbox_factory=sandbox_factory,
+    )
+    runtime.start_task("1")
+    dev = runtime.workspaces["dev"]
+    first = "def add(a, b):\n    return a + b\n\n"
+    created = dev.write_python("tiny_math.py", first)
+    padding = ["# whole-file artifact padding\n"] * 200
+    for start in range(0, len(padding), 80):
+        created = dev.append_python(
+            "tiny_math.py",
+            "".join(padding[start : start + 80]),
+            expected_sha256=created["sha256"],
+        )
+    tail = "result = add(2, 5)\n"
+    created = dev.append_python("tiny_math.py", tail, expected_sha256=created["sha256"])
+    source = first + "".join(padding) + tail
+    assert created["size_bytes"] > 4096
+
+    runtime._process_batch(
+        "dev",
+        "1",
+        [
+            _team_tool_call(
+                "p1",
+                "publish_artifact",
+                path="tiny_math.py",
+                recipients=["qa"],
+            )
+        ],
+    )
+    published = [
+        json.loads(message["content"])
+        for message in runtime.state["agents"]["dev"]["messages"]
+        if message.get("role") == "tool"
+    ][-1]
+    artifact_id = published["artifact_id"]
+    runtime._process_batch(
+        "qa",
+        "1",
+        [
+            _team_tool_call(
+                "i1",
+                "import_artifact",
+                artifact_id=artifact_id,
+                destination="imports/tiny_math.py",
+            )
+        ],
+    )
+    assert runtime.workspaces["qa"].read_python("imports/tiny_math.py")["content"] == source
+    assert dev.read_python("tiny_math.py")["content"] == source
+
+    code = (
+        "from pathlib import Path\n"
+        "namespace = {}\n"
+        "exec(Path('/workspace/imports/tiny_math.py').read_text(encoding='utf-8'), namespace)\n"
+        "print(namespace['result'])\n"
+    )
+    runtime._process_batch("qa", "1", [_team_tool_call("run1", "execute_python", code=code)])
+    executed = [
+        json.loads(message["content"])
+        for message in runtime.state["agents"]["qa"]["messages"]
+        if message.get("role") == "tool"
+    ][-1]
+    assert executed["exit_code"] == 0, executed["stderr"]
+    assert executed["stdout"].strip() == "7"
+    assert dev.read_python("tiny_math.py")["content"] == source
 
 
 def test_real_container_has_no_network(repo_tmp):

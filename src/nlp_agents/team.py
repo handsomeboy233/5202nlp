@@ -20,7 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
 
 from nlp_agents.experience import ExperienceError, ExperienceStore
@@ -67,7 +67,7 @@ from nlp_agents.web_research import (
     WebResearchError,
     web_tool_definitions,
 )
-from nlp_agents.workspace import Workspace, WorkspaceError
+from nlp_agents.workspace import ARTIFACT_SUFFIXES, Workspace, WorkspaceError
 
 SCHEMA_VERSION = 1
 DEFAULT_MAX_REQUESTS = 12
@@ -86,6 +86,10 @@ DEFAULT_GIT_MAX_FILES = 64
 DEFAULT_GIT_MAX_TOTAL_BYTES = 1024 * 1024
 GROUP_RECIPIENTS = frozenset({"group", "all", "everyone", "*"})
 LIVE_PROVIDERS = frozenset({"school", "deepseek"})
+PUBLISH_ARTIFACT_TOOL = "publish_artifact"
+IMPORT_ARTIFACT_TOOL = "import_artifact"
+ARTIFACT_TOOL_NAMES = frozenset({PUBLISH_ARTIFACT_TOOL, IMPORT_ARTIFACT_TOOL})
+ARTIFACT_MAX_BYTES = 64 * 1024
 EXECUTION_TOOL = "execute_python"
 MEMORY_TOOL = "remember_experience"
 GIT_SNAPSHOT_TOOL = "git_snapshot_commit"
@@ -118,6 +122,7 @@ _FORBIDDEN_STATE_KEYS = frozenset(
     }
 )
 _SESSION_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_ARTIFACT_ID_RE = re.compile(r"artifact-[0-9a-f]{32}\Z")
 _SERVICE_CONFIG_DEFAULTS: dict[str, object] = {
     "web_enabled": False,
     "web_max_requests": DEFAULT_WEB_MAX_REQUESTS,
@@ -262,6 +267,46 @@ def _atomic_write_text(path: Path, text: str) -> None:
             pass
 
 
+def _atomic_write_bytes(path: Path, data: bytes, *, read_only: bool = False) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        raise TeamError("Artifact path must not be a symlink", "symlink_escape")
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        if read_only:
+            os.chmod(temporary, 0o444)
+        os.replace(temporary, path)
+    finally:
+        try:
+            if temporary.exists():
+                temporary.unlink()
+        except OSError:
+            pass
+
+
+def _safe_artifact_path(value: object) -> PurePosixPath:
+    """Validate persisted artifact source metadata without touching a workspace."""
+    if not isinstance(value, str) or not value or "\x00" in value or "\\" in value:
+        raise TeamError("Artifact path is invalid", "invalid_state")
+    path = PurePosixPath(value)
+    parts = value.split("/")
+    if (
+        path.is_absolute()
+        or value.startswith("/")
+        or any(part in {"", ".", ".."} for part in parts)
+        or any(part.startswith(".") for part in parts)
+        or path.parts != tuple(parts)
+    ):
+        raise TeamError("Artifact path is unsafe", "invalid_state")
+    if path.suffix.lower() not in ARTIFACT_SUFFIXES:
+        raise TeamError("Artifact type is unsupported", "invalid_state")
+    return path
+
+
 def resolve_session_path(value: str | Path) -> Path:
     """Accept either a JSON file path or a directory, without reading secrets."""
     path = Path(value).expanduser()
@@ -367,6 +412,55 @@ def _collab_tool_definitions() -> list[dict]:
                         }
                     },
                     ["summary"],
+                ),
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": PUBLISH_ARTIFACT_TOOL,
+                "description": (
+                    "Snapshot one existing .py, .md or .txt file from your private "
+                    "workspace and authorize named roles to import a verified copy. "
+                    "Returns metadata and an artifact_id; it never executes code."
+                ),
+                "parameters": schema(
+                    {
+                        "path": {
+                            "type": "string",
+                            "description": "Relative .py, .md or .txt path in your workspace.",
+                        },
+                        "recipients": {
+                            "type": "array",
+                            "items": {"type": "string"},
+                            "description": "Known role ids allowed to import; never yourself.",
+                        },
+                    },
+                    ["path", "recipients"],
+                ),
+            },
+        },
+        {
+            "type": "function",
+            "function": {
+                "name": IMPORT_ARTIFACT_TOOL,
+                "description": (
+                    "Copy one published artifact you are authorized to receive into "
+                    "your own private workspace. Requires the same suffix; never "
+                    "overwrites a different file and never executes code."
+                ),
+                "parameters": schema(
+                    {
+                        "artifact_id": {
+                            "type": "string",
+                            "description": "Artifact id returned by publish_artifact.",
+                        },
+                        "destination": {
+                            "type": "string",
+                            "description": "Relative path in your workspace with the same suffix.",
+                        },
+                    },
+                    ["artifact_id", "destination"],
                 ),
             },
         },
@@ -528,6 +622,8 @@ def _validate_state(state: object) -> dict:
         state["acceptance"] = {}
     if "exports" not in state:
         state["exports"] = []
+    if "artifacts" not in state:
+        state["artifacts"] = {}
     if "code" not in state:
         state["code"] = {"commit": None, "source": "unavailable", "recorded_at": None}
     for key in (
@@ -549,6 +645,7 @@ def _validate_state(state: object) -> dict:
         "timing",
         "workspace_root",
         "exports",
+        "artifacts",
         "code",
     ):
         if key not in state:
@@ -732,6 +829,43 @@ def _validate_state(state: object) -> dict:
         if identity in seen_exports:
             raise TeamError("Duplicate export descriptor", "invalid_state")
         seen_exports.add(identity)
+
+    artifacts = state["artifacts"]
+    if not isinstance(artifacts, dict):
+        raise TeamError("Artifacts table must be an object", "invalid_state")
+    for artifact_id, entry in artifacts.items():
+        if not isinstance(artifact_id, str) or not _ARTIFACT_ID_RE.fullmatch(artifact_id):
+            raise TeamError("Artifact id is invalid", "invalid_state")
+        if not isinstance(entry, dict) or entry.get("artifact_id") != artifact_id:
+            raise TeamError("Artifact metadata is incomplete", "invalid_state")
+        if entry.get("owner") not in role_ids or entry.get("task_id") not in task_ids:
+            raise TeamError("Artifact metadata has an unknown owner or task", "invalid_state")
+        _safe_artifact_path(entry.get("path"))
+        if not isinstance(entry.get("sha256"), str) or not re.fullmatch(
+            r"[0-9a-f]{64}", entry["sha256"]
+        ):
+            raise TeamError("Artifact hash is invalid", "invalid_state")
+        size = entry.get("size_bytes")
+        if (
+            not isinstance(size, int)
+            or isinstance(size, bool)
+            or size < 0
+            or size > ARTIFACT_MAX_BYTES
+        ):
+            raise TeamError("Artifact size is invalid", "invalid_state")
+        recipients = entry.get("recipients")
+        if (
+            not isinstance(recipients, list)
+            or not recipients
+            or len(set(recipients)) != len(recipients)
+            or not all(isinstance(item, str) for item in recipients)
+            or any(item not in role_ids or item == entry["owner"] for item in recipients)
+        ):
+            raise TeamError("Artifact ACL is invalid", "invalid_state")
+        if "content" in entry or "source" in entry or "text" in entry:
+            raise TeamError("Artifact metadata must not contain source text", "invalid_state")
+        if not isinstance(entry.get("created_at"), str):
+            raise TeamError("Artifact timestamp is invalid", "invalid_state")
 
     budget = state["budget"]
     if not isinstance(budget, dict):
@@ -1053,6 +1187,7 @@ class TeamRuntime:
             },
             "code": _recorded_code_metadata(),
             "exports": [],
+            "artifacts": {},
             "budget": {
                 "max_requests": max_requests,
                 "max_steps": max_steps,
@@ -1384,10 +1519,21 @@ class TeamRuntime:
                 "messages, files and memories are private; do not assume access to them."
             ),
             (
+                "To share one .py/.md/.txt file, publish_artifact returns an artifact_id; "
+                "send that id to an authorized role, who imports it with import_artifact "
+                "into its own workspace. Transfer never executes code."
+            ),
+            (
                 "Work style: take one small tool action per turn. Use delegate_task for "
                 "suitable specialist work, ask_human only for blocking ambiguity, and "
                 "list_files for a read-only workspace listing instead of execute_python. "
                 "Do not output long analysis or your entire plan."
+            ),
+            (
+                "Coding: start with the smallest usable program, then add Python in small "
+                "chunks with write_python/append_python (at most about 40 lines or 4096 "
+                "bytes per call). Test with the existing Docker execution tool and never "
+                "claim tests passed without tool evidence."
             ),
             (
                 "finish_task records delivery, not human acceptance. A delegated subtask "
@@ -1962,6 +2108,184 @@ class TeamRuntime:
         except (OSError, TypeError, ValueError) as exc:
             return {"error": str(exc), "code": "git_error"}
 
+    def _ensure_artifact_root(self) -> Path:
+        root = self.service_root / "artifacts"
+        if self.service_root.is_symlink() or root.is_symlink():
+            raise TeamError("Artifact storage must not be a symlink", "symlink_escape")
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+        except OSError as exc:
+            raise TeamError("Cannot create artifact storage", "io_error") from exc
+        if not root.is_dir():
+            raise TeamError("Artifact storage is not a directory", "io_error")
+        return root
+
+    def _artifact_storage_path(self, entry: dict) -> Path:
+        relative = _safe_artifact_path(entry.get("path"))
+        return self._ensure_artifact_root() / f"{entry['artifact_id']}{relative.suffix.lower()}"
+
+    def _load_artifact_snapshot(self, entry: dict) -> bytes:
+        path = self._artifact_storage_path(entry)
+        if path.is_symlink():
+            raise TeamError("Artifact snapshot must not be a symlink", "artifact_integrity")
+        if not path.is_file():
+            raise TeamError("Artifact snapshot is missing", "artifact_missing")
+        try:
+            with path.open("rb") as handle:
+                data = handle.read(ARTIFACT_MAX_BYTES + 1)
+        except OSError as exc:
+            raise TeamError("Artifact snapshot cannot be read", "io_error") from exc
+        if (
+            len(data) != entry["size_bytes"]
+            or len(data) > ARTIFACT_MAX_BYTES
+            or hashlib.sha256(data).hexdigest() != entry["sha256"]
+        ):
+            raise TeamError("Artifact snapshot failed integrity checks", "artifact_integrity")
+        try:
+            data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise TeamError("Artifact snapshot is not UTF-8", "artifact_integrity") from exc
+        return data
+
+    def _handle_publish_artifact(self, agent_id: str, task_id: str, args: dict) -> dict:
+        path = args.get("path")
+        recipients = args.get("recipients")
+        if not isinstance(path, str) or not path:
+            return {"error": "path must be a non-empty string", "code": "invalid_arguments"}
+        if isinstance(recipients, str) or not isinstance(recipients, list) or not recipients:
+            return {
+                "error": "recipients must be a non-empty list of role ids",
+                "code": "invalid_recipients",
+            }
+        importers: list[str] = []
+        for recipient in recipients:
+            if not isinstance(recipient, str) or not recipient:
+                return {"error": "recipient must be a role id", "code": "invalid_recipients"}
+            if recipient not in self.state["agents"]:
+                return {
+                    "error": f"Unknown recipient role: {recipient}",
+                    "code": "unknown_agent",
+                }
+            if recipient == agent_id:
+                return {
+                    "error": "An artifact owner cannot be its own recipient",
+                    "code": "artifact_self_recipient",
+                }
+            if recipient not in importers:
+                importers.append(recipient)
+        importers.sort()
+
+        try:
+            source = self.workspaces[agent_id].read_artifact_source(path)
+        except WorkspaceError as exc:
+            return {"error": str(exc), "code": exc.code}
+        data = source["content"].encode("utf-8")
+        relative = _safe_artifact_path(source["path"])
+        try:
+            root = self._ensure_artifact_root()
+            artifact_id = ""
+            for _ in range(8):
+                candidate = f"artifact-{uuid.uuid4().hex}"
+                storage = root / f"{candidate}{relative.suffix.lower()}"
+                if (
+                    candidate not in self.state["artifacts"]
+                    and not storage.exists()
+                    and not storage.is_symlink()
+                ):
+                    artifact_id = candidate
+                    break
+            if not artifact_id:
+                return {
+                    "error": "Artifact id allocation failed",
+                    "code": "artifact_storage_error",
+                }
+            _atomic_write_bytes(storage, data, read_only=True)
+        except TeamError as exc:
+            return {"error": str(exc), "code": exc.code}
+        except (OSError, TypeError, ValueError) as exc:
+            return {"error": str(exc), "code": "artifact_storage_error"}
+
+        entry = {
+            "artifact_id": artifact_id,
+            "owner": agent_id,
+            "task_id": task_id,
+            "path": relative.as_posix(),
+            "sha256": source["sha256"],
+            "size_bytes": source["size_bytes"],
+            "recipients": importers,
+            "created_at": _now(),
+        }
+        self.state["artifacts"][artifact_id] = entry
+        self._event(
+            "artifact_published",
+            sender=agent_id,
+            recipients=importers,
+            status="published",
+            task_id=task_id,
+            artifact_id=artifact_id,
+            path=entry["path"],
+            sha256=entry["sha256"],
+            size_bytes=entry["size_bytes"],
+            owner=agent_id,
+        )
+        return copy.deepcopy(entry)
+
+    def _handle_import_artifact(self, agent_id: str, args: dict) -> dict:
+        artifact_id = args.get("artifact_id")
+        destination = args.get("destination")
+        if not isinstance(artifact_id, str) or not artifact_id:
+            return {"error": "artifact_id must be a non-empty string", "code": "invalid_arguments"}
+        if not isinstance(destination, str) or not destination:
+            return {"error": "destination must be a non-empty string", "code": "invalid_arguments"}
+        entry = self.state["artifacts"].get(artifact_id)
+        if entry is None:
+            return {"error": f"Unknown artifact: {artifact_id}", "code": "unknown_artifact"}
+        if agent_id not in entry["recipients"]:
+            return {
+                "error": f"Agent {agent_id} is not authorized to import {artifact_id}",
+                "code": "unauthorized_artifact",
+            }
+        source_path = _safe_artifact_path(entry["path"])
+        try:
+            data = self._load_artifact_snapshot(entry)
+            imported = self.workspaces[agent_id].write_artifact_copy(
+                destination,
+                data,
+                entry["sha256"],
+                expected_suffix=source_path.suffix,
+            )
+        except WorkspaceError as exc:
+            return {"error": str(exc), "code": exc.code}
+        except TeamError as exc:
+            return {"error": str(exc), "code": exc.code}
+        except (OSError, TypeError, ValueError) as exc:
+            return {"error": str(exc), "code": "artifact_import_error"}
+
+        self._event(
+            "artifact_imported",
+            sender=entry["owner"],
+            recipients=[agent_id],
+            status="imported",
+            task_id=entry["task_id"],
+            artifact_id=artifact_id,
+            path=source_path.as_posix(),
+            destination=imported["path"],
+            sha256=entry["sha256"],
+            size_bytes=entry["size_bytes"],
+            idempotent=imported["idempotent"],
+        )
+        return {
+            "status": "imported",
+            "artifact_id": artifact_id,
+            "owner": entry["owner"],
+            "task_id": entry["task_id"],
+            "destination": imported["path"],
+            "sha256": imported["sha256"],
+            "size_bytes": imported["size_bytes"],
+            "created": imported["created"],
+            "idempotent": imported["idempotent"],
+        }
+
     def export_slides(
         self,
         agent_id: str,
@@ -2123,6 +2447,37 @@ class TeamRuntime:
                     remaining_calls=calls[index + 1 :],
                 )
                 return "waiting_human"
+
+            if name in ARTIFACT_TOOL_NAMES:
+                args, error = self._parse_arguments(call)
+                allowed = (
+                    {"path", "recipients"}
+                    if name == PUBLISH_ARTIFACT_TOOL
+                    else {"artifact_id", "destination"}
+                )
+                if error is not None:
+                    payload = {"error": error, "code": "invalid_arguments"}
+                else:
+                    assert args is not None
+                    extra = self._reject_extra_arguments(args, allowed)
+                    if extra:
+                        payload = {"error": extra, "code": "invalid_arguments"}
+                    elif name == PUBLISH_ARTIFACT_TOOL:
+                        payload = self._handle_publish_artifact(agent_id, task_id, args)
+                    else:
+                        payload = self._handle_import_artifact(agent_id, args)
+                self._append_observation(agent_id, call, payload)
+                self._event(
+                    "tool_observation",
+                    sender=agent_id,
+                    recipients=[agent_id],
+                    status="ok" if "error" not in payload else "error",
+                    task_id=task_id,
+                    tool_call_id=call.get("id"),
+                    tool=name,
+                    private=True,
+                )
+                continue
 
             if name in WEB_TOOL_NAMES:
                 args, error = self._parse_arguments(call)
@@ -2985,6 +3340,7 @@ class TeamRuntime:
             },
             "html_tasks": list(self.state["config"].get("html_tasks", [])),
             "exports": copy.deepcopy(self.state.get("exports", [])),
+            "artifacts": copy.deepcopy(self.state.get("artifacts", {})),
             "timing": {
                 "wall_seconds": round(wall, 6),
                 "active_seconds": round(float(self.state["timing"]["active_seconds"]), 6),

@@ -1,6 +1,6 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 课程项目。当前为第八阶段（迭代 8，2026-11-16）：在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
+ARIN5202 / MAIE5221 课程项目。当前为第八阶段（迭代 8，2026-11-16）：在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；Python 源码另由三个仅限 `.py` 的分块源码工具管理，它们只读写当前 Agent 私有 workspace，不执行代码。只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
 
 现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的 HTML 任务列表默认为空。scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力或课程官方成绩。
 
@@ -240,7 +240,7 @@ uv run nlp-evaluate \
 
 ## 代码执行工具
 
-工具注册表默认仍只有原有六个文件/文本工具。只有在调用方**显式传入 `sandbox`** 时，才增加：
+工具注册表默认包含六个 `.md`/`.txt` 文本工具和三个 `.py` 源码工具（源码工具不会执行代码）。只有在调用方**显式传入 `sandbox`** 时，才增加：
 
 | 工具 | 参数 | 行为 |
 | --- | --- | --- |
@@ -259,6 +259,31 @@ uv run nlp-evaluate \
 ```
 
 结构化工具错误包括非字符串代码、代码过大、镜像不可用、Docker 不可用、工作区逃逸和超时等。
+
+### Python 源码分块工具
+
+默认注册表新增三个仅操作当前 Agent 私有 workspace 内 `.py` 文件的源码工具；它们只写文件，不执行、不调用 shell，也不增加通用 `.html` 或其他后缀入口：
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `read_python` | `path` | 读取不超过 64 KiB 的 `.py`，返回 `content`、`sha256`、`size_bytes` |
+| `write_python` | `path`, `content`, `expected_sha256`（可选） | 默认仅创建；覆盖必须提供并匹配现有文件 SHA-256 |
+| `append_python` | `path`, `content`, `expected_sha256`（必填） | 仅当 SHA-256 精确匹配时追加；旧 hash 重放被拒绝且不改动字节 |
+
+每次 `content` 最多 4096 UTF-8 bytes（约 40 行），文件总计最多 64 KiB。实现拒绝绝对路径、`..`、隐藏路径、任意符号链接（含中间目录）、非 `.py` 后缀、非法 UTF-8、超限内容和未知参数；写入先落到同目录临时文件，再 `os.replace` 原子替换。写/追加只返回 `path`、`sha256`、`size_bytes`，不回传整份文件。通用 `read_text`/`write_text`/`list_files` 仍只处理 `.md`/`.txt`。
+
+实际输出上限失败记录：开发者曾在一次 4096 output-cap 请求中尝试生成完整程序，请求达到上限，未产生可交付文件；该 session 共 6 次请求、22476 tokens。上述分块工具只提供可增量写入的机制，**尚未测量 token 成本变化，也未证明任务已交付或成功**。
+
+### 跨角色源码 artifact 传输
+
+`TeamRuntime` 另有两个协作工具，仅用于显式发布/导入已有文件；它们不执行代码，也不改变通用文件工具的 `.md`/`.txt` 边界：
+
+| 工具 | 参数 | 行为 |
+| --- | --- | --- |
+| `publish_artifact` | `path`, `recipients` | 从执行角色自己的 workspace 读取一个不超过 64 KiB 的 `.py`/`.md`/`.txt`，校验后把不可变快照存入 session 服务目录（不在任何 Docker mount 内），持久化 id/owner/task/hash/ACL，只返回元数据 |
+| `import_artifact` | `artifact_id`, `destination` | 仅允许 ACL 内角色导入；重新校验快照 hash，复制字节到调用者 workspace 的同后缀目的路径，不覆盖不同内容；相同内容重复导入幂等 |
+
+发布/导入事件与 manifest 只含路径、owner、task、size、hash 和 ACL，不含源码正文，也不列举私有 workspace。`.html`、隐藏路径、绝对路径、`..`、符号链接、非法 UTF-8、超 64 KiB、跨后缀目标和未授权角色都会被拒绝。导入使用整文件 64 KiB 上限，不复用 4096-byte 源码 chunk 限制。通用 QA 链路：开发角色写入 tiny `.py`，`publish_artifact` 给 QA role id 并发送返回的 artifact id；QA 用 `import_artifact` 导入自己的 workspace 后，继续用原有 Docker `execute_python` 测试。代码执行仍保留既有 HITL，文件复制不新增审批。旧 `CollaborationBus` 仍是独立的 `.md`/`.txt` 离线 fixture，不是此运行时路径。
 
 ## 最小双 Agent 委派
 
@@ -291,6 +316,9 @@ fixture=true, autonomous=false, provider=collaboration-demo
 | `update_text` | `path`, `content` | 仅替换已存在文件的完整内容，不会静默创建 |
 | `delete_file` | `path` | 删除已存在文件 |
 | `list_files` | 无 | 递归列出工作区内的 `.md` / `.txt` |
+| `read_python` | `path` | 读取工作区内有界 `.py` 源码及 SHA-256 |
+| `write_python` | `path`, `content`, `expected_sha256`（可选） | 创建 `.py`；覆盖需匹配现有 SHA-256 |
+| `append_python` | `path`, `content`, `expected_sha256` | 追加 `.py` 源码块；必须匹配现有 SHA-256 |
 
 每个 Agent 的根目录是 `<workspace>/<agent-id>`。实现会拒绝绝对路径、`..` 穿越、反斜杠路径、符号链接逃逸、非法 Agent ID、非文本后缀、超过 64 KiB 的文件和非法 UTF-8 文本。
 
@@ -388,7 +416,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 
 ## 已实现与待完成
 
-- 已实现：真实 LangGraph 模型/工具循环；六种默认工具及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
+- 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
 - 待实现：Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
 
 ## 结构
@@ -396,7 +424,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 - `src/nlp_agents/graph.py`：LangGraph 状态图、模型/工具循环、预算收敛与可选 sandbox 绑定。
 - `src/nlp_agents/tools.py`：默认工具注册表、schema、运行时校验和结构化观察；sandbox 存在时才加入 `execute_python`。
 - `src/nlp_agents/sandbox.py`：绑定 Workspace 的 Docker 命令构造、流式有界输出、超时清理和镜像错误处理。
-- `src/nlp_agents/workspace.py`：按 Agent 隔离的文本工作区及边界检查。
+- `src/nlp_agents/workspace.py`：按 Agent 隔离的文本工作区、边界检查、`.py` 源码的有界读/原子写/哈希保护追加，以及 artifact 源文件校验和整文件复制。
 - `src/nlp_agents/collaboration.py`：最小双 Agent 委派、私有 inbox、artifact publish/import 授权和离线 fixture 图。
 - `src/nlp_agents/file_demo.py`：确定性离线文件工具演示。
 - `src/nlp_agents/providers.py`：demo、replay、DeepSeek、学校传输、CallBudget 和 usage 统计。
@@ -406,7 +434,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 - `src/nlp_agents/git_service.py`：独立 bare 仓库、安全文件快照、受控 index/plumbing commit、固定远端/分支 push 和 token 环境注入。
 - `src/nlp_agents/slides.py`：任务级 standalone HTML slides、显式 `---` 分页、标准库 Markdown 渲染、HTML escaping、边界/hash 校验。
 - `src/nlp_agents/evaluation.py`：外部三场景/六任务报告、session 匹配/拒绝、状态分类、fingerprints、usage/timing/artifact metrics 和 `nlp-evaluate` CLI。
-- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入、服务工具路由、HTML gate 与导出。
+- `src/nlp_agents/team.py`：四角色持久化运行时、调度队列、协作工具、HITL、审批、预算、人工验收、记忆注入、artifact 快照/导入、服务工具路由、HTML gate 与导出。
 - `src/nlp_agents/experience.py`：按 Agent 隔离的 JSON 经验记忆、路径/符号链接校验、候选/验证/撤销和确定性关键词检索。
 - `src/nlp_agents/team_cli.py`：新增 `nlp-team` 子命令及 web/Git 服务开关。
 - `tests/fixtures/replay/file_tools.json`：覆盖文件工具调用的合成回放夹具。

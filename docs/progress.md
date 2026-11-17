@@ -301,3 +301,46 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 ```
 
 本轮未读取、写入或恢复任何 live session，未调用真实模型、网页或 GitHub，未读取 `.env*`、`env.student*` 或凭据文件，未提交或推送。
+
+## 2026-11-16：Python 源码分块工具与增量编码约束
+
+- 默认工具注册表新增三个 `.py` 源码工具：`read_python(path)`、`write_python(path, content, expected_sha256?)`、`append_python(path, content, expected_sha256)`。它们只操作当前 Agent 私有 workspace，和原有六个 `.md`/`.txt` 文本工具一起进入普通注册表与 `TeamRuntime` provider 工具列表；`execute_python` 仍只在显式 Docker sandbox 下注册并保留原审批。
+- 单次 `content` 上限 4096 UTF-8 bytes（约 40 行），单文件上限 64 KiB。`write_python` 默认仅创建，覆盖必须匹配现有 SHA-256；`append_python` 必须带匹配的现有 SHA-256，旧 hash 重放返回 `hash_mismatch` 且不改动字节。读取有界并返回 `content`/`sha256`/`size_bytes`；写/追加只返回 `path`/`sha256`/`size_bytes`。
+- 源码路径只允许 `.py`，拒绝绝对路径、`..`、隐藏路径、任意符号链接（含中间目录）、非法 UTF-8、非法 hash、超限内容/文件和未知参数；写入使用同目录临时文件 + fsync + `os.replace` 原子替换。源码工具不执行代码、不调用 shell，也不扩大通用文档工具或 `.html` 入口。
+- 通用 harness context 增加与任务无关的编码指导：先写最小可用程序；用 `write_python`/`append_python` 每次约 40 行或 4096 bytes 增量构建；每 turn 一个小工具动作；用现有 Docker 执行测试；没有工具证据不得声称测试通过。教师 role prompt 保持原样，未加入 benchmark/角色特定答案。
+- 实际失败记录：开发者在一次 4096 output-cap 请求中尝试生成完整程序，请求达到上限，未产生可交付文件；该 session 共 6 次请求、22476 tokens。本 patch 只提供增量写入机制，**不声称已完成交付、降低 token 成本或通过这些工具解决课程任务**。
+- 该阶段结束时 `.py` 仍是所属 Agent 私有文件，尚无 artifact transfer；此限制由下一次修改单独解决，不改写当时的测试记录。
+
+### 验证（本次修改）
+
+```text
+.venv/bin/ruff format .   # 1 file reformatted, 39 files left unchanged
+.venv/bin/ruff check .    # All checks passed!
+.venv/bin/pytest -q       # 211 passed, 6 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
+                          # 6 passed, 211 deselected
+```
+
+真实 Docker 用例新增：在所属 Agent workspace 写入并追加一个 tiny `.py`，容器只读该文件、执行并断言结果；未由测试容器写宿主。旧 replay 夹具按新默认 schema 从工具定义重新生成同一 synthetic action，执行一次 `status=ok mode=offline model_calls=2 provider_requests=2`，最终内容仍为 `Saved offline note.`。默认 `demo` / `file-demo` 覆盖仍在完整 pytest 中通过。
+
+新增离线测试覆盖：源码 create/read/append、精确 hash、覆盖保护、旧 sha 重放不改字节、非法后缀/绝对路径/穿越/隐藏路径/文件及中间目录符号链接、非法 UTF-8、chunk 与 64 KiB 文件上限、未知字段、文档工具与 `.py` 隔离、源码写入不触发宿主执行；scripted 模型分两 chunk 写入 tiny arithmetic utility 后用 fake sandbox 执行并断言结果。未执行课程任务、未生成课程答案、未调用真实模型/网页/GitHub、未读取凭据、未提交或推送。
+
+## 2026-11-17：TeamRuntime 源码 artifact 发布/导入（解除 QA 阻塞）
+
+- `TeamRuntime` 只新增两个协作工具：`publish_artifact(path, recipients)` 和 `import_artifact(artifact_id, destination)`。身份取自执行该工具的角色；没有新增 CLI、配置、框架、UI 或搜索/Git 变更。旧 `CollaborationBus` 保持独立 `.md`/`.txt` fixture，不混用。
+- 发布只接受调用者 workspace 内已存在、不超过 64 KiB 的 `.py`/`.md`/`.txt`；拒绝 `.html`、隐藏路径、绝对路径、`..`、任意符号链接、非法 UTF-8 和超限文件。快照写入 session 同级 `*-services/artifacts`（不在 Agent workspace 或 Docker mount 内），session 仅持久化 artifact id、owner、task、path、size、hash、ACL 和时间。
+- 导入只允许 ACL 中的角色；重新校验快照 hash/UTF-8/大小后，以整文件字节复制到调用者 workspace 的同后缀目标。目标必须是普通相对路径，不能覆盖不同内容；相同内容重复导入幂等。导入不使用 4096-byte 源码 chunk 限制，不硬链接，不执行代码；`execute_python` 保留原 Docker/HITL 路径。
+- 事件和 `summary()["artifacts"]` 只含显式发布文件的元数据，不含源码正文或私有 workspace 列表；旧 session 缺少 `artifacts` 时默认为空。harness 增加通用提示：发布源码、发送 artifact id、由接收角色导入自己的 workspace。未硬编码角色或任务答案。
+- 必要 QA 链路已覆盖：dev 写入 tiny `.py`，发布给 qa，重启后 qa 导入并让 QA Docker 读取导入文件执行；同时覆盖未授权 peer、快照篡改、符号链接、穿越、类型、大小、覆盖拒绝和重复导入幂等。开发角色原文件保持不变。
+
+### 验证（本次修改）
+
+```text
+.venv/bin/ruff format .   # 40 files left unchanged
+.venv/bin/ruff check .    # All checks passed!
+.venv/bin/pytest -q       # 214 passed, 7 skipped (real Docker opt-in skipped by default)
+NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
+                          # 7 passed, 214 deselected
+```
+
+完整 pytest 仍覆盖既有 `demo`、`file-demo`、精确 replay 和 collaboration fixture。未读取 live session/凭据，未调用真实模型、网页或 GitHub，未提交或推送，未执行课程任务或生成答案。

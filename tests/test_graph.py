@@ -147,6 +147,9 @@ def test_tool_registry_is_exposed_to_the_graph():
         "update_text",
         "delete_file",
         "list_files",
+        "read_python",
+        "write_python",
+        "append_python",
     }
 
 

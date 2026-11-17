@@ -1,11 +1,12 @@
 import copy
+import hashlib
 import json
 
 import pytest
 
 from nlp_agents.providers import ProviderError
 from nlp_agents.scenario import load_scenario
-from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime
+from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime, team_tool_definitions
 
 
 class FakeSandbox:
@@ -28,12 +29,31 @@ class FakeSandbox:
         }
 
 
+class ArithmeticSandbox(FakeSandbox):
+    def run(self, code):
+        self.calls.append(code)
+        return {
+            "image": self.image,
+            "exit_code": 0,
+            "stdout": "7\n",
+            "stderr": "",
+            "timed_out": False,
+            "truncated": False,
+            "ok": True,
+        }
+
+
 class SandboxBook:
     def __init__(self):
         self.calls = []
 
     def factory(self, workspace):
         return FakeSandbox(workspace, self.calls)
+
+
+class ArithmeticBook(SandboxBook):
+    def factory(self, workspace):
+        return ArithmeticSandbox(workspace, self.calls)
 
 
 class ProviderFactory:
@@ -67,8 +87,10 @@ def assistant(content=None, calls=None, **extra):
     return payload
 
 
-def new_runtime(tmp_path, scenario_root, scripts, *, approval=False, max_requests=12, max_steps=24):
-    book = SandboxBook()
+def new_runtime(
+    tmp_path, scenario_root, scripts, *, approval=False, max_requests=12, max_steps=24, book=None
+):
+    book = book or SandboxBook()
     factory = ProviderFactory(scripts)
     runtime = TeamRuntime.create(
         tmp_path / "runs" / "session.json",
@@ -158,6 +180,298 @@ def test_task1_and_task2_share_session_roles_history_and_workspaces(tmp_path, sc
     assert runtime.step()["status"] == "delivered"
     assert runtime.state["tasks"]["2"]["delivered"] is True
     assert runtime.state["tasks"]["2"]["summary"] == "Synthetic task 2 delivered."
+
+
+def test_scripted_model_builds_python_in_two_chunks_then_sandbox_runs_it(tmp_path, scenario_root):
+    first = "def add(a, b):\n    return a + b\n\n"
+    second = "if __name__ == '__main__':\n    print(add(2, 5))\n"
+    first_hash = hashlib.sha256(first.encode("utf-8")).hexdigest()
+    scripts = {
+        "lead": [
+            assistant(calls=[call("w1", "write_python", path="arithmetic.py", content=first)]),
+            assistant(
+                calls=[
+                    call(
+                        "a1",
+                        "append_python",
+                        path="arithmetic.py",
+                        content=second,
+                        expected_sha256=first_hash,
+                    )
+                ]
+            ),
+            assistant(
+                calls=[
+                    call(
+                        "e1",
+                        "execute_python",
+                        code="import arithmetic\nprint(arithmetic.add(3, 4))",
+                    ),
+                    call("f1", "finish_task", summary="Tiny arithmetic utility delivered."),
+                ]
+            ),
+        ]
+    }
+    runtime, factory, book = new_runtime(tmp_path, scenario_root, scripts, book=ArithmeticBook())
+    names = {
+        definition["function"]["name"]
+        for definition in team_tool_definitions(runtime.sandboxes["lead"])
+    }
+    assert {"read_python", "write_python", "append_python", "execute_python"} <= names
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "delivered"
+    assert runtime.workspaces["lead"].read_python("arithmetic.py")["content"] == first + second
+    assert book.calls == ["import arithmetic\nprint(arithmetic.add(3, 4))"]
+    assert factory.calls == ["lead"]
+    observations = [
+        json.loads(message["content"])
+        for message in runtime.state["agents"]["lead"]["messages"]
+        if message.get("role") == "tool"
+    ]
+    assert any(item.get("sha256") == first_hash for item in observations)
+    assert any(item.get("stdout") == "7\n" for item in observations)
+    assert runtime.state["tasks"]["1"]["summary"] == "Tiny arithmetic utility delivered."
+
+
+def tool_observations(runtime, agent_id):
+    return [
+        json.loads(message["content"])
+        for message in runtime.state["agents"][agent_id]["messages"]
+        if message.get("role") == "tool"
+    ]
+
+
+def test_artifact_publish_import_python_across_roles_and_restart(tmp_path, scenario_root):
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, {})
+    runtime.start_task("1")
+    first = "def add(a, b):\n    return a + b\n# ARTIFACT-SOURCE-MARKER\n"
+    padding = ["# padding line for a whole-file transfer\n"] * 100
+    created = runtime.workspaces["dev"].write_python("tiny_math.py", first)
+    for start in range(0, len(padding), 60):
+        created = runtime.workspaces["dev"].append_python(
+            "tiny_math.py",
+            "".join(padding[start : start + 60]),
+            expected_sha256=created["sha256"],
+        )
+    source = first + "".join(padding)
+    assert created["size_bytes"] > 4096
+
+    runtime._process_batch(
+        "dev",
+        "1",
+        [
+            call(
+                "p1",
+                "publish_artifact",
+                path="tiny_math.py",
+                recipients=["qa", "qa"],
+            )
+        ],
+    )
+    runtime._save()
+    published = tool_observations(runtime, "dev")[-1]
+    artifact_id = published["artifact_id"]
+    assert published["owner"] == "dev"
+    assert published["task_id"] == "1"
+    assert published["path"] == "tiny_math.py"
+    assert published["recipients"] == ["qa"]
+    assert published["sha256"] == created["sha256"]
+    assert "content" not in published
+    assert "ARTIFACT-SOURCE-MARKER" not in json.dumps(runtime.state["event_log"])
+    assert "ARTIFACT-SOURCE-MARKER" not in json.dumps(runtime.summary()["artifacts"])
+
+    snapshot = runtime.service_root / "artifacts" / f"{artifact_id}.py"
+    assert snapshot.read_bytes() == source.encode("utf-8")
+    assert not snapshot.is_relative_to(runtime.workspaces["dev"].agent_dir)
+    assert runtime.state["artifacts"][artifact_id]["recipients"] == ["qa"]
+
+    loaded, _, _ = load_runtime(tmp_path, scenario_root, {})
+    assert loaded.state["artifacts"] == runtime.state["artifacts"]
+    before_files = loaded.workspaces["qa"].list_files()["files"]
+    for unauthorized in ("release", "dev"):
+        loaded._process_batch(
+            unauthorized,
+            "1",
+            [
+                call(
+                    "u1",
+                    "import_artifact",
+                    artifact_id=artifact_id,
+                    destination="stolen.py",
+                )
+            ],
+        )
+        assert tool_observations(loaded, unauthorized)[-1]["code"] == ("unauthorized_artifact")
+    assert loaded.workspaces["qa"].list_files()["files"] == before_files
+
+    loaded._process_batch(
+        "qa",
+        "1",
+        [
+            call(
+                "i1",
+                "import_artifact",
+                artifact_id=artifact_id,
+                destination="imports/tiny_math.py",
+            )
+        ],
+    )
+    imported = tool_observations(loaded, "qa")[-1]
+    assert imported["destination"] == "imports/tiny_math.py"
+    assert imported["sha256"] == created["sha256"]
+    assert imported["created"] is True
+    assert imported["idempotent"] is False
+    assert loaded.workspaces["qa"].read_python("imports/tiny_math.py")["content"] == source
+    assert loaded.workspaces["dev"].read_python("tiny_math.py")["content"] == source
+
+    loaded._process_batch(
+        "qa",
+        "1",
+        [
+            call(
+                "i2",
+                "import_artifact",
+                artifact_id=artifact_id,
+                destination="imports/tiny_math.py",
+            )
+        ],
+    )
+    repeated = tool_observations(loaded, "qa")[-1]
+    assert repeated["idempotent"] is True
+    assert repeated["created"] is False
+    assert loaded.workspaces["qa"].read_python("imports/tiny_math.py")["content"] == source
+    assert loaded.workspaces["dev"].read_python("tiny_math.py")["content"] == source
+
+
+def test_artifact_transfer_rejects_tamper_symlink_traversal_type_size_and_overwrite(
+    tmp_path, scenario_root
+):
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, {})
+    runtime.start_task("1")
+    runtime.workspaces["dev"].write_python("tiny.py", "value = 7\n")
+
+    runtime._process_batch(
+        "dev",
+        "1",
+        [call("p1", "publish_artifact", path="tiny.py", recipients=["qa"])],
+    )
+    runtime._save()
+    published = tool_observations(runtime, "dev")[-1]
+    artifact_id = published["artifact_id"]
+    snapshot = runtime.service_root / "artifacts" / f"{artifact_id}.py"
+
+    snapshot.chmod(0o600)
+    snapshot.write_bytes(b"value = 999\n")
+    runtime._process_batch(
+        "qa",
+        "1",
+        [call("i1", "import_artifact", artifact_id=artifact_id, destination="copy.py")],
+    )
+    assert tool_observations(runtime, "qa")[-1]["code"] == "artifact_integrity"
+    assert runtime.workspaces["qa"].list_files()["files"] == []
+
+    snapshot.write_bytes(b"value = 7\n")
+    snapshot.chmod(0o444)
+    outside = tmp_path / "outside.py"
+    outside.write_text("outside = True\n", encoding="utf-8")
+    (runtime.workspaces["qa"].agent_dir / "linked").symlink_to(tmp_path, target_is_directory=True)
+    (runtime.workspaces["qa"].agent_dir / "file-link.py").symlink_to(outside)
+    cases = [
+        ({"destination": "../escape.py"}, "path_escape"),
+        ({"destination": "imports/.hidden.py"}, "hidden_path"),
+        ({"destination": "copy.txt"}, "artifact_type_mismatch"),
+        ({"destination": "linked/copy.py"}, "symlink_escape"),
+        ({"destination": "file-link.py"}, "symlink_escape"),
+    ]
+    for index, (arguments, code) in enumerate(cases):
+        runtime._process_batch(
+            "qa",
+            "1",
+            [
+                call(
+                    f"bad-{index}",
+                    "import_artifact",
+                    artifact_id=artifact_id,
+                    **arguments,
+                )
+            ],
+        )
+        assert tool_observations(runtime, "qa")[-1]["code"] == code
+    assert outside.read_text(encoding="utf-8") == "outside = True\n"
+
+    runtime._process_batch(
+        "qa",
+        "1",
+        [call("ok1", "import_artifact", artifact_id=artifact_id, destination="copy.py")],
+    )
+    assert tool_observations(runtime, "qa")[-1]["idempotent"] is False
+    existing = runtime.workspaces["qa"].read_python("copy.py")
+    runtime.workspaces["qa"].write_python(
+        "copy.py", "different = 1\n", expected_sha256=existing["sha256"]
+    )
+    runtime._process_batch(
+        "qa",
+        "1",
+        [call("ok2", "import_artifact", artifact_id=artifact_id, destination="copy.py")],
+    )
+    assert tool_observations(runtime, "qa")[-1]["code"] == "already_exists"
+    assert runtime.workspaces["qa"].read_python("copy.py")["content"] == "different = 1\n"
+
+    oversized = runtime.workspaces["dev"].agent_dir / "big.py"
+    oversized.write_bytes(b"#" * (64 * 1024 + 1))
+    html = runtime.workspaces["dev"].agent_dir / "page.html"
+    html.write_text("<html></html>\n", encoding="utf-8")
+    for index, path in enumerate(("big.py", "page.html")):
+        runtime._process_batch(
+            "dev",
+            "1",
+            [call(f"bad-source-{index}", "publish_artifact", path=path, recipients=["qa"])],
+        )
+        expected = "file_too_large" if path == "big.py" else "invalid_suffix"
+        assert tool_observations(runtime, "dev")[-1]["code"] == expected
+
+    for index, recipients in enumerate((["ghost"], ["dev"], [])):
+        runtime._process_batch(
+            "dev",
+            "1",
+            [
+                call(
+                    f"bad-recipients-{index}",
+                    "publish_artifact",
+                    path="tiny.py",
+                    recipients=recipients,
+                )
+            ],
+        )
+        expected = ["unknown_agent", "artifact_self_recipient", "invalid_recipients"][index]
+        assert tool_observations(runtime, "dev")[-1]["code"] == expected
+
+    runtime._process_batch(
+        "qa",
+        "1",
+        [
+            call(
+                "unknown", "import_artifact", artifact_id="artifact-" + "0" * 32, destination="x.py"
+            )
+        ],
+    )
+    assert tool_observations(runtime, "qa")[-1]["code"] == "unknown_artifact"
+
+
+def test_older_session_without_artifacts_loads_an_empty_manifest(tmp_path, scenario_root):
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, {})
+    session = tmp_path / "runs" / "session.json"
+    state = json.loads(session.read_text(encoding="utf-8"))
+    state.pop("artifacts")
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    loaded, _, _ = load_runtime(tmp_path, scenario_root, {})
+    assert loaded.state["artifacts"] == {}
+    assert loaded.summary()["artifacts"] == {}
+    assert runtime.state["artifacts"] == {}
 
 
 def test_delegation_recipient_and_group_private_routing(tmp_path, scenario_root):
@@ -285,6 +599,11 @@ def test_harness_context_uses_each_roster_and_never_leaks_private_messages(
         assert "list_files" in context
         assert "ask_human only for blocking ambiguity" in context
         assert "delivery, not human acceptance" in context
+        assert "smallest usable program" in context
+        assert "never claim tests passed without tool evidence" in context
+        assert "publish_artifact" in context
+        assert "import_artifact" in context
+        assert "artifact_id" in context
         if agent_id != private_agent:
             assert all(
                 "PRIVATE-ONLY-MARKER" not in str(message.get("content")) for message in messages
