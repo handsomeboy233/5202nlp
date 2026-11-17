@@ -90,6 +90,30 @@ def make_runtime(
     )
 
 
+def _write_usage(path, *, prompt, completion, total, unknown_calls=0):
+    state = json.loads(path.read_text(encoding="utf-8"))
+    state["budget"]["usage"] = {
+        "prompt_tokens": prompt,
+        "completion_tokens": completion,
+        "total_tokens": total,
+        "unknown_calls": unknown_calls,
+    }
+    path.write_text(json.dumps(state), encoding="utf-8")
+
+
+def _event(event_id, event_type, sender, recipients, task_id="1", **extra):
+    return {
+        "event_id": event_id,
+        "timestamp": "2026-01-01T00:00:00+00:00",
+        "task_id": task_id,
+        "type": event_type,
+        "sender": sender,
+        "recipients": recipients,
+        "status": "completed",
+        **extra,
+    }
+
+
 def test_report_without_sessions_marks_all_six_not_run(scenario_root):
     report = evaluation.evaluate(scenario_root, [])
 
@@ -210,6 +234,205 @@ def test_same_session_two_tasks_preserved_and_metrics_not_double_counted(tmp_pat
     assert text.count("**ACCEPTED**") >= 1
     assert "1 / 2" in text
     assert "unknown" in text
+
+
+def test_usage_sums_known_fields_once_for_two_two_task_sessions(tmp_path, scenario_root):
+    first = make_runtime(
+        tmp_path, scenario_root, "scenario_1_software_engineering", name="usage1.json"
+    )
+    second = make_runtime(tmp_path, scenario_root, "scenario_2_newsroom", name="usage2.json")
+    for runtime in (first, second):
+        for task_id in ("1", "2"):
+            runtime.start_task(task_id)
+            assert runtime.step()["status"] == "delivered"
+    first_path = tmp_path / "runs" / "usage1.json"
+    second_path = tmp_path / "runs" / "usage2.json"
+    _write_usage(first_path, prompt=10, completion=5, total=15, unknown_calls=2)
+    _write_usage(second_path, prompt=7, completion=3, total=10, unknown_calls=1)
+
+    report = evaluation.evaluate(scenario_root, [first_path, second_path])
+
+    assert report["aggregate"]["sessions"] == 2
+    assert report["usage"] == {
+        "prompt_tokens": 17,
+        "completion_tokens": 8,
+        "total_tokens": 25,
+        "unknown_calls": 3,
+    }
+
+
+def test_usage_missing_field_propagates_without_imputing_zero(tmp_path, scenario_root):
+    first = make_runtime(
+        tmp_path, scenario_root, "scenario_1_software_engineering", name="usage1.json"
+    )
+    second = make_runtime(tmp_path, scenario_root, "scenario_2_newsroom", name="usage2.json")
+    first.start_task("1")
+    assert first.step()["status"] == "delivered"
+    second.start_task("1")
+    assert second.step()["status"] == "delivered"
+    first_path = tmp_path / "runs" / "usage1.json"
+    second_path = tmp_path / "runs" / "usage2.json"
+    _write_usage(first_path, prompt=11, completion=None, total=11, unknown_calls=1)
+    _write_usage(second_path, prompt=4, completion=6, total=10, unknown_calls=2)
+
+    report = evaluation.evaluate(scenario_root, [first_path, second_path])
+
+    assert report["usage"]["prompt_tokens"] == 15
+    assert report["usage"]["completion_tokens"] is None
+    assert report["usage"]["total_tokens"] == 21
+    assert report["usage"]["unknown_calls"] == 3
+    assert "completion=unknown" in evaluation.render_markdown(report)
+
+
+def test_usage_and_subtask_delivery_without_sessions_stay_unknown(scenario_root):
+    report = evaluation.evaluate(scenario_root, [])
+
+    assert report["aggregate"]["sessions"] == 0
+    assert report["usage"] == {
+        "prompt_tokens": None,
+        "completion_tokens": None,
+        "total_tokens": None,
+        "unknown_calls": 0,
+    }
+    assert report["subtask_delivery"]["delegations"] == 0
+    assert report["subtask_delivery"]["matched_completions"] == 0
+    assert report["subtask_delivery"]["rate"] is None
+    assert report["subtask_delivery"]["status"] == "unavailable"
+    assert report["subtask_acceptance_rate"]["status"] == "unavailable"
+
+
+def test_subtask_delivery_proxy_handles_nested_repeated_partial_orphan_and_dedup(
+    tmp_path, scenario_root
+):
+    runtime = make_runtime(tmp_path, scenario_root, "scenario_1_software_engineering")
+    runtime.start_task("1")
+    session = tmp_path / "runs" / "session.json"
+    state = json.loads(session.read_text(encoding="utf-8"))
+    marker = "PRIVATE_SUBTASK_MARKER"
+    events = [
+        _event("d1", "delegation", "lead", ["dev"], content=marker),
+        _event("d2", "delegation", "dev", ["qa"], content=marker),
+        _event(
+            "c1", "subtask_completed", "qa", ["dev"], parent="dev", root_task_id="1", summary=marker
+        ),
+        _event(
+            "c2",
+            "subtask_completed",
+            "dev",
+            ["lead"],
+            parent="lead",
+            root_task_id="1",
+            summary=marker,
+        ),
+        _event(
+            "continue",
+            "parent_continuation",
+            "qa",
+            ["dev"],
+            parent="dev",
+            root_task_id="1",
+        ),
+        _event("d3", "delegation", "lead", ["dev"], content=marker),
+        _event(
+            "c3",
+            "subtask_completed",
+            "dev",
+            ["lead"],
+            parent="lead",
+            root_task_id="1",
+            summary=marker,
+        ),
+        _event("d4", "delegation", "lead", ["qa"], content=marker),
+        _event("c4", "subtask_completed", "release", ["lead"], parent="lead", root_task_id="1"),
+        _event(
+            "c2",
+            "subtask_completed",
+            "dev",
+            ["lead"],
+            parent="lead",
+            root_task_id="1",
+            summary=marker,
+        ),
+        _event("d3", "delegation", "lead", ["dev"], content=marker),
+        _event(
+            "c3-again",
+            "subtask_completed",
+            "dev",
+            ["lead"],
+            parent="lead",
+            root_task_id="1",
+        ),
+        _event("root-finish", "finish_task", "lead", ["human"]),
+    ]
+    state["event_log"] = events
+    state["counters"]["events"] = len(events)
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    report = evaluation.evaluate(scenario_root, [session])
+
+    delivery = report["subtask_delivery"]
+    assert delivery["metric"] == "automatic_subtask_delivery_proxy"
+    assert delivery["delegations"] == 4
+    assert delivery["matched_completions"] == 3
+    assert delivery["unmatched_delegations"] == 1
+    assert delivery["ignored_completions"] == 2
+    assert delivery["duplicate_events_ignored"] == 2
+    assert delivery["rate"] == 0.75
+    assert delivery["verification"] == "event_log_only"
+    assert report["subtask_acceptance_rate"]["status"] == "unavailable"
+    text = evaluation.render_markdown(report)
+    assert "3 / 4" in text
+    assert "not human-verified success" in text
+    assert marker not in text
+
+
+def test_subtask_delivery_does_not_match_across_sessions(tmp_path, scenario_root):
+    first = make_runtime(
+        tmp_path, scenario_root, "scenario_1_software_engineering", name="a.json"
+    )
+    second = make_runtime(tmp_path, scenario_root, "scenario_2_newsroom", name="b.json")
+    first.start_task("1")
+    second.start_task("1")
+    first_path = tmp_path / "runs" / "a.json"
+    second_path = tmp_path / "runs" / "b.json"
+    marker = "PRIVATE_CROSS_SESSION_MARKER"
+    session_events = (
+        (
+            first_path,
+            [_event("delegation-a", "delegation", "lead", ["dev"], content=marker)],
+        ),
+        (
+            second_path,
+            [
+                _event(
+                    "completion-b",
+                    "subtask_completed",
+                    "dev",
+                    ["lead"],
+                    parent="lead",
+                    root_task_id="1",
+                    summary=marker,
+                )
+            ],
+        ),
+    )
+    for path, events in session_events:
+        state = json.loads(path.read_text(encoding="utf-8"))
+        state["event_log"] = events
+        state["counters"]["events"] = len(events)
+        path.write_text(json.dumps(state), encoding="utf-8")
+
+    report = evaluation.evaluate(scenario_root, [first_path, second_path])
+
+    delivery = report["subtask_delivery"]
+    assert delivery["delegations"] == 1
+    assert delivery["matched_completions"] == 0
+    assert delivery["unmatched_delegations"] == 1
+    assert delivery["ignored_completions"] == 1
+    assert delivery["rate"] == 0.0
+    text = evaluation.render_markdown(report)
+    assert "0 / 1" in text
+    assert marker not in text
 
 
 def test_report_rejects_duplicate_unknown_and_source_mismatch(tmp_path, scenario_root):

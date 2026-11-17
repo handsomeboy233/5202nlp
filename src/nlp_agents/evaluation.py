@@ -481,6 +481,81 @@ def _task_metric(
     return metric
 
 
+def _subtask_delivery(sessions: dict[str, dict]) -> dict:
+    """Match completed delegated subtasks to their open delegation events.
+
+    This is an automatic, event-log-only delivery proxy.  A completed subtask is
+    matched FIFO to a prior delegation with the same root task, parent, and child;
+    it is not human acceptance evidence.
+    """
+    delegations = 0
+    matched = 0
+    ignored_completions = 0
+    duplicate_events = 0
+    for session in sessions.values():
+        open_delegations: dict[tuple[str, str, str], int] = {}
+        seen_event_ids: set[str] = set()
+        for event in session["state"].get("event_log", []):
+            event_id = event.get("event_id")
+            if not isinstance(event_id, str):
+                continue
+            if event_id in seen_event_ids:
+                duplicate_events += 1
+                continue
+            seen_event_ids.add(event_id)
+            event_type = event.get("type")
+            if event_type == "delegation":
+                root = event.get("task_id")
+                sender = event.get("sender")
+                recipients = event.get("recipients")
+                if (
+                    not isinstance(root, str)
+                    or not root
+                    or not isinstance(sender, str)
+                    or not isinstance(recipients, list)
+                    or len(recipients) != 1
+                    or not isinstance(recipients[0], str)
+                ):
+                    continue
+                key = (root, sender, recipients[0])
+                open_delegations[key] = open_delegations.get(key, 0) + 1
+                delegations += 1
+            elif event_type == "subtask_completed":
+                root = event.get("root_task_id")
+                if not isinstance(root, str) or not root:
+                    root = event.get("task_id")
+                sender = event.get("sender")
+                parent = event.get("parent")
+                recipients = event.get("recipients")
+                if (
+                    not isinstance(root, str)
+                    or not root
+                    or not isinstance(sender, str)
+                    or not isinstance(parent, str)
+                    or recipients != [parent]
+                ):
+                    ignored_completions += 1
+                    continue
+                key = (root, parent, sender)
+                if open_delegations.get(key, 0) > 0:
+                    open_delegations[key] -= 1
+                    matched += 1
+                else:
+                    ignored_completions += 1
+    return {
+        "metric": "automatic_subtask_delivery_proxy",
+        "status": "available" if delegations else "unavailable",
+        "label": "Automatic subtask delivery proxy; not human-verified success.",
+        "delegations": delegations,
+        "matched_completions": matched,
+        "unmatched_delegations": delegations - matched,
+        "ignored_completions": ignored_completions,
+        "duplicate_events_ignored": duplicate_events,
+        "rate": round(matched / delegations, 6) if delegations else None,
+        "verification": "event_log_only",
+    }
+
+
 def _snapshot_matches(scenario: Scenario, state: dict) -> bool:
     return _scenario_payload(scenario) == _session_payload(state)
 
@@ -560,13 +635,14 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
             aggregate["ongoing_human_wait_seconds"] + float(session["ongoing_human_wait_seconds"]),
             6,
         )
-        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
-            value = session["usage"].get(key)
-            if value is None:
-                aggregate_usage[key] = None
-            elif aggregate_usage[key] is not None:
-                aggregate_usage[key] += int(value)
         aggregate_usage["unknown_calls"] += int(session["usage"].get("unknown_calls") or 0)
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        values = [session["usage"].get(key) for session in sessions.values()]
+        aggregate_usage[key] = (
+            sum(int(value) for value in values)
+            if values and all(value is not None for value in values)
+            else None
+        )
 
     report_commit, report_commit_source = _current_commit()
     scenario_rows = []
@@ -593,6 +669,7 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         "rates": rates,
         "usage": aggregate_usage,
         "aggregate": aggregate,
+        "subtask_delivery": _subtask_delivery(sessions),
         "subtask_acceptance_rate": {
             "status": "unavailable",
             "reason": "Only delegation events exist; no subtask acceptance definition.",
@@ -625,6 +702,13 @@ def render_markdown(report: dict) -> str:
     rates = report["rates"]
     counts = report["counts"]
     aggregate = report["aggregate"]
+    delivery = report["subtask_delivery"]
+    delivery_text = (
+        f"**{delivery['matched_completions']} / {delivery['delegations']}** "
+        f"({delivery['rate'] * 100:.1f}%)"
+        if delivery["rate"] is not None
+        else "**n/a** (no unique delegation events)"
+    )
     lines = [
         f"# {REPORT_TITLE}",
         "",
@@ -669,6 +753,12 @@ def render_markdown(report: dict) -> str:
             (
                 f"- Subtask acceptance rate: **unavailable** — "
                 f"{_md(report['subtask_acceptance_rate']['reason'])}"
+            ),
+            (
+                "- Subtask delivery proxy (automatic event-log match; not human-verified "
+                f"success): {delivery_text}; unmatched delegations="
+                f"{delivery['unmatched_delegations']}, ignored completions="
+                f"{delivery['ignored_completions']}."
             ),
             "",
             "## Status counts",
@@ -816,6 +906,11 @@ def render_markdown(report: dict) -> str:
             "",
             "- Accepted status comes only from an explicit human `accept-task` verdict.",
             "- Delivered but not reviewed is UNREVIEWED; `finish_task` never becomes success.",
+            (
+                "- Subtask delivery proxy matches deduplicated delegation events to later "
+                "`subtask_completed` events by root task, parent, and child; it is not "
+                "human-verified subtask success."
+            ),
             "- Missing sessions or never-started tasks are NOT_RUN, not failures.",
             "- Per-task active time is unavailable because only a session-level timer exists.",
             "- Human wait uses actual request/reply event timestamps; ongoing waits are separate.",

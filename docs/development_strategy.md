@@ -6,7 +6,7 @@
 
 5202 课程公告指定 DeepSeek 或 HKGAI。Canvas API Information 现已给出 HKGAI base URL `https://api1.hkgai.net`、chat endpoint `/v1/chat/completions` 和模型 `t2_hkgai-v3_fp8_1m_e7`。课程协调者已用 Bearer 和 `max_tokens=8` 完成一次最小请求：HTTP 200、返回 `choices`，usage 为 prompt=87 / completion=8 / total=95。真实密钥只保存在课程/本地私有位置，未写入仓库或文档。
 
-HKGAI 已完成最小连通请求、单次工具调用/回传及 Task 1 的真实团队会话；Task 1 经 9/9 Docker 技术验收。Task 1 不是四角色全部独立贡献：release 未产生模型回合，coordinator 提供了针对性修复，其他五个任务未运行。HKGAI 配额未提供。5102 的 HKUST GenAI 网关使用 `https://hkust.azure-api.net/hkust-genai/v1` 和 `api-key` header，其 `gpt-5-mini` 默认值不会自动用于 5202。`SchoolProvider` 保留 `api-key` 模式兼容 HKUST，HKGAI 使用 `bearer`；模型必须显式配置，没有自动回退。
+HKGAI 已完成最小连通请求、单次工具调用/回传及软件、新闻场景的真实团队会话。截至 2026-11-17，六个 mid-test 任务均经协调者技术/编辑审读和 dsh 修复后记为辅助集成验收 6/6；这是本地 harness verdict，不是官方、盲测或自主能力成绩，且运行之间/之内有代码与配置变更。任务并非四角色全部独立贡献：例如软件 Task 1 的 release 无模型回合、Task 2 由 lead 实现，协调者提供了针对性修复与编辑。HKGAI 配额未提供。5102 的 HKUST GenAI 网关使用 `https://hkust.azure-api.net/hkust-genai/v1` 和 `api-key` header，其 `gpt-5-mini` 默认值不会自动用于 5202。`SchoolProvider` 保留 `api-key` 模式兼容 HKUST，HKGAI 使用 `bearer`；模型必须显式配置，没有自动回退。
 
 `Provider.respond(messages, tools)` 仍是可替换接口。离线 demo、file-demo 和 replay 只证明工程流程，不代表模型能力或课程正式评测成绩。
 
@@ -31,20 +31,20 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 ## 开发策略
 
 1. 默认使用离线 fixture、临时目录和模拟 HTTP 响应完成单元与集成测试；自动化测试不调用真实模型 API。课程协调者的一次最小 HKGAI 连通请求是独立人工验证，不进入 pytest。
-2. 真实 API 测试必须显式 `--allow-live`。HKGAI 最小请求、单个工具调用/回传和 Task 1 真实团队会话已验证；下一步在同一组内完成 Task 2，并在批量运行前确认额度/费用。
+2. 真实 API 测试必须显式 `--allow-live`。HKGAI 最小请求、单个工具调用/回传及软件/新闻真实团队会话已执行；六个 mid-test 任务已完成辅助集成验收（6/6），但未做官方、盲测或最终 unseen 运行。后续 live 运行仍须先确认额度/费用，保持小请求。
 3. 费用控制优先于便利性：不自动重试、不跨 Provider 回退、不使用未声明的默认模型，不在回放夹具保存密钥。
 4. 密钥只存被 Git 忽略的本地文件或环境变量。`.env.example` 只保留空占位；不复制 5102 的凭据或默认模型到提交材料。
 5. 并行运行多个 agent 仍消耗模型额度；本地模型也有部署成本与课程适用性问题。当前不引入额外模型栈。
 
 ## 下一轮目标与验收
 
-- HKGAI 单工具调用/回传和 Task 1 真实团队会话已验证，详细 usage 见 progress.md；后续优先完成同组 Task 2，再做 newsroom/fund Task 2，仍保持小请求。
+- HKGAI 单工具调用/回传和软件/新闻真实团队会话已执行，详细 usage 见 progress.md；六个 mid-test 任务已完成辅助集成验收（6/6），但运行间/内有代码与配置变更，不能据此做模型优劣或正式成绩结论。后续 live 运行仍保持小请求。
 - 在确认 HKGAI 配额/费用前保持小请求，不自动重试、不批量跑。
 - 2026-11-15 更新：Docker Python 沙箱与一条确定性双 Agent 委派 fixture 已实现，分别用越界/隔离/超时测试和任务事件记录验收；真实 Docker 测试需显式 `NLP_DOCKER_TESTS=1`，默认不 pull 镜像。详见 README 与 progress.md。
 - 2026-11-16 更新：外部 mid-test 场景加载器和四角色持久化运行时已实现，包含动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算与 Markdown 导出；`nlp-team` 为独立入口，既有 `nlp-agents` demo 保持兼容。
-- 2026-11-17 更新：搜索/网页研究、Git snapshot/push、按 Agent 记忆、任务级 HTML exporter 和六任务评测报告均已实现，并有离线/mocked/本地 Git 测试；但真实网页/GitHub 仅做受限验收，记忆尚无消融对比，也没有官方批量评测。不能把机制存在或 scripted fixture/交付信号当作效果、官方任务成功或模型能力。
+- 2026-11-17 更新：搜索/网页研究、Git snapshot/push、按 Agent 记忆、任务级 HTML exporter 和六任务评测报告均已实现，并有离线/mocked/本地 Git 测试；但真实网页/GitHub 仅做受限验收，小型合成记忆对照两条件均3/3、未观察到收益，也没有官方批量评测。不能把机制存在或 scripted fixture/交付信号当作效果、官方任务成功或模型能力。
 
-当前已实现调用次数、输出 token、超时、usage、显式 live 开关和 `api-key` / `bearer` 二选一鉴权；已验证 HKGAI 单工具调用/回传和 Task 1 技术验收；HKGAI 配额未知，也未实现自动重试或模型自动选择。
+当前已实现调用次数、输出 token、超时、usage、显式 live 开关和 `api-key` / `bearer` 二选一鉴权；已验证 HKGAI 单工具调用/回传及六任务辅助集成验收（6/6，非官方/盲测）；HKGAI 配额未知，也未实现自动重试或模型自动选择。
 
 ## 第七步更新：网页研究与 Git 服务边界
 
@@ -54,4 +54,4 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 - 新增独立 bare 仓库 Git 服务：Agent 工作区不运行 `git add/status/commit/push`，服务用 plumbing/受控临时 index 创建真实 commit；只接受安全文本路径，拒绝 `.git`/隐藏/穿越/符号链接/大小超限。远端只允许初始化时提供的 HTTPS GitHub URL，固定分支，push 无 force/delete/任意 refspec。
 - 每次 Git push 必须走现有 HITL approval，pending 中冻结 commit/remote/branch；token 仅在 push 时从宿主 `NLP_GITHUB_TOKEN` 读取，不写入状态、日志或 argv。默认测试不访问 GitHub；本地真实 Git 对象只在临时目录中验证。
 - 2026-11-16 更新：新增任务级、显式 `--allow-html-task` gate 的 standalone HTML slides exporter，通用文件工具仍只允许 `.md`/`.txt`；新增 `nlp-evaluate` 六任务 Markdown 报告，严格使用外部场景和已保存 session，区分 NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED，固定 accepted/6 分母并明确报告不是官方成绩。
-- 仍未实现/未验证：记忆对照实验和官方质量评测（课程允许 CLI，现有界面满足形式要求；PDF/PPT 与额外聊天前端不列入必做范围）；真实网页/GitHub 仅有受限验收。当前优先级：六个中期任务已通过辅助集成验收（6/6），并非盲测/官方成绩；接下来完成记忆对照与交付报告、尚未实测的运行时GitHub推送认证验收；最后完成记忆对照实验、完善已写架构文档，整理报告与展示；现有 CLI 满足课程 UI 形式要求。先保证课程基本范围，不新增额外导出、部署或 dashboard 框架。scripted/离线结果、HTML 结构测试与无 session 报告不能当作模型能力或课程成绩；继续保持小请求、无自动重试、无跨 provider 回退。
+- 仍未实现/未验证：官方质量评测（课程允许 CLI，现有界面满足形式要求；PDF/PPT 与额外聊天前端不列入必做范围）；真实网页/GitHub 仅有受限验收。当前优先级：六个中期任务已通过辅助集成验收（6/6），并非盲测/官方成绩；记忆对照及架构/性能报告、MD展示提纲已归档；接下来核实运行时GitHub推送认证、最终未见测试集与真实组员贡献证据；现有 CLI 满足课程 UI 形式要求。先保证课程基本范围，不新增额外导出、部署或 dashboard 框架。scripted/离线结果、HTML 结构测试与无 session 报告不能当作模型能力或课程成绩；继续保持小请求、无自动重试、无跨 provider 回退。

@@ -439,3 +439,17 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 - 基金Task2实际33次DeepSeek/542425tokens，含第40次输出达到3072上限的失败；显式retry提高到4096且收敛证据包长度后恢复。基金两任务累计64次/1001945tokens，unknownusage1来自Task1第12次HTTP400。保留全部失败和扩额记录。
 - 六任务辅助集成验收6/6，包含协调者审读、修复、来源线索与预算/模型配置调整，不能作为盲测模型质量或正式成绩。应用报告token总计2443884（学校两会话122次/1441939，DeepSeek64次/1001945）；dsh开发调用不在此应用统计内，未知用量未补零。
 - 最新Canvas公告接口实际返回MissingCanvasauth，故本轮课程要求依据用户提供的完整2026-11-16资料包与原始project文本；不将最新公告核实标记为完成。
+
+## 2026-11-17：评测用量汇总与子任务交付代理修复
+
+- 修复 `aggregate_usage`：按现有去重后的每 scenario session 对 `prompt_tokens`/`completion_tokens`/`total_tokens` 分别求和；三个字段全为已知数值时才输出数值，无 session 或任一 session 该字段缺失则该字段保持 `None`；`unknown_calls` 独立累加，不把未知调用补零，也不因未知调用使已知 token 字段变为未知。
+- 报告新增独立 automatic subtask delivery proxy，仅读取现有 `event_log`：唯一 delegation 事件为分母，按 root task、parent/child 及事件先后匹配后续 `subtask_completed`；同一 parent-child 的合法重复委托按 FIFO 分别匹配。忽略 `parent_continuation`、root finish 及孤儿/重复 completion；session 内按 `event_id` 去重，并沿用现有 scenario session 去重。未新增运行时状态/ID/命令/模型调用；`subtask_acceptance_rate` 仍显式 unavailable，交付代理明确标注非人工验证成功，报告不复制私有事件内容。
+- 新增聚焦回归：两个各含两任务的 session 已知用量只求和一次；缺失字段传播为 `None`；无 session 时用量与子任务交付均不可用；嵌套、同 parent-child 重复、部分未完成、孤儿 completion、`event_id` 重复及 root finish 案例。
+- 检查：`.venv/bin/ruff format src/nlp_agents/evaluation.py tests/test_evaluation.py`、`.venv/bin/ruff check src/nlp_agents/evaluation.py tests/test_evaluation.py` 通过；最终 `.venv/bin/pytest -q` 为 222 passed, 7 skipped。首次默认回归暴露 `unknown_calls` 在 session 循环内重复求和的问题，修正后重跑通过。以上仅为离线合成/保存状态验证，未重跑实际六任务，不声称正式成绩或人工子任务验收。
+
+## 2026-11-17：指标复核、记忆对照与课程材料归档
+
+- 协调者发现子任务未匹配集合需每session隔离，dsh修复并补跨session同root/角色不匹配回归；focused evaluation14passed，最终默认223passed7skipped，ruff全库通过。真实Docker独立7passed/7.40s，不与默认跳过用例混算。
+- dsh实现显式live、最多6次的DeepSeek合成来源日期探针；默认dryrun及评分selfcheck通过。协调者审查后实际运行6次/1810tokens/5.254秒，三道新题有/无记忆均3/3，未观察到增益；无错误/重试，session和reporter记忆前后哈希相同。探针调用不混入六任务186次/2443884已知token统计。报告不声称记忆已经改善未来任务表现。
+- 归档性能报告、纯MD展示提纲、6任务自动报告（源哈希/路径归一化）、原始gitlog文本及真实浏览器截图；截图明确本地gitlog渲染，不是GitHubUI，也不证明多个人类组员贡献。原始私聊/模型响应/凭据仍在忽略目录。
+- 运行时Gitpush单文件隔离分支已备好冻结57b29353预览，尚未收到写入token，不称已推送；用户已获仅授权5202nlp的fine-grained token获取步骤及本地私有空模板。最新Canvas认证和final unseen验证仍未完成。

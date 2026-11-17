@@ -39,4 +39,4 @@ CLI 提供离线 demo/replay 以及允许的 live 适配器 DeepSeek、HKGAI（�
 
 Git 服务在 session 服务目录维护独立 bare 仓库，位于所有 Docker mount 之外；用 plumbing 生成受控 commit，不执行 agent 内容中的 hooks/配置。push 固定一个已配置 GitHub remote 和分支，审批冻结 commit/remote/branch，只允许推送已记录的不可变 commit，不支持 force/delete/任意 refspec。真实运行时的 GitHub push 尚未验收通过，仓库同步仍是单独的人工步骤，不能把本地 bare 测试当作线上推送成功。见 [git_service.py](../src/nlp_agents/git_service.py)。
 
-课程明确接受简单 CLI，因此无需额外 UI。整体限制是：离线/scripted/mock 测试证明的是 harness、隔离与持久化管线，不证明通用模型质量、安全性、自主协作效果或官方成绩；真实多角色行为与记忆增益仍需有界实测。需求与命令见 [midtest_requirements.md](midtest_requirements.md)。
+课程明确接受简单 CLI，因此无需额外 UI。整体限制是：离线/scripted/mock 测试证明的是 harness、隔离与持久化管线，不证明通用模型质量、安全性、自主协作效果或官方成绩；六任务真实多角色行为已有辅助集成记录；小型记忆对照两条件均3/3，尚未证明收益（见performance_report.md）。需求与命令见 [midtest_requirements.md](midtest_requirements.md)。

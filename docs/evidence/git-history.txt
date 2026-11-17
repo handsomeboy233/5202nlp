@@ -1,0 +1,52 @@
+Actual local Git history snapshot
+Command: git log -12 --date=iso-strict --format="%h  %ad%nAuthor: %an <%ae>%n%s%n"
+HEAD: 261e78c1b897952b5b54a8ca9b9e898ff936dd77
+
+261e78c  2026-11-17T16:42:18+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver ten-slide semiconductor outlook with offline browser navigation checks
+
+8e54167  2026-11-17T15:36:30+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver reconciled medium-risk course proposal with verified fees and stress cases
+
+ab2f836  2026-11-17T12:13:53+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Preserve valid tool batches in bounded provider history and resume strict DeepSeek calls
+
+12c6f4f  2026-11-17T11:58:58+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver calibrated AI detector fact-check and clarify truncated webpage evidence
+
+6aa7873  2026-11-17T11:36:11+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver reviewed campus AI news package and document core agent architecture
+
+d869172  2026-11-17T10:57:34+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Align remaining work with course CLI allowance and required evaluation deliverables
+
+83bdfd7  2026-11-17T10:55:34+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver date-filtered room usage dashboard with verified HTTP and booking statistics
+
+1a88fca  2026-11-17T10:41:36+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Deliver runnable meeting room booking MVP with reproduced Docker acceptance
+
+85cdabe  2026-11-17T09:53:43+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Enable small Python source writes and authorized source handoff for actual task QA
+
+2977246  2026-11-16T16:53:58+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Clarify role context and yield execution to delegated agents before parent delivery
+
+c0bbfa8  2026-11-16T16:43:43+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Diagnose output-limit responses and resume failed tasks without replaying tools
+
+95a73e0  2026-11-16T15:52:54+08:00
+Author: YuesaQie <110972358+handsomeboy233@users.noreply.github.com>
+Add task-scoped HTML slides and evidence-based six-task mid-test reporting
+

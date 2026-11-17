@@ -1,0 +1,68 @@
+{
+  "calls": 6,
+  "cases": [
+    {
+      "case_id": "curriculum_undated_page",
+      "conditions": [
+        {
+          "condition": "without_memory",
+          "error_type": null,
+          "score": 1
+        },
+        {
+          "condition": "with_memory",
+          "error_type": null,
+          "score": 1
+        }
+      ],
+      "kind": "undated_page_associated_release_date"
+    },
+    {
+      "case_id": "updated_without_publication",
+      "conditions": [
+        {
+          "condition": "with_memory",
+          "error_type": null,
+          "score": 1
+        },
+        {
+          "condition": "without_memory",
+          "error_type": null,
+          "score": 1
+        }
+      ],
+      "kind": "updated_date_only"
+    },
+    {
+      "case_id": "published_and_accessed_differ",
+      "conditions": [
+        {
+          "condition": "without_memory",
+          "error_type": null,
+          "score": 1
+        },
+        {
+          "condition": "with_memory",
+          "error_type": null,
+          "score": 1
+        }
+      ],
+      "kind": "explicit_publication_and_access"
+    }
+  ],
+  "diagnostic": "memory_date_probe",
+  "elapsed_seconds": 5.254,
+  "lesson_sha256": "26d527c140e142e739cd13fa1f08fe7d7607e68819128fba5e423ae5f110d690",
+  "max_calls": 6,
+  "memory_id": "mem-c7b29e424a76",
+  "model": "deepseek-flash",
+  "started_at": "2026-11-17T09:00:59.391653+00:00",
+  "synthetic_cases": true,
+  "usage": {
+    "completion_tokens": 126,
+    "prompt_tokens": 1684,
+    "total_tokens": 1810,
+    "unknown_calls": 0
+  },
+  "script_sha256": "8eaece5adb0ef33bf60d15589c3b2484a01628affca813c25e00c097b2bda256"
+}
