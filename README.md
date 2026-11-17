@@ -427,7 +427,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ## 已实现与待完成
 
 - 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 待实现：Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下更广泛的多 Agent 行为验证。Task 1 已有一次真实 HKGAI 团队交付和技术验收；同组 Task 2 亦已通过辅助技术验收（共 2/6，含 coordinator 反馈和 dsh 修复，release 未产生模型回合），其余四个任务未运行；HKGAI 配额未知，DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
+- 待完成：记忆对照实验，以及真实模型下更广泛的多 Agent 行为验证。课程明确允许简单 CLI，现有界面已满足这一形式要求；Telegram/Slack/Gradio 不列入必做范围。Task 1 已有一次真实 HKGAI 团队交付和技术验收；同组 Task 2 亦已通过辅助技术验收（共 2/6，含 coordinator 反馈和 dsh 修复，release 未产生模型回合），其余四个任务未运行；HKGAI 配额未知，DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
 
 ## 结构
 

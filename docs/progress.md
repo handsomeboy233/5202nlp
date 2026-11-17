@@ -373,3 +373,5 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 - 修复后打包目录的独立 Docker 验收通过 9/9 组；实际启动 HTTP、筛日期、取消后刷新，非仅检查源码。见 deliverables/meeting-room-booking/DASHBOARD_ACCEPTANCE.md。
 - Task 2 实际24次 HKGAI调用/493406 tokens，累计55次/724573；不含 dsh 开发调用，未证明成本下降。Task2为lead实现，不声称四角色都贡献。
 - 六任务辅助技术验收2/6；其余四任务未运行。下一步顺序执行 newsroom 两任务与 fund 两任务，再补记忆对照和课程交互/报告展示要求。
+
+课程原始要求 §2.5 明确接受简单 CLI；平台当前 CLI 已满足界面形式要求。后续不把 Telegram/Slack/Gradio 或额外前端列为必做，只保留 Task 2 明确要求的交互面板。优先剩余任务、记忆演化证据和提交报告。
