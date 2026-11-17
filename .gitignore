@@ -8,3 +8,6 @@ __pycache__/
 !.env.example
 runs/
 *.egg-info/
+# Local application databases (including WAL/SHM sidecars), not arbitrary .db files
+bookings.db
+bookings.db-*

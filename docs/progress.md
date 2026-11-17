@@ -344,3 +344,24 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 ```
 
 完整 pytest 仍覆盖既有 `demo`、`file-demo`、精确 replay 和 collaboration fixture。未读取 live session/凭据，未调用真实模型、网页或 GitHub，未提交或推送，未执行课程任务或生成答案。
+
+## 2026-11-17：课程 Task 1 交付与技术验收
+
+**已核实**
+
+- `deliverables/meeting-room-booking/` 已交付单一 Python CLI + SQLite；源文件 SHA-256 `c75eff0604f70505a8cf4956050cf852a6d07f193d4e1c69a41d12cb5b9d30fe`。初始 6/9 Docker checks；修复 init handler、strict date、`BEGIN IMMEDIATE` concurrent booking 后 9/9，通过后打包目录复跑仍 9/9。
+- HKGAI 团队增量编写源码，coordinator 提供上述针对性修复；QA 编写测试，coordinator 驳回不正确的 CLI/schema/availability 断言。最终 QA 真实 Docker 运行 exit 0，`ALL CORE CHECKS PASSED`。Task root 先交付，coordinator 再依据技术证据接受。
+- 该结论是技术验收，不是 blind benchmark 或用户评分。release 角色虽在 group 中初始化，但 Task 1 没有模型回合；不能声称四个 agent 都实际贡献，也不能声称所有测试独立。
+- Task 1 累计 31 次 HKGAI 请求：prompt 202883 / completion 28284 / total 231167 tokens，包含早期诊断、截断和被驳回测试。该数字是累计调用与 token 用量，不是平均成本或金额；预算计数器保留为 12→24→32，已审计。
+- 平台默认测试 214 passed, 7 skipped；显式 `NLP_DOCKER_TESTS=1` 真实 Docker 7 passed。deliverable 的 9 项检查与平台测试分开计。
+
+**未完成 / 边界**
+
+- Task 2 已沿用同组会话启动，其余四个任务未运行；六任务技术分母下 accepted 1/6，不是官方成绩。
+- 长期记忆对比/UI、六任务报告与展示尚未完成。
+
+**后续计划（按课程基本范围）**
+
+1. 同组 Task 2：使用实际 SQLite 记录完成任务并验收。
+2. 之后顺序完成 newsroom 两个任务、fund 两个任务，各场景保留同组上下文。
+3. 最后完成记忆对照实验、按官方要求补最小交互界面，并整理报告与展示。先完成基本课程范围，不增加额外导出、部署或 dashboard 框架。

@@ -1,5 +1,7 @@
 # NLP Agent Platform
 
+可运行课程任务初版：[会议室预约系统](deliverables/meeting-room-booking/README.md)，[9 项 Docker 验收记录](deliverables/meeting-room-booking/ACCEPTANCE.md)。当前是本地 Python + SQLite CLI。
+
 ARIN5202 / MAIE5221 课程项目。当前为第八阶段（迭代 8，2026-11-16）：在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；Python 源码另由三个仅限 `.py` 的分块源码工具管理，它们只读写当前 Agent 私有 workspace，不执行代码。只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
 
 现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的 HTML 任务列表默认为空。scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力或课程官方成绩。
@@ -385,7 +387,7 @@ HKUST GenAI 网关仍兼容：设置 `SCHOOL_API_BASE_URL='https://hkust.azure-a
 
 适配器只接受 HTTPS base URL，拒绝 URL 中的凭据、查询串和 fragment，不跟随重定向；`SCHOOL_TOKEN_PARAMETER` 只允许 `max_tokens`（默认）或 `max_completion_tokens`，payload 不含 DeepSeek 的 `thinking` 字段。非法 `SCHOOL_AUTH_MODE` 会在发起请求前失败。
 
-课程接入验证进度：课程协调者已用 Bearer 和 `max_tokens=8` 对 `/v1/chat/completions` 完成一次最小请求，HTTP 200、返回 `choices`，usage 为 prompt=87 / completion=8 / total=95；真实密钥未写入仓库或本文档。工具调用（tool calling）尚未验证，HKGAI 配额未知。HKUST 每月 HKD 8 的规则属于独立服务，不能当作 HKGAI 配额。
+课程接入验证进度：HKGAI 已完成 Bearer 最小连通请求和实际工具调用/回传。Task 1 由真实 HKGAI 团队会话产出并通过 9/9 Docker 技术验收（[记录](deliverables/meeting-room-booking/ACCEPTANCE.md)）；但 release 角色在 Task 1 没有模型回合，coordinator 提供了针对性修复，不能称为四角色全部独立贡献。Task 2 已沿用同组会话启动，其余四个任务未运行，六任务分母下为 1/6 技术验收，不是官方成绩。真实密钥未写入仓库或本文档；HKGAI 配额未知。HKUST 每月 HKD 8 的规则属于独立服务，不能当作 HKGAI 配额。
 
 程序不自动读取 `.env`；`.env.example` 仅是变量占位模板。不要提交密钥或本地凭据文件。
 
@@ -417,7 +419,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ## 已实现与待完成
 
 - 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 待实现：Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下的多 Agent 行为验证。HKGAI 已完成一次最小连通请求和一次工具调用/回传，但配额未知；DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
+- 待实现：Telegram/Slack/Gradio UI、记忆消融实验，以及真实模型下更广泛的多 Agent 行为验证。Task 1 已有一次真实 HKGAI 团队交付和技术验收（1/6；release 未产生模型回合，coordinator 提供针对性修复），Task 2 已沿用同组会话启动，其余四个任务未运行；HKGAI 配额未知，DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
 
 ## 结构
 

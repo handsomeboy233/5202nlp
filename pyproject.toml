@@ -18,6 +18,8 @@ build-backend = "hatchling.build"
 dev = ["pytest>=8,<10", "ruff>=0.14,<1"]
 
 [tool.ruff]
+# Preserve live-team deliverable snapshots; validate them with their acceptance script.
+extend-exclude = ["deliverables"]
 target-version = "py312"
 line-length = 100
 
