@@ -1,0 +1,64 @@
+{
+  "date": "2026-11-17",
+  "task": "scenario_3_task_1",
+  "verdict": "accepted_course_simulation_with_coordinator_review",
+  "source_sha256": "934c498f91557084f7a204add53431df814a7d5a2dcf50ca7e082dd1f99386ec",
+  "client_source": "Age25/HKD1m/USstocks from course; user confirmed5+years/medium risk/diversified ETFs/cash. Not real personal financial data.",
+  "demonstration_constraints": "Coordinator operationalized medium risk after risk review as total equity<=60%,HKDcash>=20%; not a universal risk category.",
+  "final_weights": {
+    "SPTM": 0.5,
+    "SPDW": 0.1,
+    "BIL": 0.1,
+    "HKD_cash": 0.3
+  },
+  "principal_hkd": 1000000,
+  "static_gross_fund_expenses_hkd": 315.2,
+  "equity_only_shock_results": [
+    {
+      "equity_shock": -0.2,
+      "portfolio_hkd": 880000
+    },
+    {
+      "equity_shock": -0.35,
+      "portfolio_hkd": 790000
+    },
+    {
+      "equity_shock": -0.5,
+      "portfolio_hkd": 700000
+    }
+  ],
+  "shock_assumptions": "BIL and HKDcash held unchanged; no FX/distributions/trading costs; hypothetical, not forecast or loss limit.",
+  "application_requests": 31,
+  "reported_usage_at_delivery": {
+    "prompt_tokens": 440071,
+    "completion_tokens": 19449,
+    "total_tokens": 459520,
+    "unknown_calls": 1
+  },
+  "model_configuration": "DeepSeek-flash except one explicit DeepSeek-v4-pro probe at call25; no automatic provider fallback or model comparison.",
+  "roles_with_turns": [
+    "fund_manager",
+    "research",
+    "risk"
+  ],
+  "not_active": [
+    "marketing"
+  ],
+  "reviewed_checks": [
+    "User-confirmed horizon/risk and explicit simulation assumptions",
+    "One internally consistent allocation with100%/HKD1m conservation",
+    "USlisting versus US/nonUS/equity/Tbill exposure distinguished",
+    "Issuer grossER matched at access and fullURLs included",
+    "Static expenses computed on actual leg amounts once",
+    "Stress totals/loss percentages match actual final weights",
+    "No unverified BND fee, misleading tax threshold or erroneous alternative",
+    "Cash targets/floor and currency assumptions distinguished",
+    "No execution prices/share counts/real trades/publication"
+  ],
+  "failures_retained": [
+    "100x targetamount error and inconsistent proposal/stress versions rejected",
+    "Unsupported portfolio classifications and FX combination corrected",
+    "Call12HTTP400/unknownusage1 retained; explicitretry call13 succeeded after protocol history repair",
+    "Substantive coordinator review and oneProprobe; not blind autonomous benchmark"
+  ]
+}
