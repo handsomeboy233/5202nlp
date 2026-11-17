@@ -384,3 +384,19 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 - reporter自行提议的日期/来源经验经协调者核实后转validated；尚无效果提升结论。
 - dsh补齐docs/architecture.md，覆盖路由、私有记忆、沙箱、来源/模型预算和评测/Git边界。CLI已满足课程界面形式要求，未增加前端或部署。
 - 固定六任务分母下3/6获辅助技术/编辑验收；Task2进行中、基金两任务尚未运行。
+
+## 2026-11-17：新闻研究 `fetch_text` 原始字节截断诊断
+
+- 已核实的代码/接口层阻塞：`fetch_text.max_bytes` 限制的是原始 HTTP 响应字节，不是返回的可见文本长度。较小的 cap 可能在 HTML `<head>`/脚本中截断，得到 `status="ok"`、`text=""`、`truncated=true`；空文本不是证据或 claim 验证。模型反复用小 cap 抓取会消耗同一 web 请求预算。
+- 明确工具说明：`max_bytes` 是原始响应上限；HTML 可省略该参数以使用服务配置上限。新增仅在 HTML 原始响应截断且未提取到可见文本时返回 `warning.code="raw_response_truncated_before_visible_text"`，提示在预算允许时显式增大 cap 或省略。未改状态/字段/错误语义、限额、SSRF、provider 处理，未自动增大 cap 或重抓；每次尝试仍按原逻辑计数。
+- 新增 mocked 合成 HTML 回归：长隐藏 head/script 使小 cap 返回空文本+warning，较大显式 cap 返回真实正文；每次 fetch 恰一次 HTTP 调用，请求计数保留。未使用真实 URL。
+- 检查：`.venv/bin/ruff check .` 通过；`.venv/bin/pytest -q` 为 215 passed, 7 skipped（默认无 Docker）。以上是接口诊断与离线回归，不声称已在真实新闻任务中验证修复效果，也不声称 Task 2 成功。
+
+## 2026-11-17：新闻 Task 2 验收与基金场景启动
+
+- 同组fact_checker→reporter→fact_checker→chief_editor链完成，写作检测核查稿经协调者对照原始学术abstract、2026出版商页面、2025工作论文及现行厂商指南验收。结论为需要限定，不声称所有检测器无效；包含支持检测能力的反证、误报/漏报、假设基础率算术，以及AI使用与违规的区别。
+- 澄清160文档的四类构成、1163篇无groundtruth样本的flag比例并非准确率；纠正范围/统计单位/泛化。协调者提供较新研究线索和多轮审读，不能称为盲测或无人工协助。
+- 新闻Task2实际27次HKGAI调用/371772tokens；新闻两任务累计67次/717366tokens。web累计90次HTTP+DoH尝试，60→90扩额保留旧计数。抓取恢复同时受人工指引和预算调整影响，不能归因于接口诊断补丁。
+- reporter已验证来源日期经验在Task2的正常私有context检索结果中出现；记录该机制观察，不声称行为提升或已做消融。
+- 固定六任务分母4/6辅助验收，基金Task1已启动，Task2未运行。基金场景使用已验证官方modelID deepseek-flash以减少学校API消耗，属于显式新场景配置，不是失败后自动切换；跨场景结果不作模型优劣比较。
+- 模拟客户暂用事先说明的默认5年以上/中等风险/允许ETF与现金假设，等待实际用户偏好；所有资金仅为课程模拟，不下单、不对外发布。

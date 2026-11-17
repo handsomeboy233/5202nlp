@@ -1,6 +1,6 @@
 # NLP Agent Platform
 
-课程交付进度：软件两任务及[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)已通过辅助技术/编辑验收（3/6）；写作检测器核查正在同一新闻团队会话执行。课程必交的[系统架构说明](docs/architecture.md)已补齐。
+课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)已通过辅助技术/编辑验收（4/6）；模拟投资在第三组会话执行中。课程必交的[系统架构说明](docs/architecture.md)已补齐。
 
 已交付软件场景两个任务：[预约 CLI](deliverables/meeting-room-booking/README.md)与[交互式使用率面板](deliverables/meeting-room-booking/DASHBOARD.md)。分别通过 9 项/组 Docker 技术检查；面板直接读取预约库，支持日期筛选和实际记录刷新。
 
@@ -397,7 +397,7 @@ HKUST GenAI 网关仍兼容：设置 `SCHOOL_API_BASE_URL='https://hkust.azure-a
 
 适配器只接受 HTTPS base URL，拒绝 URL 中的凭据、查询串和 fragment，不跟随重定向；`SCHOOL_TOKEN_PARAMETER` 只允许 `max_tokens`（默认）或 `max_completion_tokens`，payload 不含 DeepSeek 的 `thinking` 字段。非法 `SCHOOL_AUTH_MODE` 会在发起请求前失败。
 
-课程接入验证进度：HKGAI 已完成 Bearer 最小连通请求和实际工具调用/回传。Task 1 由真实 HKGAI 团队会话产出并通过 9/9 Docker 技术验收（[记录](deliverables/meeting-room-booking/ACCEPTANCE.md)）；但 release 角色在 Task 1 没有模型回合，coordinator 提供了针对性修复，不能称为四角色全部独立贡献。Task 2 已沿用同组会话启动，其余四个任务未运行，六任务分母下为 1/6 技术验收，不是官方成绩。真实密钥未写入仓库或本文档；HKGAI 配额未知。HKUST 每月 HKD 8 的规则属于独立服务，不能当作 HKGAI 配额。
+课程接入验证进度：HKGAI 已完成真实工具调用及软件/新闻两组交付；DeepSeek 官方 `deepseek-flash` 已通过模型列表查询和真实工具回传验证，正在执行基金场景。当前固定六任务中 4/6 已辅助技术/编辑验收，不是官方成绩。角色分工与协调者介入如实记录；不能声称每个任务四角色均贡献或完全自主。真实密钥不入库；HKGAI 配额未知，不与独立 HKUST 网关额度混同。
 
 程序不自动读取 `.env`；`.env.example` 仅是变量占位模板。不要提交密钥或本地凭据文件。
 
@@ -429,7 +429,7 @@ NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
 ## 已实现与待完成
 
 - 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 待完成：记忆对照实验，以及真实模型下更广泛的多 Agent 行为验证。课程明确允许简单 CLI，现有界面已满足这一形式要求；Telegram/Slack/Gradio 不列入必做范围。Task 1 已有一次真实 HKGAI 团队交付和技术验收；同组 Task 2 亦已通过辅助技术验收（共 2/6，含 coordinator 反馈和 dsh 修复，release 未产生模型回合），其余四个任务未运行；HKGAI 配额未知，DeepSeek 真实工具调用仍需单独验证。离线 fixture/scripted smoke、HTML 结构测试和中报告 smoke 通过不代表模型能力、自主协作、完整任务成功、官方完成率或课程正式评测成绩。
+- 待完成：基金两个任务、个人记忆的有/无对照实验、运行时真实 GitHub push 验收与最终性能报告/展示。软件和新闻两个场景均已真实运行并辅助验收（4/6），已观察到验证经验在后续角色上下文中被检索；尚无记忆增益结论。课程允许简单 CLI，现有界面满足形式要求，Telegram/Slack/Gradio 不列入必做。离线/scripted 检查和本地技术验收不代表课程正式成绩。
 
 ## 结构
 

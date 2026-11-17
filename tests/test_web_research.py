@@ -92,6 +92,46 @@ def test_fetch_text_strips_scripts_and_styles(tmp_path):
     assert result["untrusted"] is True
 
 
+def test_fetch_text_warns_when_raw_cap_truncates_before_visible_text(tmp_path):
+    visible = "Visible synthetic article body after the hidden head."
+    body = (
+        "<html><head><title>Synthetic hidden head</title><script>"
+        + ("const hidden = 'not visible';" * 40)
+        + "</script></head><body><article>"
+        + visible
+        + "</article></body></html>"
+    )
+    requests = []
+
+    def handler(request):
+        requests.append(str(request.url))
+        return httpx.Response(
+            200, headers={"content-type": "text/html; charset=utf-8"}, content=body.encode()
+        )
+
+    service = make_service(tmp_path, handler, max_bytes=4096)
+    small = service.fetch_text("https://example.test/article", 256)
+
+    assert small["status"] == "ok"
+    assert small["truncated"] is True
+    assert small["text"] == ""
+    assert small["warning"]["code"] == "raw_response_truncated_before_visible_text"
+    assert "not evidence" in small["warning"]["message"]
+    assert len(requests) == 1
+    assert small["requests_used"] == 1
+
+    full = service.fetch_text("https://example.test/article", 4096)
+
+    assert full["status"] == "ok"
+    assert full["truncated"] is False
+    assert visible in full["text"]
+    assert "warning" not in full
+    assert len(requests) == 2
+    assert full["requests_used"] == 2
+    assert service.requests_used == 2
+    assert full["max_requests"] == service.max_requests
+
+
 def test_fetch_redirect_is_checked_on_each_hop_and_private_hop_is_blocked(tmp_path):
     calls = []
     resolver = resolver_for({"example.com": [PUBLIC], "example.org": [PUBLIC]}, calls)
