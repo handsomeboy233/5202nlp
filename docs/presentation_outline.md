@@ -46,7 +46,7 @@
 
 ## 7. 贡献与 Git 证据（约 1 分钟）
 
-- 运行时 Git push 已实现，本地冻结 preview `57b29353`、分支 `runtime-git-check-20261117`；没有宿主 token，未推送，不能声称线上成功。
+- Git服务已把冻结 `57b29353` 真正推送至隔离分支 `runtime-git-check-20261117`，远程哈希核验一致；这是协调者批准helper的传输验收，不是Agent自主live演示。见[证据](evidence/git_transport_check.md)。
 - 仓库同步是单独的聊天连接器步骤。当前 Git 日志只有一个 GitHub 身份，不能由 Agent 角色反推真实人类成员贡献，也不声称覆盖所有组员。
 - 截图证据是 [git-history.png](evidence/git-history.png) 与 [git-history.txt](evidence/git-history.txt)，为本地 `git log` 纯文本渲染，不是 GitHub 界面。
 

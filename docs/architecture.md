@@ -37,6 +37,6 @@ CLI 提供离线 demo/replay 以及允许的 live 适配器 DeepSeek、HKGAI（�
 
 评测固定外部 3 场景 × 2 任务 = 6 个任务。没有 session/任务为 `NOT_RUN`，并区分 `UNREVIEWED`、`ACCEPTED`、`REJECTED`、`FAILED`、`TIMEOUT`、`BUDGET_EXHAUSTED`；主完成率始终是 accepted/6，缺失任务不从分母移除，另有 accepted/已运行任务作为显式分母的辅助率。报告记录场景/任务源指纹、历史运行 commit 与当前报告代码 commit、每任务时间和实际人工等待、去重后的 session 级 usage、artifact 路径/哈希/存在性；没有可靠来源的 per-task active time 与 subtask acceptance rate 标为 unavailable（后者因尚无子任务验收定义）。`finish_task` 从不产生 accepted。见 [evaluation.py](../src/nlp_agents/evaluation.py)。
 
-Git 服务在 session 服务目录维护独立 bare 仓库，位于所有 Docker mount 之外；用 plumbing 生成受控 commit，不执行 agent 内容中的 hooks/配置。push 固定一个已配置 GitHub remote 和分支，审批冻结 commit/remote/branch，只允许推送已记录的不可变 commit，不支持 force/delete/任意 refspec。真实运行时的 GitHub push 尚未验收通过，仓库同步仍是单独的人工步骤，不能把本地 bare 测试当作线上推送成功。见 [git_service.py](../src/nlp_agents/git_service.py)。
+Git 服务在 session 服务目录维护独立 bare 仓库，位于所有 Docker mount 之外；用 plumbing 生成受控 commit，不执行 agent 内容中的 hooks/配置。push 固定一个已配置 GitHub remote 和分支，审批冻结 commit/remote/branch，只允许推送已记录的不可变 commit，不支持 force/delete/任意 refspec。Git服务已在隔离分支完成真实单文件推送，远端commit/tree/blob与冻结预览一致（见[传输验收](evidence/git_transport_check.md)）；此次是协调者批准helper调用同一服务，并非新一轮模型驱动全链路演示。主仓库同步是单独步骤。见 [git_service.py](../src/nlp_agents/git_service.py)。
 
 课程明确接受简单 CLI，因此无需额外 UI。整体限制是：离线/scripted/mock 测试证明的是 harness、隔离与持久化管线，不证明通用模型质量、安全性、自主协作效果或官方成绩；六任务真实多角色行为已有辅助集成记录；小型记忆对照两条件均3/3，尚未证明收益（见performance_report.md）。需求与命令见 [midtest_requirements.md](midtest_requirements.md)。

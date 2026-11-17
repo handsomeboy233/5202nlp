@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "scope": "Live GitWorkspaceService snapshot/push transport; coordinator-approved frozen helper, not a new model-driven team run",
+  "service_source_sha256": "30a3d511efdfe467165150dca4d77dcca2152c16af6922ea31f0de58a1a1a32f",
+  "preview": {
+    "commit": "57b29353edad493a880b860b43f9b6401c451082",
+    "message": "Add synthetic platform Git transport connection check",
+    "remote_url": "https://github.com/handsomeboy233/5202nlp.git",
+    "target_branch": "refs/heads/runtime-git-check-20261117",
+    "tool": "git_push"
+  },
+  "manifest": [
+    {
+      "blob": "ae71b4164cc11693e49a3ee44f7e7e5071d92dbb",
+      "path": "connection-check.md",
+      "sha256": "f7e76e6f1ef383126bffdee0b969ed0ce39c9c7179d3da165756e3aae1c030dd",
+      "size_bytes": 107
+    }
+  ],
+  "push_result": {
+    "commit": "57b29353edad493a880b860b43f9b6401c451082",
+    "pushed_at": "2026-11-17T09:08:41.764999+00:00",
+    "remote_url": "https://github.com/handsomeboy233/5202nlp.git",
+    "status": "pushed",
+    "target_branch": "refs/heads/runtime-git-check-20261117"
+  },
+  "remote_verified": {
+    "branch": "runtime-git-check-20261117",
+    "commit": "57b29353edad493a880b860b43f9b6401c451082",
+    "tree": "56e2d87043918b4380b2c4d7450d0257b29272d3",
+    "single_file": "connection-check.md",
+    "blob": "ae71b4164cc11693e49a3ee44f7e7e5071d92dbb",
+    "main_at_verification": "85c525c921453076abcc9ea44fad30b3d528c31f",
+    "method": "Independent GitHub branch and tree GET via connected GitHub API"
+  },
+  "credentials_exported": false,
+  "model_calls": 0
+}

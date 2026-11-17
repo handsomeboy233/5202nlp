@@ -453,3 +453,7 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 - dsh实现显式live、最多6次的DeepSeek合成来源日期探针；默认dryrun及评分selfcheck通过。协调者审查后实际运行6次/1810tokens/5.254秒，三道新题有/无记忆均3/3，未观察到增益；无错误/重试，session和reporter记忆前后哈希相同。探针调用不混入六任务186次/2443884已知token统计。报告不声称记忆已经改善未来任务表现。
 - 归档性能报告、纯MD展示提纲、6任务自动报告（源哈希/路径归一化）、原始gitlog文本及真实浏览器截图；截图明确本地gitlog渲染，不是GitHubUI，也不证明多个人类组员贡献。原始私聊/模型响应/凭据仍在忽略目录。
 - 运行时Gitpush单文件隔离分支已备好冻结57b29353预览，尚未收到写入token，不称已推送；用户已获仅授权5202nlp的fine-grained token获取步骤及本地私有空模板。最新Canvas认证和final unseen验证仍未完成。
+
+## 2026-11-17：Git服务真实隔离分支推送验收
+
+用户填入私有NLP_GITHUB_TOKEN后，协调者检查冻结预览并显式运行helper，通过现有GitWorkspaceService.push推送57b29353至runtime-git-check-20261117。服务实际返回pushed；独立GitHub GET核对branch、tree和唯一connection-check.md blob与预览一致，main仍85c525c。无force/delete或新模型调用，不声称新一轮Agent自主全链路运行；token未写入输出/证据/Git，本机文件权限600。归档脱敏验收及更新架构、性能报告、展示提纲。仅文档/证据变化，不重复代码测试；此前223默认与7真实Docker结果仍按原范围保留。
