@@ -239,6 +239,83 @@ def _unwrap_legacy_tool_envelope(message: dict) -> str | None:
     return inner if isinstance(inner, str) else None
 
 
+def _valid_tool_history(messages: list[dict]) -> list[dict]:
+    """Return a strict, bounded provider transcript without changing saved history.
+
+    A sliced history can start with tool observations whose assistant call was
+    cut off, or end inside a multi-call batch.  Orphan tool messages are omitted.
+    An incomplete assistant batch is omitted as a whole: keeping only some calls
+    would misrepresent what the model asked for, while inventing missing results
+    is forbidden.  Non-tool messages from an omitted batch are still emitted.
+
+    Human messages can be persisted between an assistant tool call and its
+    result during a human-in-the-loop pause.  For a complete batch, matching
+    results are grouped immediately after the assistant call and the human text
+    is moved after that batch, preserving its content and order.  This helper
+    only shapes the provider copy; it never executes or replays a tool.
+    """
+    shaped: list[dict] = []
+    index = 0
+    while index < len(messages):
+        message = messages[index]
+        if not isinstance(message, dict):
+            index += 1
+            continue
+        role = message.get("role")
+        if role == "tool":
+            # The preceding assistant call is outside the retained window.
+            index += 1
+            continue
+        calls = message.get("tool_calls") if role == "assistant" else None
+        if not calls:
+            shaped.append(message)
+            index += 1
+            continue
+
+        call_ids: list[str] = []
+        valid_batch = isinstance(calls, list)
+        if valid_batch:
+            for item in calls:
+                call_id = item.get("id") if isinstance(item, dict) else None
+                if (
+                    not isinstance(call_id, str)
+                    or not call_id
+                    or not isinstance(item.get("function"), dict)
+                ):
+                    valid_batch = False
+                    break
+                call_ids.append(call_id)
+        valid_batch = valid_batch and bool(call_ids) and len(call_ids) == len(set(call_ids))
+
+        end = index + 1
+        while end < len(messages):
+            candidate = messages[end]
+            if isinstance(candidate, dict) and candidate.get("role") == "assistant":
+                break
+            end += 1
+        segment = messages[index + 1 : end]
+        results: dict[str, dict] = {}
+        interleaved: list[dict] = []
+        for candidate in segment:
+            if not isinstance(candidate, dict):
+                continue
+            if candidate.get("role") == "tool":
+                call_id = candidate.get("tool_call_id")
+                if valid_batch and call_id in call_ids and call_id not in results:
+                    results[call_id] = candidate
+            else:
+                interleaved.append(candidate)
+
+        complete = valid_batch and all(call_id in results for call_id in call_ids)
+        if complete:
+            shaped.append(message)
+            shaped.extend(results[call_id] for call_id in call_ids)
+        # Incomplete batches are omitted, but human/non-tool text survives.
+        shaped.extend(interleaved)
+        index = end
+    return shaped
+
+
 def _check_forbidden_keys(value: object, path: str = "state") -> None:
     if isinstance(value, dict):
         for key, item in value.items():
@@ -1573,6 +1650,7 @@ class TeamRuntime:
             unwrapped = _unwrap_legacy_tool_envelope(message)
             if unwrapped is not None:
                 message["content"] = unwrapped
+        history = _valid_tool_history(history)
         return [{"role": "system", "content": system}, *history]
 
     def _provider_for(self, agent_id: str) -> ProviderProtocol:

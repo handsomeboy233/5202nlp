@@ -400,3 +400,25 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 - reporter已验证来源日期经验在Task2的正常私有context检索结果中出现；记录该机制观察，不声称行为提升或已做消融。
 - 固定六任务分母4/6辅助验收，基金Task1已启动，Task2未运行。基金场景使用已验证官方modelID deepseek-flash以减少学校API消耗，属于显式新场景配置，不是失败后自动切换；跨场景结果不作模型优劣比较。
 - 模拟客户暂用事先说明的默认5年以上/中等风险/允许ETF与现金假设，等待实际用户偏好；所有资金仅为课程模拟，不下单、不对外发布。
+
+## 2026-11-17：provider 历史严格 tool transcript 修复
+
+**已核实**
+
+- 真实 DeepSeek 基金会话累计12次调用；第12次调用 HTTP400、`unknown_calls=1`。`_provider_messages('research')` 头部角色为 `[system,tool,assistant,tool,tool,assistant]`：`max_history_messages=24` 直接切片后，首个 tool 的 assistant tool_call 已不在窗口内；尾部没有待处理的合法调用。该形状违反严格 chat tool 协议。此前 HKGAI 曾接受类似历史，但在 coordinator 再跑一次前不宣称已证明 API 失败原因。
+- 修复仅作用于 provider 副本：丢弃无匹配 assistant 的前导孤立 tool；整批省略不完整 assistant tool batch（不补造 assistant/tool 消息）；完整批次按 tool_call 顺序紧跟其已有结果，并把 HITL 期间插入的 human/user 文本延后到该批次之后。持久化消息不改，不自动执行或重放工具；普通 assistant/user 历史与既有精确 legacy envelope 解包不变。
+- 新增短历史上限（3/6）合成回归，使用真实 `execute_python`/`ask_human` 批次及 human 插入：严格 provider 校验通过，sandbox 调用不增加，human 文本不丢失，stored history 不变，私有 marker 不泄露。已有 bounded stored history 机制保留；本补丁不重建已丢失的历史 tool observation。
+
+**检查**
+
+```text
+.venv/bin/ruff format src/nlp_agents/team.py tests/test_team.py  # 2 files reformatted
+.venv/bin/ruff check src/nlp_agents/team.py tests/test_team.py    # All checks passed!
+.venv/bin/pytest -q                                               # 217 passed, 7 skipped
+```
+
+未读取 session/凭据，未使用 live/Docker/网络/GitHub，未提交或推送；不声称真实会话已修复成功。
+
+协调者后续验收：补充重复tool_call ID边界回归（拒绝批次、不复制工具观察、保留用户文本），focused team tests32passed。真实基金会话第13次DeepSeek调用在显式retry后成功；第12次HTTP400、unknownusage1及原有源码/金额核算结果均保留。证明该真实请求路径已恢复，不外推为模型能力或全部任务成功。
+
+最终本地默认回归：218 passed, 7 skipped；新增历史边界用例纳入完整检查。真实Docker检查未重复执行，本改动不涉及容器构造/执行逻辑。

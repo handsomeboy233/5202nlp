@@ -6,7 +6,13 @@ import pytest
 
 from nlp_agents.providers import ProviderError
 from nlp_agents.scenario import load_scenario
-from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime, team_tool_definitions
+from nlp_agents.team import (
+    ScriptedTeamProvider,
+    TeamError,
+    TeamRuntime,
+    _valid_tool_history,
+    team_tool_definitions,
+)
 
 
 class FakeSandbox:
@@ -66,6 +72,40 @@ class ProviderFactory:
         return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
 
 
+def assert_strict_provider_messages(messages):
+    """Assert an assistant tool batch is immediately followed by its results."""
+    pending = set()
+    for message in messages:
+        role = message.get("role")
+        if pending:
+            assert role == "tool", f"expected tool results for {sorted(pending)}, got {role}"
+            call_id = message.get("tool_call_id")
+            assert call_id in pending, f"unexpected or duplicate tool result {call_id}"
+            pending.remove(call_id)
+            continue
+        assert role != "tool", "provider history began with an orphan tool message"
+        if role == "assistant":
+            calls = message.get("tool_calls") or []
+            call_ids = [item.get("id") for item in calls]
+            assert all(isinstance(call_id, str) and call_id for call_id in call_ids)
+            assert len(call_ids) == len(set(call_ids))
+            pending = set(call_ids)
+    assert not pending
+
+
+class ValidatingProvider(ScriptedTeamProvider):
+    def respond(self, messages, tools):
+        assert_strict_provider_messages(messages)
+        self.bound_messages = copy.deepcopy(messages)
+        return super().respond(messages, tools)
+
+
+class ValidatingProviderFactory(ProviderFactory):
+    def __call__(self, agent_id, state, budget):
+        self.calls.append(agent_id)
+        return ValidatingProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
 class FailingProvider:
     def respond(self, messages, tools):
         raise ProviderError("sanitized transport failure")
@@ -88,10 +128,19 @@ def assistant(content=None, calls=None, **extra):
 
 
 def new_runtime(
-    tmp_path, scenario_root, scripts, *, approval=False, max_requests=12, max_steps=24, book=None
+    tmp_path,
+    scenario_root,
+    scripts,
+    *,
+    approval=False,
+    max_requests=12,
+    max_steps=24,
+    max_history_messages=40,
+    book=None,
+    provider_factory=None,
 ):
     book = book or SandboxBook()
-    factory = ProviderFactory(scripts)
+    factory = provider_factory or ProviderFactory(scripts)
     runtime = TeamRuntime.create(
         tmp_path / "runs" / "session.json",
         scenario_root,
@@ -102,6 +151,7 @@ def new_runtime(
         require_execution_approval=approval,
         max_requests=max_requests,
         max_steps=max_steps,
+        max_history_messages=max_history_messages,
     )
     return runtime, factory, book
 
@@ -682,12 +732,23 @@ def test_legacy_tool_envelope_is_unwrapped_only_for_provider_copy(tmp_path, scen
             }
         ),
     }
+    runtime._append_message(
+        "lead",
+        assistant(
+            calls=[
+                call("old-call", "write_text", path="old.md", content="legacy"),
+                call("normal-call", "write_text", path="normal.md", content="normal"),
+                call("expected-call", "write_text", path="expected.md", content="expected"),
+            ]
+        ),
+    )
     runtime._append_message("lead", legacy)
     runtime._append_message("lead", normal)
     runtime._append_message("lead", mismatched)
     saved = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
 
     messages = runtime._provider_messages("lead")
+    assert_strict_provider_messages(messages)
     tool_messages = {
         message["tool_call_id"]: message["content"]
         for message in messages
@@ -698,6 +759,134 @@ def test_legacy_tool_envelope_is_unwrapped_only_for_provider_copy(tmp_path, scen
     assert tool_messages["normal-call"] == normal["content"]
     assert tool_messages["expected-call"] == mismatched["content"]
     assert runtime.state["agents"]["lead"]["messages"] == saved
+
+
+def test_provider_copy_drops_leading_orphan_tools_without_replaying(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("py1", "execute_python", code="print('one')"),
+                    call("py2", "execute_python", code="print('two')"),
+                ]
+            ),
+            assistant("Batch complete."),
+        ]
+    }
+    strict = ValidatingProviderFactory(scripts)
+    runtime, _, book = new_runtime(
+        tmp_path,
+        scenario_root,
+        scripts,
+        max_history_messages=3,
+        provider_factory=strict,
+    )
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert book.calls == ["print('one')", "print('two')"]
+    assert runtime.step()["status"] == "idle"
+    saved = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
+    assert [message["role"] for message in saved] == ["tool", "tool", "assistant"]
+
+    messages = runtime._provider_messages("lead")
+    assert_strict_provider_messages(messages)
+    assert [message["role"] for message in messages] == ["system", "assistant"]
+    assert messages[1]["content"] == "Batch complete."
+    assert runtime.state["agents"]["lead"]["messages"] == saved
+    assert book.calls == ["print('one')", "print('two')"]
+
+
+def test_provider_copy_omits_incomplete_batch_and_defers_human_text(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("py1", "execute_python", code="print('before')"),
+                    call("h1", "ask_human", question="Proceed with the second step?"),
+                    call("py2", "execute_python", code="print('after')"),
+                ]
+            ),
+            assistant("Tool batch complete."),
+        ]
+    }
+    strict = ValidatingProviderFactory(scripts)
+    runtime, _, book = new_runtime(
+        tmp_path,
+        scenario_root,
+        scripts,
+        max_history_messages=6,
+        provider_factory=strict,
+    )
+    runtime.start_task("1")
+
+    waiting = runtime.step()
+    assert waiting["status"] == "waiting_human"
+    assert book.calls == ["print('before')"]
+    runtime.send_human_message("HUMAN-INTERLEAVED", recipient="lead")
+    runtime.send_human_message("QA-PRIVATE-ONLY", recipient="qa")
+
+    saved = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
+    pending_messages = runtime._provider_messages("lead")
+    assert_strict_provider_messages(pending_messages)
+    assert all(message.get("role") != "tool" for message in pending_messages)
+    assert any("HUMAN-INTERLEAVED" in str(message.get("content")) for message in pending_messages)
+    assert all("QA-PRIVATE-ONLY" not in str(message.get("content")) for message in pending_messages)
+    assert runtime.state["agents"]["lead"]["messages"] == saved
+
+    assert runtime.reply("human-0001", "Yes, proceed.")["status"] == "continue"
+    assert book.calls == ["print('before')", "print('after')"]
+    saved = copy.deepcopy(runtime.state["agents"]["lead"]["messages"])
+    messages = runtime._provider_messages("lead")
+    assert_strict_provider_messages(messages)
+    assert [message["role"] for message in messages[-4:]] == [
+        "tool",
+        "tool",
+        "tool",
+        "user",
+    ]
+    assert [message["tool_call_id"] for message in messages[-4:-1]] == ["py1", "h1", "py2"]
+    assert "HUMAN-INTERLEAVED" in messages[-1]["content"]
+    assert all("QA-PRIVATE-ONLY" not in str(message.get("content")) for message in messages)
+    assert runtime.state["agents"]["lead"]["messages"] == saved
+
+    assert runtime.step()["status"] == "idle"
+    bound = runtime._providers["lead"].bound_messages
+    assert_strict_provider_messages(bound)
+    assert [message["tool_call_id"] for message in bound[-4:-1]] == ["py1", "h1", "py2"]
+    assert bound[-1]["role"] == "user"
+    assert "HUMAN-INTERLEAVED" in bound[-1]["content"]
+    stored = runtime.state["agents"]["lead"]["messages"]
+    assert [message["role"] for message in stored] == [
+        "assistant",
+        "tool",
+        "user",
+        "tool",
+        "tool",
+        "assistant",
+    ]
+    assert "HUMAN-INTERLEAVED" in stored[2]["content"]
+    assert book.calls == ["print('before')", "print('after')"]
+
+
+def test_valid_tool_history_rejects_duplicate_call_ids_and_preserves_user_text():
+    messages = [
+        assistant(
+            calls=[
+                call("dup", "write_text", path="same.md", content="same"),
+                call("dup", "write_text", path="same.md", content="same"),
+            ]
+        ),
+        {"role": "user", "content": "interleaved human text"},
+        {"role": "tool", "tool_call_id": "dup", "content": "one actual result"},
+    ]
+    saved = copy.deepcopy(messages)
+
+    shaped = _valid_tool_history(messages)
+
+    assert not any(message.get("role") == "tool" for message in shaped)
+    assert [message.get("content") for message in shaped] == ["interleaved human text"]
+    assert messages == saved
 
 
 def test_human_question_persists_restart_and_resumes_without_replaying_writes(
