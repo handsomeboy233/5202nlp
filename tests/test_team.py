@@ -702,6 +702,223 @@ def test_two_children_share_one_parent_continuation_and_root_finish_only_deliver
     assert all(event["root_task_id"] == "1" for event in subtask_events)
 
 
+def test_delegated_natural_text_returns_to_parent_without_finish(tmp_path, scenario_root):
+    marker = "QA-NATURAL-RETURN-" + "x" * 1200
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="qa", task="Review the synthetic note.")
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Lead reviewed QA's result.")]),
+        ],
+        "qa": [assistant(marker)],
+    }
+    runtime, factory, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    child = runtime.step()
+    assert child["status"] == "continue"
+    assert child["agent_id"] == "qa"
+    assert factory.calls == ["lead", "qa"]
+    assert runtime.state["active_item"] is None
+    task = runtime.state["tasks"]["1"]
+    assert task["delivered"] is False
+    assert task["human_acceptance"] == "unverified"
+    assert runtime.state["acceptance"]["1"]["verdict"] == "unreviewed"
+
+    continuations = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(continuations) == 1
+    assert continuations[0]["recipient"] == "lead"
+    assert "returned the delegated work" in continuations[0]["task"]
+    assert "completed" not in continuations[0]["task"].casefold()
+
+    returned = [
+        event for event in runtime.state["event_log"] if event["type"] == "subtask_returned"
+    ]
+    assert len(returned) == 1
+    event = returned[0]
+    assert event["sender"] == "qa"
+    assert event["recipients"] == ["lead"]
+    assert event["parent"] == "lead"
+    assert event["origin"] == "assistant_text"
+    assert event["status"] == "returned"
+    assert len(event["summary"]) <= 800
+    assert marker[:40] in event["summary"]
+    assert not any(item["type"] == "subtask_completed" for item in runtime.state["event_log"])
+
+    lead_messages = runtime.state["agents"]["lead"]["messages"]
+    assert any(
+        message.get("content") == f"[Subtask result from qa]\n{event['summary']}"
+        for message in lead_messages
+    )
+    for other in ("dev", "release"):
+        assert all(
+            marker not in str(message.get("content"))
+            for message in runtime.state["agents"][other]["messages"]
+        )
+    qa_messages = runtime.state["agents"]["qa"]["messages"]
+    assert not any(message.get("role") == "tool" for message in qa_messages)
+    assert not any(
+        item["type"] == "tool_observation" and item["sender"] == "qa"
+        for item in runtime.state["event_log"]
+    )
+
+    delivered = runtime.step()
+    assert delivered["status"] == "delivered"
+    assert delivered["agent_id"] == "lead"
+    assert factory.calls == ["lead", "qa"]
+    assert runtime.state["agents"]["lead"]["provider_state"]["position"] == 2
+
+
+def test_delegated_natural_text_continuation_survives_reload_once(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="qa", task="Review the synthetic note.")
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Lead reviewed QA's result.")]),
+        ],
+        "qa": [assistant("QA natural-language result for lead.")],
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+
+    continuations = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(continuations) == 1
+
+    resumed, resumed_factory, _ = load_runtime(tmp_path, scenario_root, scripts)
+    assert resumed.state["active_item"] is None
+    reloaded_continuations = [item for item in resumed.state["queue"] if item.get("continuation")]
+    assert len(reloaded_continuations) == 1
+
+    delivered = resumed.step()
+    assert delivered["status"] == "delivered"
+    assert resumed_factory.calls == ["lead"]
+    assert resumed.state["agents"]["qa"]["turns"] == 1
+    assert not any(item.get("continuation") for item in resumed.state["queue"])
+    parent_events = [
+        event for event in resumed.state["event_log"] if event["type"] == "parent_continuation"
+    ]
+    assert len(parent_events) == 1
+
+
+def test_nested_natural_text_returns_along_validated_chain(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[call("d1", "delegate_task", recipient="dev", task="Draft synthetic part.")]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Lead delivered after review.")]),
+        ],
+        "dev": [
+            assistant(
+                calls=[call("d2", "delegate_task", recipient="qa", task="Check synthetic part.")]
+            ),
+            assistant("DEV-NATURAL-RETURN"),
+        ],
+        "qa": [assistant("QA-NATURAL-RETURN")],
+    }
+    runtime, factory, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+    assert runtime.step()["status"] == "continue"
+    returned = [
+        event for event in runtime.state["event_log"] if event["type"] == "subtask_returned"
+    ]
+    assert len(returned) == 1
+    assert returned[0]["sender"] == "qa"
+    assert returned[0]["recipients"] == ["dev"]
+    assert returned[0]["chain"] == ["lead", "dev", "qa"]
+    assert returned[0]["depth"] == 2
+    dev_continuation = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(dev_continuation) == 1
+    assert dev_continuation[0]["recipient"] == "dev"
+    assert dev_continuation[0]["chain"] == ["lead", "dev"]
+    assert dev_continuation[0]["depth"] == 1
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+
+    assert runtime.step()["status"] == "continue"
+    returned = [
+        event for event in runtime.state["event_log"] if event["type"] == "subtask_returned"
+    ]
+    assert len(returned) == 2
+    assert returned[1]["sender"] == "dev"
+    assert returned[1]["recipients"] == ["lead"]
+    assert returned[1]["chain"] == ["lead", "dev"]
+    assert returned[1]["depth"] == 1
+    lead_continuation = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(lead_continuation) == 1
+    assert lead_continuation[0]["recipient"] == "lead"
+    assert lead_continuation[0]["chain"] == ["lead"]
+    assert lead_continuation[0]["depth"] == 0
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+
+    assert runtime.step()["status"] == "delivered"
+    assert factory.calls == ["lead", "dev", "qa"]
+    assert runtime.state["agents"]["lead"]["provider_state"]["position"] == 2
+    assert runtime.state["agents"]["dev"]["provider_state"]["position"] == 2
+    assert runtime.state["agents"]["qa"]["provider_state"]["position"] == 1
+    assert runtime.state["acceptance"]["1"]["verdict"] == "unreviewed"
+
+
+def test_root_natural_text_stays_idle_and_empty_child_is_not_accepted(tmp_path, scenario_root):
+    root_scripts = {"lead": [assistant("Root natural-language reply without tools.")]}
+    root_runtime, root_factory, _ = new_runtime(tmp_path / "root", scenario_root, root_scripts)
+    root_runtime.start_task("1")
+    root_result = root_runtime.step()
+    assert root_result["status"] == "idle"
+    assert root_runtime.state["active_item"] is None
+    assert root_runtime.state["queue"] == []
+    assert root_runtime.state["tasks"]["1"]["delivered"] is False
+    assert root_runtime.state["tasks"]["1"]["human_acceptance"] == "unverified"
+    assert root_runtime.state["acceptance"]["1"]["verdict"] == "unreviewed"
+    assert not any(
+        event["type"] in {"subtask_returned", "subtask_completed"}
+        for event in root_runtime.state["event_log"]
+    )
+    assert root_factory.calls == ["lead"]
+
+    empty_scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="qa", task="Review the synthetic note.")
+                ]
+            ),
+            assistant(calls=[call("f1", "finish_task", summary="Lead should not resume.")]),
+        ],
+        "qa": [assistant("   ")],
+    }
+    empty_runtime, empty_factory, _ = new_runtime(tmp_path / "empty", scenario_root, empty_scripts)
+    empty_runtime.start_task("1")
+    assert empty_runtime.step()["status"] == "continue"
+    empty_result = empty_runtime.step()
+    assert empty_result["status"] == "idle"
+    assert empty_runtime.state["active_item"] is None
+    assert not any(item.get("continuation") for item in empty_runtime.state["queue"])
+    assert not any(
+        event["type"] in {"subtask_returned", "subtask_completed"}
+        for event in empty_runtime.state["event_log"]
+    )
+    assert empty_runtime.state["tasks"]["1"]["delivered"] is False
+    assert empty_runtime.state["tasks"]["1"]["human_acceptance"] == "unverified"
+    assert empty_runtime.state["acceptance"]["1"]["verdict"] == "unreviewed"
+    assert empty_factory.calls == ["lead", "qa"]
+    assert not any(
+        str(message.get("content", "")).startswith("[Subtask result from qa]")
+        for message in empty_runtime.state["agents"]["lead"]["messages"]
+    )
+
+
 def test_legacy_tool_envelope_is_unwrapped_only_for_provider_copy(tmp_path, scenario_root):
     runtime, _, _ = new_runtime(tmp_path, scenario_root, {})
     runtime.start_task("1")

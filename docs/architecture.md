@@ -4,7 +4,7 @@
 
 ## 1. 调度、消息与人工介入
 
-session JSON 持久化 `active_task_id`、`active_item`、`queue`、`pending_human` 和任务/验收状态。人工 `start-task` 只把第一个角色入队；之后由模型依据角色提示词调用 `delegate_task` 动态形成任务链。委派拒绝未知角色、自委派、循环链及深度/跳数超限；成功入队后当前角色让出，子角色获得下一 turn。子角色 `finish_task` 只记为 `subtask_completed`，向父角色追加有界摘要并仅入队一次父级 continuation；父角色恢复后继续原任务。顶层 `finish_task` 只写 `delivered=true`、`human_acceptance=unverified`，不等于协调者/人工验收；只有显式 `accept-task`/`reject-task` 才形成独立 verdict，且不改变交付状态。
+session JSON 持久化 `active_task_id`、`active_item`、`queue`、`pending_human` 和任务/验收状态。人工 `start-task` 只把第一个角色入队；之后由模型依据角色提示词调用 `delegate_task` 动态形成任务链。委派拒绝未知角色、自委派、循环链及深度/跳数超限；成功入队后当前角色让出，子角色获得下一 turn。子角色显式 `finish_task` 记为 `subtask_completed`；若仅返回非空普通文本，则记为 `subtask_returned`（不是显式完成）。两条路径均把有界结果私下返回实际父角色，并只排队一次父级continuation；父角色决定如何继续。普通文本不伪造工具调用、不自动标记根任务delivered/accepted，空回复保持旧行为。顶层 `finish_task` 只写 `delivered=true`、`human_acceptance=unverified`，不等于协调者/人工验收；只有显式 `accept-task`/`reject-task` 才形成独立 verdict，且不改变交付状态。
 
 群聊写入全部角色历史，私聊只写目标角色。`ask_human` 或关键 Python/推送审批会把请求 id、原工具调用和剩余批次冻结到 `pending_human`；进程重启后 `reply` 只接受一次并恢复同一角色/批次，已执行写入不重放。每次状态转换都先校验再原子替换保存，避免半写。Provider 副本按完整工具批次整理：省略窗口截断留下的孤立/不完整 tool 对话，已有结果紧跟其调用，期间的人类文本保留到批次之后；不重写持久化历史或重放工具。历史仍有界，不能据此声称重建了已丢失的旧工具响应全文。概览：
 

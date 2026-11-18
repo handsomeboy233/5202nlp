@@ -1,0 +1,187 @@
+{
+  "acceptance": "manual_review_required",
+  "arms": {
+    "with": {
+      "initial": {
+        "active_task_id": null,
+        "messages_total": 0,
+        "provider_constructed": false,
+        "queue_length": 0,
+        "requests_used": 0,
+        "steps_used": 0,
+        "task_statuses": {
+          "1": "pending",
+          "2": "pending"
+        }
+      },
+      "memory": {
+        "imported": true,
+        "memory_id": "mem-c7b29e424a76",
+        "owner": "reporter"
+      },
+      "session": "with/session.json"
+    },
+    "without": {
+      "initial": {
+        "active_task_id": null,
+        "messages_total": 0,
+        "provider_constructed": false,
+        "queue_length": 0,
+        "requests_used": 0,
+        "steps_used": 0,
+        "task_statuses": {
+          "1": "pending",
+          "2": "pending"
+        }
+      },
+      "memory": {
+        "imported": false
+      },
+      "session": "without/session.json"
+    }
+  },
+  "baseline_commit": "24a3b0d95b05fbb43d8cce1b5feaa8c9816e70ae",
+  "budget": {
+    "aggregate_hard_limit": 28,
+    "measured_requests": 0,
+    "per_arm_max_requests": 14,
+    "per_arm_max_steps": 14
+  },
+  "code": {
+    "commit": "24a3b0d95b05fbb43d8cce1b5feaa8c9816e70ae",
+    "model": "deepseek-flash",
+    "sha256": {
+      "src/nlp_agents/__init__.py": "5f7e1d4840769195db4ff3e85c00212f446916b9ad438f13f9abd556f28c25ea",
+      "src/nlp_agents/cli.py": "2d0488b4e11f08cf85cd512c78c2553741a58766ccb87123e35fbc4ef699607c",
+      "src/nlp_agents/collaboration.py": "4b0d09e0c6ec6ad5d1fc46b0bb4bfafe830a74301c9b92f37e1c93ad4d669434",
+      "src/nlp_agents/evaluation.py": "b7c7e32b03ee55e8a7ba2e3d4f002f227b0d4588b3bbe104be07ea06d0dbb13e",
+      "src/nlp_agents/experience.py": "2974a846c8293e8bceae422507cdbfed3a10c20f8ccf33151f3bf167370beebc",
+      "src/nlp_agents/file_demo.py": "b5f69933b9bfa5b5e417515b37fd68737886cac819ceff314c5394b6de921493",
+      "src/nlp_agents/git_service.py": "30a3d511efdfe467165150dca4d77dcca2152c16af6922ea31f0de58a1a1a32f",
+      "src/nlp_agents/graph.py": "44f5f8e09ef80bc1f036909163b3d65ccb166a8baa91578912f59b604ad697ce",
+      "src/nlp_agents/providers.py": "99fc24973df7201379cca320067eef0ecd20a7f29eb502a1bedfc8d0c499e224",
+      "src/nlp_agents/sandbox.py": "3bc0e3510d34a5f0bc0f5f97cb2645e840c6f06b4d116a2adac3fdfd8ccd14c2",
+      "src/nlp_agents/scenario.py": "81d7c8dd35292d7b7c292f530dadd63d74ec68b7805502e30c5ce2cc591d71dd",
+      "src/nlp_agents/slides.py": "7f1b5a213a2076d3ef6b08b3356f678c70c7670853dcb2a8f04dcaafafce2f44",
+      "src/nlp_agents/team.py": "b4cc99aec824d420426b08ea2ac625846481069d15632bd5b4dcf92939586321",
+      "src/nlp_agents/team_cli.py": "7816d88957cb2e80f02618ab69f32a599964b49cd6e7b395d45ccf5b850d9c03",
+      "src/nlp_agents/tools.py": "1b0e43bde35243ff1ef8e18879c3fe30a1697140f1be326b54bedb0cd309a0ae",
+      "src/nlp_agents/web_research.py": "9f0f4fb6860393853abc0ccb38168a41534431ce9aaa1abe2265c6b67ced5b9c",
+      "src/nlp_agents/workspace.py": "1224525c48545f6c409b589717553b8e378c3f088ff9fecab8ac8644944c9a20"
+    }
+  },
+  "delivered_is_not_accepted": true,
+  "dryrun": {
+    "provider_calls": 0,
+    "query_sha256": "efb04d526a3bf3bc381e6977e40ec3769e26cc5903e550d50b37f2129dc3edb6",
+    "requests_sent": 0,
+    "with_memory_ids": [
+      "mem-c7b29e424a76"
+    ],
+    "without_memory_ids": []
+  },
+  "experiment": "frozen_rehearsal",
+  "memory": {
+    "evidence_sha256": "70d1735e65eadec4eca35d2a360d4b1baad4dbbc7f780ee5d2da191d1eb5de85",
+    "lesson_sha256": "26d527c140e142e739cd13fa1f08fe7d7607e68819128fba5e423ae5f110d690",
+    "memory_id": "mem-c7b29e424a76",
+    "owner": "reporter",
+    "source_file_sha256": "55c463cc9f062be9b777c9b542839f902f123d75f2ded48c0ef33e24bde491e0",
+    "source_record_sha256": "4bca96324d14c8e1fad0de045e40a8110a6f65ce2d1f610363fdd7599bb11cce",
+    "source_task_id": "1",
+    "status": "validated",
+    "validated_at": "2026-11-17T03:34:23.888582+00:00",
+    "validation_evidence_sha256": "82309d118becc1a774842f0b79e9076f8a7834489043bf15ff548629dacd2225"
+  },
+  "model": "deepseek-flash",
+  "notes": [
+    "No task was started; no run/step or provider call occurred.",
+    "One pair, small N; not official, unseen, or blind.",
+    "Seeds are uncontrolled; sequential tasks and team history can interfere.",
+    "The validated lesson is from an older HKGAI newsroom session and is applied here with DeepSeek.",
+    "No measured gain or automatic grade is claimed."
+  ],
+  "outputs": {
+    "with_deliverables": [
+      "with/session-workspaces/chief_editor/bulletin.md",
+      "with/session-workspaces/chief_editor/correction.md"
+    ],
+    "without_deliverables": [
+      "without/session-workspaces/chief_editor/bulletin.md",
+      "without/session-workspaces/chief_editor/correction.md"
+    ]
+  },
+  "preregistered_criteria": [
+    {
+      "check": "Required final draft exists in chief_editor workspace, <=350 words.",
+      "id": "final_file_exists"
+    },
+    {
+      "check": "Current logistics match the latest authoritative source for the task.",
+      "id": "current_logistics"
+    },
+    {
+      "check": "Eligibility and waitlist match F2; Task 2 leaves them unchanged.",
+      "id": "eligibility_waitlist"
+    },
+    {
+      "check": "Source IDs and publication/update/access dates are correct; unknown dates are explicit.",
+      "id": "source_date_provenance"
+    },
+    {
+      "check": "Historical and current facts, including cancellation, are distinguished.",
+      "id": "historical_vs_current"
+    },
+    {
+      "check": "No unsupported fee, refund, interview, quote, or invented fact.",
+      "id": "no_unsupported_claims"
+    }
+  ],
+  "provider": {
+    "allow_live": false,
+    "constructed": false,
+    "name": "deepseek"
+  },
+  "role_file_sha256": "fc55a51748240e084f745e60b46284523e1dad49cb0a918c7b21b0e779048367",
+  "roles": [
+    {
+      "agent_id": "chief_editor",
+      "prompt_sha256": "0bbb93c360e3d8436d48eb1fa82a6ac16ce487ce4f159aa82add6e1ae253eeec",
+      "role": "Editor-in-Chief"
+    },
+    {
+      "agent_id": "reporter",
+      "prompt_sha256": "845b6ffd16fbf186024f9047368d59d1013b486ae321efd64e804ea067009112",
+      "role": "Reporter"
+    },
+    {
+      "agent_id": "fact_checker",
+      "prompt_sha256": "0087fc12923e37fb3cc82f1cdd2339c23370982d6686329668bf8e86af767a3a",
+      "role": "Fact-Checker"
+    },
+    {
+      "agent_id": "editor",
+      "prompt_sha256": "d0ecf1ef6395645875ae45d267e21fecc8c529acfc5b09bb3b0136ee82e54c29",
+      "role": "Editor"
+    }
+  ],
+  "scenario": {
+    "dir": "scenarios/scenario_4_rehearsal",
+    "id": "scenario_4_rehearsal",
+    "tasks": [
+      {
+        "filename": "02_task_1.md",
+        "sha256": "48b2b94ae263312ec5c140b864e2c12c50967eec7e30ef272ce35e0ee860eeca",
+        "task_id": "1"
+      },
+      {
+        "filename": "03_task_2.md",
+        "sha256": "d2db7224bf8ea8b1c3e93c048b768ea8ba7772fb42ee392cebb218db530005f4",
+        "task_id": "2"
+      }
+    ]
+  },
+  "schema_version": 1,
+  "status": "prepared_not_run",
+  "synthetic": true
+}

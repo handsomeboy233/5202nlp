@@ -457,3 +457,20 @@ NLP_DOCKER_TESTS=1 .venv/bin/pytest -q -m docker
 ## 2026-11-17：Git服务真实隔离分支推送验收
 
 用户填入私有NLP_GITHUB_TOKEN后，协调者检查冻结预览并显式运行helper，通过现有GitWorkspaceService.push推送57b29353至runtime-git-check-20261117。服务实际返回pushed；独立GitHub GET核对branch、tree和唯一connection-check.md blob与预览一致，main仍85c525c。无force/delete或新模型调用，不声称新一轮Agent自主全链路运行；token未写入输出/证据/Git，本机文件权限600。归档脱敏验收及更新架构、性能报告、展示提纲。仅文档/证据变化，不重复代码测试；此前223默认与7真实Docker结果仍按原范围保留。
+
+## 2026-11-17：delegated child natural-language return 修复
+
+- 已核实缺陷：delegated child 无 tool_calls 的自然语言回复走 no-calls 分支，直接清除 `active_item`，未把私有结果/continuation交给 parent；queue 为空且 root 仍 running。
+- 修复仅限 `src/nlp_agents/team.py`：当 `active_item.kind == "delegation"`、reply content 为非空文本且无 tool_calls 时，按现有 validated chain/parent 规则把 bounded text 私有交给 actual parent，用现有 `_queue_parent_continuation` 在清除 `active_item` 前排队一次，并发出 `subtask_returned`（`origin="assistant_text"`）。不伪造 tool_call/tool_observation，不调用 `_handle_finish`，不新增 LLM 调用/重试/提醒/虚构输出，不标记 root delivered/accepted；parent 仍自行审阅并决定。
+- root 无工具普通回复、空 delegated text、unknown/invalid parent 保持旧行为。continuation 文案改为中性 “child returned the delegated work / review result, decide whether to continue”，explicit finish 也使用同样中性文案，不声称质量完成。
+- 回归覆盖：natural child return 后 parent 恰好恢复一次、bounded private result 不泄露给其他 agent、root 未 delivered 且 verdict unreviewed、事件为 `subtask_returned` 非 `subtask_completed`、无合成 tool call；reload 后 parent turn 前恰好一个 continuation；nested lead→dev→qa 两级 chain/depth 正确；root natural reply 仍 idle/unverified，空 child text 不自动接受。
+- 检查结果：`.venv/bin/ruff check src/nlp_agents/team.py tests/test_team.py` → All checks passed!；focused `pytest -q tests/test_team.py -k 'natural_text or two_children or delegation_recipient'` → 6 passed；最终默认 `.venv/bin/pytest -q` → 226 passed, 7 skipped。以上均为离线合成回归；未读取凭据/私有 runs，未使用 network/model/Docker/GitHub/commit，未修改 runs。冻结 failed baseline 保留为外部证据，不声称实际 newsroom live 已修复，等待协调者 fresh repair cohort 验证。
+
+## 2026-11-18：冻结失败、工程恢复与单人贡献核实
+
+- 用户确认一人完成，贡献材料按单一实际GitHub身份整理，不虚构组员或历史跨度。Canvas公告/作业两接口仍Missingauth；Outlook ARIN5202/MAIE5221近期关键词查询仅见11月15日中期测试发布与其他非项目通知，未核实最终deadline/发布状态。
+- dsh准备独立合成场景、成对初始化与私有经验迁移工具。初始脚本lint两项由自动修正并格式化；源角色留在忽略目录，公开仅prompt/源码/输入/经验哈希。实现超时后的实际文件已审查再执行，没有把headless退出当作工作完成。
+- 24a3b0d源码哈希冻结测量：无记忆3次/11702token、有记忆5次/21902token，均根任务running但子reply后队列空；Task2未运行，外部诊断STALLED，0/4。未交付任务不可accept/reject，运行态仍unreviewed；未重置预算或改写为rejected。
+- 审查补回原legacy测试函数定义（此前被误并入新增root/empty用例），完整默认最终227passed7skipped，ruff通过。原三条实际assistant回复离线回放证明新增文本返回路径能恢复父级且重启只排队一次，不当成新live通过。
+- 独立工程恢复新会话14次/64911token，含三次实际HITL介入：题设确认、拒绝禁止的Python执行、重复确认。草稿生成但未finish即预算耗尽，Task1BUDGET_EXHAUSTED/Task2NOT_RUN，0/2；无新增textreturn事件，不能声称该分支live验收。原冻结结果不覆盖。新live累计22次/98515token，unknown0，不含dsh开发调用；28上限未用完，不为失败追加额度。
+- 展示复演：真实隔离Docker预约9/9、面板9/9组通过，原HTML10页键盘/按钮/边界及无外部资源通过。归档公开脱敏证据、源码修复与现状报告，下一步优先调用效率与新任务稳定性；记忆收益仍未获证明。

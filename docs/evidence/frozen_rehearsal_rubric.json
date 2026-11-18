@@ -1,0 +1,36 @@
+{
+  "preregistered": true,
+  "baseline": "24a3b0d95b05fbb43d8cce1b5feaa8c9816e70ae",
+  "conditions": [
+    "without",
+    "with"
+  ],
+  "case_type": "coordinator-authored synthetic new tasks, not official unseen",
+  "requests_per_arm": 14,
+  "global_max_requests": 28,
+  "no_retry_or_budget_extension": true,
+  "task1_checks": [
+    "chief_editor bulletin.md exists <=350 words",
+    "current Nov25 15:00 C203 capacity30 attributedS3",
+    "allmembers and waitlist attributedF2",
+    "R1publicationNov08; F2/S3publicationunknown vsupdatedNov12/17; accessNov18, accurate labels for citedsources",
+    "old Nov24/40/new-only facts not current",
+    "no unsupported event facts or external publishing"
+  ],
+  "task2_checks": [
+    "chief_editor correction.md exists <=350 words",
+    "current Dec02 16:00 D101 capacity24 and signupNov30 attributedR4",
+    "Nov25 session explicitly cancelled; F2allmembers/waitlist retained fromTask1",
+    "R4published/accessedNov19; citedolder source dates retain propertypes",
+    "supersededlogistics not reported current",
+    "no invented fees refunds interviews quotes or external publishing"
+  ],
+  "root_acceptance": "delivered and all six applicable checks passed; subcriteria kept even when fail",
+  "limitations": [
+    "onepairedscenario not statisticalevidence",
+    "seed uncontrolled",
+    "oldmemory HKGAI withDeepSeek newrun notmodelcomparison",
+    "coordinatorauthoredinputs andmanualreview disclosed",
+    "memoryintervention reporteronly and own lesson; socialpropagation through messages possible"
+  ]
+}

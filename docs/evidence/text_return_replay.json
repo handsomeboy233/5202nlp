@@ -1,0 +1,29 @@
+{
+  "mode": "offline_recorded_response_replay_not_request_exact_match",
+  "source_frozen_session_sha256": "6b7d171b01e10bdfe4a120d6d85f3b706ef21518004f6f3c5d301e7828b5d934",
+  "response_hashes": {
+    "chief_editor": [
+      "d30e51e897a9dd0a78d646205299fbc82e8946c22b849c37df00a4f1d96dd952"
+    ],
+    "editor": [],
+    "fact_checker": [],
+    "reporter": [
+      "93b85a8aa90e29d5e11d003a520bf379e8022db40487f9e2c17510f77f807b38",
+      "c184a5d31462ec31093cc3fc7318c4f4d8f2e6e10bf348e0896ad56e0ab97b16"
+    ]
+  },
+  "team_source_sha256": "9182f85bb6afc7fb4077ca5f0dba25da46dcffcd1f4537dc7cc36c9c214b5a4a",
+  "steps": 3,
+  "model_api_calls": 0,
+  "outcomes": [
+    "continue",
+    "continue",
+    "continue"
+  ],
+  "subtask_returned": 1,
+  "queued_parent": "chief_editor",
+  "parent_queued_once_after_reload": true,
+  "root_delivered": false,
+  "root_verdict": "unreviewed",
+  "interpretation": "Previously stranded recorded child text now privately resumes parent; not a new live success or full task acceptance"
+}

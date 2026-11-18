@@ -2040,8 +2040,9 @@ class TeamRuntime:
             "recipient": parent_id,
             "sender": child_id,
             "task": (
-                f"Continue the parent work after {child_id} completed the delegated subtask. "
-                "Use the bounded subtask result already delivered in your private history."
+                f"Continue the parent work after {child_id} returned the delegated work. "
+                "Review the bounded result already delivered in your private history, then "
+                "decide whether to continue."
             ),
             "task_id": task_id,
             "kind": parent_kind,
@@ -2067,6 +2068,48 @@ class TeamRuntime:
             private=True,
         )
         return continuation
+
+    def _return_child_text(
+        self, agent_id: str, task_id: str, item: dict, content: str
+    ) -> dict | None:
+        """Return a delegated child's natural-language turn to its parent.
+
+        This is not an explicit finish: the parent receives the bounded text
+        privately and decides whether the delegated work is complete.
+        """
+        chain = item.get("chain")
+        chain = list(chain) if isinstance(chain, list) else []
+        fallback = item.get("parent")
+        parent_id = chain[-2] if len(chain) >= 2 else fallback
+        parent_id = parent_id if parent_id in self.state["agents"] else None
+        if parent_id is None or parent_id == agent_id:
+            return None
+        bounded_summary = _bounded_text(content, PARENT_SUMMARY_MAX_CHARS)
+        if not bounded_summary:
+            return None
+        self._append_message(
+            parent_id,
+            {
+                "role": "user",
+                "content": f"[Subtask result from {agent_id}]\n{bounded_summary}",
+            },
+        )
+        event = self._event(
+            "subtask_returned",
+            sender=agent_id,
+            recipients=[parent_id],
+            status="returned",
+            task_id=task_id,
+            root_task_id=task_id,
+            parent=parent_id,
+            chain=chain,
+            depth=item.get("depth", 0),
+            summary=bounded_summary,
+            origin="assistant_text",
+            private=True,
+        )
+        self._queue_parent_continuation(item, agent_id, task_id, bounded_summary)
+        return event
 
     def _handle_finish(self, agent_id: str, task_id: str, args: dict) -> dict:
         summary = args.get("summary")
@@ -3132,6 +3175,13 @@ class TeamRuntime:
         )
         calls = reply.get("tool_calls") or []
         if not calls:
+            content = reply.get("content")
+            if (
+                item.get("kind") == "delegation"
+                and isinstance(content, str)
+                and content.strip()
+            ):
+                self._return_child_text(agent_id, task_id, item, content)
             self.state["active_item"] = None
             self.state["agents"][agent_id]["status"] = "available"
             self._event(

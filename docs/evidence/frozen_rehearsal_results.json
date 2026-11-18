@@ -1,0 +1,73 @@
+{
+  "baseline": "24a3b0d95b05fbb43d8cce1b5feaa8c9816e70ae",
+  "conditions": [
+    {
+      "condition": "without",
+      "tasks": {
+        "1": {
+          "outcome": "STALLED",
+          "runtime_status": "running",
+          "runtime_verdict": "unreviewed",
+          "delivered": false,
+          "file_exists": false,
+          "reason": "delegated text return stranded parent"
+        },
+        "2": {
+          "outcome": "NOT_RUN",
+          "reason": "stopped after Task1 stalled"
+        }
+      },
+      "requests": 3,
+      "usage": {
+        "completion_tokens": 1877,
+        "prompt_tokens": 9825,
+        "total_tokens": 11702,
+        "unknown_calls": 0
+      },
+      "turns": {
+        "chief_editor": 1,
+        "editor": 0,
+        "fact_checker": 0,
+        "reporter": 2
+      },
+      "memory_retrievable": false,
+      "session_id": "666804e1bd25490e9a89c72e4eb6dcf3"
+    },
+    {
+      "condition": "with",
+      "tasks": {
+        "1": {
+          "outcome": "STALLED",
+          "runtime_status": "running",
+          "runtime_verdict": "unreviewed",
+          "delivered": false,
+          "file_exists": false,
+          "reason": "delegated text return stranded parent"
+        },
+        "2": {
+          "outcome": "NOT_RUN",
+          "reason": "stopped after Task1 stalled"
+        }
+      },
+      "requests": 5,
+      "usage": {
+        "completion_tokens": 2597,
+        "prompt_tokens": 19305,
+        "total_tokens": 21902,
+        "unknown_calls": 0
+      },
+      "turns": {
+        "chief_editor": 1,
+        "editor": 0,
+        "fact_checker": 0,
+        "reporter": 4
+      },
+      "memory_retrievable": true,
+      "session_id": "2edf78e8cb88466d82f3d030c5992718"
+    }
+  ],
+  "accepted_over_planned_roots": "0/4",
+  "comparison_interpretation": "both blocked by scheduling; no memory quality effect established",
+  "no_retry": true,
+  "review_note": "runtime correctly refuses accept/reject on undelivered tasks; standalone evaluation reports STALLED, not fabricated runtime verdict"
+}

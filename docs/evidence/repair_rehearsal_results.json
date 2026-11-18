@@ -1,0 +1,71 @@
+{
+  "cohort": "fresh engineering recovery; not paired memory comparison",
+  "model": "deepseek-flash",
+  "code_sha256": {
+    "src/nlp_agents/__init__.py": "5f7e1d4840769195db4ff3e85c00212f446916b9ad438f13f9abd556f28c25ea",
+    "src/nlp_agents/cli.py": "2d0488b4e11f08cf85cd512c78c2553741a58766ccb87123e35fbc4ef699607c",
+    "src/nlp_agents/collaboration.py": "4b0d09e0c6ec6ad5d1fc46b0bb4bfafe830a74301c9b92f37e1c93ad4d669434",
+    "src/nlp_agents/evaluation.py": "b7c7e32b03ee55e8a7ba2e3d4f002f227b0d4588b3bbe104be07ea06d0dbb13e",
+    "src/nlp_agents/experience.py": "2974a846c8293e8bceae422507cdbfed3a10c20f8ccf33151f3bf167370beebc",
+    "src/nlp_agents/file_demo.py": "b5f69933b9bfa5b5e417515b37fd68737886cac819ceff314c5394b6de921493",
+    "src/nlp_agents/git_service.py": "30a3d511efdfe467165150dca4d77dcca2152c16af6922ea31f0de58a1a1a32f",
+    "src/nlp_agents/graph.py": "44f5f8e09ef80bc1f036909163b3d65ccb166a8baa91578912f59b604ad697ce",
+    "src/nlp_agents/providers.py": "99fc24973df7201379cca320067eef0ecd20a7f29eb502a1bedfc8d0c499e224",
+    "src/nlp_agents/sandbox.py": "3bc0e3510d34a5f0bc0f5f97cb2645e840c6f06b4d116a2adac3fdfd8ccd14c2",
+    "src/nlp_agents/scenario.py": "81d7c8dd35292d7b7c292f530dadd63d74ec68b7805502e30c5ce2cc591d71dd",
+    "src/nlp_agents/slides.py": "7f1b5a213a2076d3ef6b08b3356f678c70c7670853dcb2a8f04dcaafafce2f44",
+    "src/nlp_agents/team.py": "9182f85bb6afc7fb4077ca5f0dba25da46dcffcd1f4537dc7cc36c9c214b5a4a",
+    "src/nlp_agents/team_cli.py": "7816d88957cb2e80f02618ab69f32a599964b49cd6e7b395d45ccf5b850d9c03",
+    "src/nlp_agents/tools.py": "1b0e43bde35243ff1ef8e18879c3fe30a1697140f1be326b54bedb0cd309a0ae",
+    "src/nlp_agents/web_research.py": "9f0f4fb6860393853abc0ccb38168a41534431ce9aaa1abe2265c6b67ced5b9c",
+    "src/nlp_agents/workspace.py": "1224525c48545f6c409b589717553b8e378c3f088ff9fecab8ac8644944c9a20"
+  },
+  "requests": 14,
+  "usage": {
+    "completion_tokens": 5849,
+    "prompt_tokens": 59062,
+    "total_tokens": 64911,
+    "unknown_calls": 0
+  },
+  "tasks": {
+    "1": {
+      "status": "BUDGET_EXHAUSTED",
+      "delivered": false,
+      "verdict": "unreviewed",
+      "draft_exists": true,
+      "draft_sha256": "9ba6c5b61ff3953f62084fe12d70421d6b7ad192bdb902c57407e2eb3083dfc6",
+      "draft_whitespace_words": 234,
+      "review_issue": "conditional If the room fills is not explicitly in F2 or coordinator instructions; no acceptance recorded"
+    },
+    "2": {
+      "status": "NOT_RUN",
+      "reason": "Task1 did not deliver within fixed budget"
+    }
+  },
+  "root_accepted_over_planned": "0/2",
+  "turns": {
+    "chief_editor": 5,
+    "editor": 0,
+    "fact_checker": 5,
+    "reporter": 4
+  },
+  "human_interventions": [
+    {
+      "request_id": "human-0001",
+      "kind": "clarification",
+      "action": "coordinator restated original source authority rule and draft scope"
+    },
+    {
+      "request_id": "human-0002",
+      "kind": "execution_approval",
+      "action": "rejected under original no-Python task constraint; nothing executed; recovery continued within cap"
+    },
+    {
+      "request_id": "human-0003",
+      "kind": "repeated_clarification",
+      "action": "coordinator repeated existing answer; no new event facts"
+    }
+  ],
+  "subtask_returned_events": 0,
+  "interpretation": "Draft produced but no finish_task before budget; recovery not accepted. New implicit text-return branch validated by offline recorded-response replay and regressions, not exercised in this fresh live cohort."
+}

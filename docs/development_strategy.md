@@ -55,3 +55,7 @@ HKUST ITSO 官方服务说明于 2026-11-15 查阅：每月 HKD 8 免费额度�
 - 每次 Git push 必须走现有 HITL approval，pending 中冻结 commit/remote/branch；token 仅在 push 时从宿主 `NLP_GITHUB_TOKEN` 读取，不写入状态、日志或 argv。默认测试不访问 GitHub；本地真实 Git 对象只在临时目录中验证。
 - 2026-11-16 更新：新增任务级、显式 `--allow-html-task` gate 的 standalone HTML slides exporter，通用文件工具仍只允许 `.md`/`.txt`；新增 `nlp-evaluate` 六任务 Markdown 报告，严格使用外部场景和已保存 session，区分 NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED，固定 accepted/6 分母并明确报告不是官方成绩。
 - 仍未实现/未验证：官方质量评测（课程允许 CLI，现有界面满足形式要求；PDF/PPT 与额外聊天前端不列入必做范围）；真实网页/GitHub 仅有受限验收。当前优先级：六个中期任务已通过辅助集成验收（6/6），并非盲测/官方成绩；记忆对照及架构/性能报告、MD展示提纲已归档；Git服务已通过隔离分支真实推送及远程哈希核验；接下来核实最终未见测试集与真实组员贡献证据；现有 CLI 满足课程 UI 形式要求。先保证课程基本范围，不新增额外导出、部署或 dashboard 框架。scripted/离线结果、HTML 结构测试与无 session 报告不能当作模型能力或课程成绩；继续保持小请求、无自动重试、无跨 provider 回退。
+
+## 2026-11-18 当前收敛方向
+
+用户确认一人完成。24a3b0d冻结新任务对照8次/33604token，两组均在子任务文本返回时停住，Task2未运行，0/4获验收。通用调度补丁经227项默认回归与原回复离线回放验证；另开新会话14次/64911token，有草稿但预算耗尽，0/2获验收，并非该新增分支live通过。保留全部失败与实际协调者介入。展示复演的预约9项/面板9组Docker及10页HTML导航通过。接下来优先减少重复确认和无效工具回合，再用固定预算验证；不堆功能、不声称记忆有收益。最新Canvas两接口仍缺认证，Outlook关键词搜索只见11月15日中期测试通知，不能据此推断最终deadline或测试是否已发布。
