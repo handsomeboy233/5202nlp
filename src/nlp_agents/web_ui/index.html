@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f1d30">
+  <meta name="color-scheme" content="light">
+  <title>团队工作台 · NLP Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#messageInput">跳到消息输入框</a>
+
+  <div class="app-shell" id="appShell">
+    <div class="drawer-scrim" id="drawerScrim" hidden></div>
+
+    <aside class="session-rail" id="sessionRail" aria-label="会话导航">
+      <div class="rail-brand">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="32" height="32" fill="none">
+            <rect x="2.5" y="2.5" width="27" height="27" rx="8" fill="#1c3452" stroke="#4f729b"/>
+            <path d="M9 19.5V13.2c0-1 .8-1.8 1.8-1.8h10.4c1 0 1.8.8 1.8 1.8v4.5c0 1-.8 1.8-1.8 1.8h-6.1L11 22.6v-2.9c-1.1-.1-2-.9-2-2.2Z" stroke="#f4f0e7" stroke-width="1.4" stroke-linejoin="round"/>
+            <circle cx="13" cy="16" r="1" fill="#8db4ff"/>
+            <circle cx="16.5" cy="16" r="1" fill="#8db4ff"/>
+            <circle cx="20" cy="16" r="1" fill="#8db4ff"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <span class="brand-name">团队工作台</span>
+          <span class="brand-sub">NLP Studio</span>
+        </span>
+        <button class="icon-btn rail-close" id="railCloseBtn" type="button" aria-label="关闭会话列表">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <button class="rail-new" id="newSessionBtn" type="button">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+        <span>新建团队</span>
+      </button>
+
+      <div class="rail-section">
+        <div class="rail-section-head">
+          <h2>会话</h2>
+          <span class="rail-count" id="sessionCount">0</span>
+        </div>
+        <div class="session-list" id="sessionList" role="list" aria-label="会话列表">
+          <div class="session-skeleton" aria-hidden="true"><span></span><span></span></div>
+          <div class="session-skeleton" aria-hidden="true"><span></span><span></span></div>
+          <div class="session-skeleton" aria-hidden="true"><span></span><span></span></div>
+        </div>
+      </div>
+
+      <div class="rail-foot">
+        <span class="rail-foot-dot" aria-hidden="true"></span>
+        <span>本地工作区</span>
+      </div>
+    </aside>
+
+    <main class="workspace" id="workspace">
+      <header class="topbar">
+        <button class="icon-btn topbar-menu" id="railToggle" type="button" aria-label="打开会话列表" aria-controls="sessionRail" aria-expanded="false">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+
+        <div class="topbar-heading">
+          <div class="title-line">
+            <h1 id="workspaceTitle">团队工作台</h1>
+            <span class="status-pill" id="topbarStatus" hidden></span>
+          </div>
+          <p class="topbar-sub" id="workspaceSubtitle">把团队请进同一间工作间</p>
+        </div>
+
+        <div class="topbar-tools">
+          <div class="budget-chip" id="topbarBudget" hidden aria-label="请求预算">
+            <span class="budget-chip-label">预算</span>
+            <span class="budget-chip-value" id="budgetUsed">0/16</span>
+            <span class="mini-meter" aria-hidden="true"><span id="budgetFill"></span></span>
+          </div>
+          <div class="provider-chip" id="providerChip" hidden></div>
+          <button class="icon-btn topbar-new" id="newSessionTopBtn" type="button" aria-label="新建团队">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+          </button>
+          <button class="icon-btn topbar-inspector" id="inspectorToggle" type="button" aria-label="打开团队详情" aria-controls="inspector" aria-expanded="false">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 11v5M12 8h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>
+          </button>
+        </div>
+      </header>
+
+      <div class="error-banner" id="errorBanner" role="alert" hidden>
+        <span class="error-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none"><path d="M12 8v5M12 16h.01M10.3 4.6 3.5 17a1.7 1.7 0 0 0 1.5 2.5h14a1.7 1.7 0 0 0 1.5-2.5L13.7 4.6a1.95 1.95 0 0 0-3.4 0Z" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </span>
+        <p id="errorText"></p>
+        <button class="icon-btn error-dismiss" id="errorDismiss" type="button" aria-label="关闭提示">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+
+      <div class="config-notice" id="configNotice" hidden></div>
+
+      <nav class="channel-bar" id="channelBar" aria-label="会话频道" hidden></nav>
+
+      <section class="conversation" id="conversationScroll" aria-label="对话">
+        <div class="conversation-state" id="conversationLoading" hidden aria-label="正在载入会话">
+          <div class="loading-line wide"></div>
+          <div class="loading-line medium"></div>
+          <div class="loading-line short"></div>
+        </div>
+
+        <div class="empty-state" id="emptyState">
+          <div class="empty-illustration" aria-hidden="true">
+            <svg viewBox="0 0 360 210" width="360" height="210" fill="none">
+              <ellipse cx="180" cy="185" rx="116" ry="12" fill="#e5dfd1" opacity=".62"/>
+              <rect x="56" y="30" width="248" height="142" rx="18" fill="#fffdf8" stroke="#d8d1c2" stroke-width="1.3"/>
+              <path d="M56 64h248" stroke="#e7e1d4" stroke-width="1.2"/>
+              <circle cx="72" cy="47" r="3.6" fill="#d9a35e" opacity=".8"/>
+              <circle cx="84" cy="47" r="3.6" fill="#91a8c1" opacity=".8"/>
+              <circle cx="96" cy="47" r="3.6" fill="#b9c7b5" opacity=".9"/>
+              <path d="M270 41h18M270 47h12" stroke="#d8d1c2" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="78" y="84" width="112" height="54" rx="12" fill="#f6f2e9" stroke="#ded7c8"/>
+              <path d="M94 99h48M94 109h34" stroke="#a9a291" stroke-width="2" stroke-linecap="round"/>
+              <circle cx="164" cy="120" r="7" fill="#e8eef9" stroke="#cfdbee"/>
+              <path d="M161 120h6M164 117v6" stroke="#5c78a6" stroke-width="1.4" stroke-linecap="round"/>
+              <rect x="202" y="82" width="80" height="74" rx="12" fill="#f4f6fa" stroke="#d5dce8"/>
+              <circle cx="221" cy="101" r="8" fill="#dbe5fb"/>
+              <path d="M218 101h6M221 98v6" stroke="#3f6bcc" stroke-width="1.5" stroke-linecap="round"/>
+              <path d="M236 98h30M236 106h22" stroke="#98a6bb" stroke-width="2" stroke-linecap="round"/>
+              <rect x="216" y="121" width="50" height="19" rx="6" fill="#e9eff9"/>
+              <path d="M225 130h32" stroke="#8fa2bd" stroke-width="1.5" stroke-linecap="round"/>
+              <circle cx="108" cy="162" r="9" fill="#264b7d"/>
+              <path d="M105 162h6M108 159v6" stroke="#f8f5ee" stroke-width="1.2" stroke-linecap="round"/>
+              <circle cx="132" cy="162" r="9" fill="#8a6744"/>
+              <path d="M129 162h6M132 159v6" stroke="#f8f5ee" stroke-width="1.2" stroke-linecap="round"/>
+              <circle cx="156" cy="162" r="9" fill="#4f7164"/>
+              <path d="M153 162h6M156 159v6" stroke="#f8f5ee" stroke-width="1.2" stroke-linecap="round"/>
+              <path d="M182 152c10-13 27-16 39-8" stroke="#2f6fed" stroke-width="2" stroke-linecap="round" stroke-dasharray="1 5"/>
+              <path d="m300 116 18-8-6 19-5-7-7-4Z" fill="#dfe8fb" stroke="#2f6fed" stroke-width="1.3" stroke-linejoin="round"/>
+              <path d="M301 135c11 0 18-3 24-8" stroke="#c9d5e8" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+          </div>
+          <h2 id="emptyTitle">把团队请进同一间工作间</h2>
+          <p id="emptyText">描述任务、设定预算，让角色们在同一个会话里协作。所有进展都会真实地出现在这里。</p>
+          <button class="btn primary empty-action" id="emptyAction" type="button">新建团队</button>
+        </div>
+
+        <div class="thread" id="thread" hidden>
+          <div class="message-list" id="messageList" role="list"></div>
+          <div class="activity-hint" id="activityHint" hidden>
+            <span class="hint-lock" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="15" height="15" fill="none"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M8.5 10V7.8a3.5 3.5 0 0 1 7 0V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+            </span>
+            <span>群组只展示公开消息与协作动态。角色的私密对话和产出文件不会出现在这里，请切换到对应角色频道查看与负责人的私聊或私有产出。</span>
+          </div>
+        </div>
+
+        <button class="jump-latest" id="jumpLatest" type="button" hidden>
+          <span class="jump-count" id="jumpLatestCount">1</span>
+          <span>条新动态</span>
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" aria-hidden="true"><path d="m6 10 6 6 6-6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>
+        </button>
+      </section>
+
+      <section class="pending-region" id="pendingRegion" aria-label="待审阅事项" hidden></section>
+
+      <footer class="composer-area" id="composerArea" hidden>
+        <div class="continue-bar" id="continueBar" hidden>
+          <div class="continue-copy">
+            <span class="continue-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="17" height="17" fill="none"><path d="M8 5.8v12.4L19 12 8 5.8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/></svg>
+            </span>
+            <span id="continueText">回复已发送。需要你确认后才会继续执行。</span>
+          </div>
+          <button class="btn secondary small" id="continueBtn" type="button">继续执行</button>
+        </div>
+
+        <form class="composer" id="composerForm" novalidate>
+          <div class="composer-top">
+            <span class="composer-channel" id="composerChannel">
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" aria-hidden="true"><path d="M5 8.5h14M5 12h14M5 15.5h9" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+              <span id="composerChannelText">群组频道</span>
+            </span>
+            <span class="composer-hint" id="composerHint">Enter 发送 · Shift+Enter 换行</span>
+          </div>
+          <div class="composer-box">
+            <textarea id="messageInput" rows="1" maxlength="8000" placeholder="写下你的消息…" aria-label="消息内容"></textarea>
+            <div class="composer-actions">
+              <span class="composer-status" id="sendState"></span>
+              <button class="btn subtle stop-btn" id="stopBtn" type="button" hidden>停止</button>
+              <button class="send-btn" id="sendBtn" type="submit">
+                <span class="send-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="17" height="17" fill="none"><path d="M4.5 11.2 19 5l-4.2 14.4-3.3-5.8-7-2.4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m11.5 13.6 3.7-3.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+                </span>
+                <span class="send-label">发送</span>
+              </button>
+            </div>
+          </div>
+        </form>
+      </footer>
+    </main>
+
+    <aside class="inspector" id="inspector" aria-label="团队详情">
+      <div class="inspector-head">
+        <h2>团队详情</h2>
+        <button class="icon-btn inspector-close" id="inspectorClose" type="button" aria-label="关闭团队详情">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+      <div class="inspector-body" id="inspectorBody">
+        <div class="inspector-placeholder">
+          <p>选择一个会话后，这里会显示团队角色、请求预算与产出文件。</p>
+        </div>
+      </div>
+    </aside>
+  </div>
+
+  <dialog class="modal new-session-modal" id="newSessionDialog" aria-labelledby="newSessionTitle" aria-describedby="newSessionDescription">
+    <div class="modal-head">
+      <div>
+        <h2 id="newSessionTitle">新建团队会话</h2>
+        <p id="newSessionDescription">选择一个团队模板，写下这次要一起完成的事。</p>
+      </div>
+      <button class="icon-btn" id="newSessionClose" type="button" aria-label="关闭新建团队会话">
+        <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+
+    <form id="newSessionForm" novalidate>
+      <div class="modal-body">
+        <div class="modal-loading" id="newSessionLoading">
+          <span class="spinner" aria-hidden="true"></span>
+          <span>正在读取团队配置…</span>
+        </div>
+
+        <div id="newSessionFields" hidden>
+          <section class="form-section">
+            <div class="section-title-row">
+              <h3>团队模板</h3>
+              <span class="section-note">来自当前配置</span>
+            </div>
+            <div class="profile-grid" id="profileCards" role="radiogroup" aria-label="团队模板"></div>
+            <p class="inline-empty" id="profileEmpty" hidden>暂无可用团队模板。</p>
+          </section>
+
+          <section class="form-section">
+            <label class="field-label" for="taskInput">任务描述 <span class="required-mark">必填</span></label>
+            <textarea class="field-textarea" id="taskInput" rows="4" maxlength="4000" placeholder="例如：梳理这个季度的用户反馈，完成问题归类、优先级建议和一份可执行的改进清单。" required></textarea>
+            <p class="field-help">写清目标、交付物与约束，团队会从这里开始。</p>
+          </section>
+
+          <section class="form-section">
+            <div class="section-title-row">
+              <h3>模型服务</h3>
+              <span class="section-note">以当前环境配置为准</span>
+            </div>
+            <div class="provider-grid" id="providerCards" role="radiogroup" aria-label="模型服务"></div>
+            <p class="inline-empty" id="providerEmpty" hidden>暂无可用的模型服务。</p>
+          </section>
+
+          <div class="form-columns">
+            <section class="form-section compact">
+              <label class="field-label" for="sessionTitle">会话标题 <span class="optional-mark">可选</span></label>
+              <input class="field-input" id="sessionTitle" type="text" maxlength="80" placeholder="未填写时使用任务开头">
+            </section>
+
+            <section class="form-section compact">
+              <label class="field-label" for="budgetInput">请求预算</label>
+              <div class="budget-stepper">
+                <button class="stepper-btn" type="button" id="budgetMinus" aria-label="减少请求预算">−</button>
+                <input class="budget-input" id="budgetInput" type="number" min="4" max="40" step="1" value="16" inputmode="numeric" aria-describedby="budgetHelp">
+                <span class="budget-unit">次</span>
+                <button class="stepper-btn" type="button" id="budgetPlus" aria-label="增加请求预算">+</button>
+              </div>
+              <p class="field-help" id="budgetHelp">4–40 次，默认 16 次。用于限制本次会话的模型请求总量。</p>
+            </section>
+          </div>
+
+          <div class="config-notice inline-notice" id="newSessionNotice" hidden></div>
+          <div class="form-error" id="newSessionError" role="alert" hidden></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <p class="cost-note" id="newSessionCostNote">开始任务会创建会话，并在模型可用时自动运行最多 3 步。</p>
+        <div class="modal-foot-actions">
+          <button class="btn ghost" id="newSessionCancel" type="button">取消</button>
+          <button class="btn primary" id="createSessionBtn" type="submit" disabled>开始任务</button>
+        </div>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog class="modal file-modal" id="fileDialog" aria-labelledby="fileDialogTitle">
+    <div class="modal-head file-modal-head">
+      <div class="file-title-wrap">
+        <h2 id="fileDialogTitle">文件预览</h2>
+        <p class="file-meta" id="fileMeta"></p>
+      </div>
+      <div class="file-head-actions">
+        <a class="btn subtle small" id="fileDownload" href="#" download>下载</a>
+        <button class="icon-btn" id="fileClose" type="button" aria-label="关闭文件预览">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="file-body">
+      <div class="file-loading" id="fileLoading" hidden><span class="spinner" aria-hidden="true"></span><span>正在读取文件…</span></div>
+      <p class="file-error" id="fileError" role="alert" hidden></p>
+      <p class="file-truncated" id="fileTruncated" hidden>文件较大，仅显示前 64 KiB。</p>
+      <pre class="file-content" id="fileContent" tabindex="0"></pre>
+    </div>
+  </dialog>
+
+  <div class="sr-only" id="liveRegion" aria-live="polite" aria-atomic="true"></div>
+  <noscript><div class="noscript">需要启用 JavaScript 才能使用团队工作台。</div></noscript>
+  <script src="/app.js" defer></script>
+</body>
+</html>

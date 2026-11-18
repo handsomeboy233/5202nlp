@@ -1,0 +1,940 @@
+"""Focused HTTP-level tests for the local chat wrapper (no network providers)."""
+
+from __future__ import annotations
+
+import json
+import os
+import shutil
+import subprocess
+import threading
+import time
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+import pytest
+
+from nlp_agents import team_web
+from nlp_agents.providers import ProviderError
+from nlp_agents.team import ScriptedTeamProvider
+
+
+def call(call_id: str, name: str, **arguments):
+    return {
+        "id": call_id,
+        "type": "function",
+        "function": {"name": name, "arguments": json.dumps(arguments)},
+    }
+
+
+def assistant(content=None, calls=None):
+    payload = {"role": "assistant", "content": content}
+    if calls:
+        payload["tool_calls"] = calls
+    return payload
+
+
+class FakeSandbox:
+    image = "fake:latest"
+
+    def __init__(self, workspace, calls):
+        self.workspace = workspace
+        self.calls = calls
+
+    def run(self, code):
+        self.calls.append(code)
+        return {
+            "image": self.image,
+            "exit_code": 0,
+            "stdout": "fake execution\n",
+            "stderr": "",
+            "timed_out": False,
+            "truncated": False,
+            "ok": True,
+        }
+
+
+class SandboxBook:
+    def __init__(self):
+        self.calls: list[str] = []
+
+    def factory(self, workspace):
+        return FakeSandbox(workspace, self.calls)
+
+
+class Factory:
+    def __init__(self, scripts=None):
+        self.scripts = scripts or {}
+        self.calls: list[str] = []
+        self.lock = threading.Lock()
+
+    def __call__(self, agent_id, state, budget):
+        with self.lock:
+            self.calls.append(agent_id)
+        return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
+class BlockingFactory(Factory):
+    def __init__(self, scripts, block_agent="lead"):
+        super().__init__(scripts)
+        self.block_agent = block_agent
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def __call__(self, agent_id, state, budget):
+        with self.lock:
+            self.calls.append(agent_id)
+        return BlockingProvider(
+            agent_id,
+            self.scripts.get(agent_id, []),
+            state,
+            self,
+            block=agent_id == self.block_agent,
+        )
+
+
+class BlockingProvider:
+    def __init__(self, agent_id, responses, state, factory, *, block):
+        self.agent_id = agent_id
+        self.responses = responses
+        self.state = state
+        self.factory = factory
+        self.block = block
+        self.state.setdefault("position", 0)
+
+    def respond(self, messages, tools):
+        position = self.state["position"]
+        if self.block and position == 0:
+            self.factory.entered.set()
+            assert self.factory.release.wait(5)
+        self.state["position"] = position + 1
+        return self.responses[position]
+
+
+class FailingFactory:
+    def __init__(self, secret):
+        self.secret = secret
+        self.calls = 0
+
+    def __call__(self, agent_id, state, budget):
+        self.calls += 1
+        return FailingProvider(self.secret)
+
+
+class FailingProvider:
+    def __init__(self, secret):
+        self.secret = secret
+
+    def respond(self, messages, tools):
+        raise ProviderError(f"provider failed with {self.secret} and Bearer abcdefghij")
+
+
+class Client:
+    def __init__(self, server, sessions_root: Path):
+        self.server = server
+        self.sessions_root = sessions_root
+        self.base = f"http://127.0.0.1:{server.server_port}"
+
+    def raw(self, method, path, body: bytes | None = None, headers=None):
+        request_headers = dict(headers or {})
+        request = Request(
+            self.base + path,
+            data=body,
+            headers=request_headers,
+            method=method,
+        )
+        try:
+            with urlopen(request, timeout=8) as response:
+                return response.status, dict(response.headers), response.read()
+        except HTTPError as exc:
+            return exc.code, dict(exc.headers), exc.read()
+
+    def request(self, method, path, body=None, headers=None):
+        raw_body = None
+        request_headers = dict(headers or {})
+        if body is not None:
+            raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
+            request_headers.setdefault("Content-Type", "application/json")
+        status, response_headers, raw = self.raw(
+            method, path, raw_body, request_headers
+        )
+        payload = json.loads(raw.decode("utf-8")) if raw else None
+        return status, response_headers, payload
+
+    def wait_job(self, session_id: str, timeout: float = 8.0):
+        deadline = time.monotonic() + timeout
+        last = None
+        while time.monotonic() < deadline:
+            status, _, last = self.request(
+                "GET", f"/api/sessions/{session_id}?channel=group"
+            )
+            assert status == 200
+            if last["job"]["status"] != "running":
+                return last
+            time.sleep(0.02)
+        raise AssertionError(f"job did not finish: {last}")
+
+
+@pytest.fixture
+def server_factory(tmp_path, scenario_root):
+    started = []
+
+    def make(
+        *,
+        scripts=None,
+        factory=None,
+        allow_live=True,
+        sessions_root=None,
+        sandbox_factory=None,
+        web_ui_dir=None,
+        private_config=None,
+    ):
+        root = Path(sessions_root) if sessions_root is not None else tmp_path / "web-chat"
+        provider_factory = factory if factory is not None else Factory(scripts)
+        server = team_web.make_server(
+            scenario_root,
+            root,
+            host="127.0.0.1",
+            port=0,
+            allow_live=allow_live,
+            private_config=private_config,
+            provider_factory=provider_factory,
+            sandbox_factory=sandbox_factory,
+            web_ui_dir=web_ui_dir,
+        )
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        client = Client(server, root)
+        started.append((server, thread))
+        return client, provider_factory
+
+    yield make
+    for server, thread in started:
+        server.shutdown()
+        server.server_close()
+        thread.join(timeout=3)
+
+
+def create_session(client, **overrides):
+    body = {
+        "profile": "scenario_1_software_engineering",
+        "provider": "deepseek",
+        "title": "Freeform test",
+        "task": "Build a small local planning note.",
+        "max_requests": 16,
+    }
+    body.update(overrides)
+    status, _, payload = client.request("POST", "/api/sessions", body)
+    assert status == 200, payload
+    return payload
+
+
+def test_config_create_freeform_and_zero_provider_calls(server_factory):
+    client, factory = server_factory(allow_live=False)
+
+    status, _, config = client.request("GET", "/api/config")
+    assert status == 200
+    assert config["allow_live"] is False
+    assert config["max_batch_steps"] == 3
+    assert [item["id"] for item in config["providers"]] == ["deepseek", "school"]
+    assert config["profiles"][0]["roles"][0]["agent_id"] == "lead"
+
+    task = (
+        "Invent a freeform fixture task with no course answer.\n"
+        "Include this tiny example:\n```python\nprint('fixture')\n```"
+    )
+    snapshot = create_session(client, task=task, max_requests=7)
+    assert snapshot["id"] and len(snapshot["id"]) == 32
+    assert snapshot["channel"] == "group"
+    assert snapshot["job"]["status"] == "idle"
+    assert snapshot["summary"]["tasks"]["1"]["status"] == "running"
+    assert snapshot["summary"]["budget"]["max_requests"] == 7
+    assert snapshot["summary"]["budget"]["requests_used"] == 0
+    assert [role["agent_id"] for role in snapshot["roles"]] == ["lead", "dev", "qa", "release"]
+    assert factory.calls == []
+
+    state = json.loads((client.sessions_root / snapshot["id"] / "session.json").read_text())
+    assert state["scenario"]["tasks"][0]["text"] == task
+    assert state["scenario"]["tasks"][1]["text"]
+    assert state["scenario"]["roles"][0]["prompt"].startswith("Synthetic role prompt")
+    assert state["tasks"]["1"]["delivered"] is False
+    assert state["event_log"][0]["type"] == "task_started"
+
+
+def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_factory):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("f1", "finish_task", summary="First delivery.")]),
+            assistant(calls=[call("f2", "finish_task", summary="Revised delivery.")]),
+        ]
+    }
+    client, factory = server_factory(scripts=scripts)
+    snapshot = create_session(client)
+    session_id = snapshot["id"]
+
+    status, _, _ = client.request(
+        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
+    )
+    assert status == 200
+    done = client.wait_job(session_id)
+    assert done["summary"]["tasks"]["1"]["delivered"] is True
+    assert done["summary"]["budget"]["requests_used"] == 1
+
+    status, _, reopened = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "group", "text": "Please revise the delivered note."},
+    )
+    assert status == 200, reopened
+    assert reopened["summary"]["tasks"]["1"]["delivered"] is False
+    assert reopened["summary"]["tasks"]["1"]["verdict"] == "unreviewed"
+    assert reopened["summary"]["queue_length"] == 1
+    assert reopened["summary"]["budget"]["requests_used"] == 1
+    assert any(event["type"] == "session_revision" for event in _state(client, session_id)["event_log"])
+
+    archives = sorted((client.sessions_root / session_id / "archive").iterdir())
+    assert len(archives) == 1
+    archived = json.loads(archives[0].read_text())
+    assert archived["tasks"]["1"]["delivered"] is True
+    assert archived["budget"]["requests_used"] == 1
+
+    status, _, _ = client.request(
+        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
+    )
+    assert status == 200
+    revised = client.wait_job(session_id)
+    assert revised["summary"]["tasks"]["1"]["delivered"] is True
+    assert revised["summary"]["tasks"]["1"]["human_acceptance"] == "unverified"
+    assert revised["summary"]["tasks"]["1"]["verdict"] == "unreviewed"
+    assert revised["summary"]["budget"]["requests_used"] == 2
+    assert len(factory.calls) == 2
+
+
+def _state(client, session_id):
+    return json.loads((client.sessions_root / session_id / "session.json").read_text())
+
+
+def test_async_job_reentry_polling_and_step_limit(server_factory):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[call("d1", "delegate_task", recipient="dev", task="small task")]
+            )
+        ],
+        "dev": [assistant(content="finished")],
+    }
+    factory = BlockingFactory(scripts)
+    client, _ = server_factory(factory=factory)
+    snapshot = create_session(client)
+    session_id = snapshot["id"]
+
+    status, _, started = client.request(
+        "POST", f"/api/sessions/{session_id}/run", {"steps": 2}
+    )
+    assert status == 200
+    assert started["job"]["status"] == "running"
+    assert factory.entered.wait(5)
+
+    polled = client.request("GET", f"/api/sessions/{session_id}?channel=group")[2]
+    assert polled["busy"] is True
+    assert len(factory.calls) == 1
+
+    status, _, busy = client.request(
+        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
+    )
+    assert status == 409
+    assert busy["error"]["code"] == "job_busy"
+
+    status, _, busy = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "group", "text": "should wait"},
+    )
+    assert status == 409
+    assert busy["error"]["code"] == "job_busy"
+
+    factory.release.set()
+    finished = client.wait_job(session_id)
+    assert finished["job"]["status"] == "done"
+    assert finished["job"]["steps_completed"] == 2
+    assert len(factory.calls) == 2
+
+
+def test_channel_privacy_and_pending_only_on_matching_role(server_factory):
+    scripts = {
+        "lead": [
+            assistant(
+                content="SECRET-LEAD-ANALYSIS",
+                calls=[
+                    call("g1", "send_message", recipient="group", content="PUBLIC-NOTE"),
+                    call("p1", "send_message", recipient="dev", content="DEV-PRIVATE-NOTE"),
+                    call("h1", "ask_human", question="SECRET-QUESTION"),
+                ],
+            )
+        ]
+    }
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    paused = client.wait_job(session_id)
+    assert paused["job"]["status"] == "paused"
+
+    group = client.request("GET", f"/api/sessions/{session_id}?channel=group")[2]
+    group_text = json.dumps(group, ensure_ascii=False)
+    assert "PUBLIC-NOTE" in group_text
+    assert "SECRET-LEAD-ANALYSIS" not in group_text
+    assert "DEV-PRIVATE-NOTE" not in group_text
+    assert "SECRET-QUESTION" not in group_text
+    assert group["pending"] is None
+    assert group["summary"]["pending_human"] is None
+    assert group["files"] == []
+    assert all(set(item) == {"id", "agent_id", "type", "status", "timestamp"} for item in group["activity"])
+
+    lead = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]
+    assert "SECRET-LEAD-ANALYSIS" in json.dumps(lead, ensure_ascii=False)
+    assert lead["pending"]["kind"] == "question"
+    assert lead["pending"]["question"] == "SECRET-QUESTION"
+
+    dev = client.request("GET", f"/api/sessions/{session_id}?channel=dev")[2]
+    dev_text = json.dumps(dev, ensure_ascii=False)
+    assert "DEV-PRIVATE-NOTE" in dev_text
+    assert "SECRET-LEAD-ANALYSIS" not in dev_text
+    assert dev["pending"] is None
+
+    qa = client.request("GET", f"/api/sessions/{session_id}?channel=qa")[2]
+    qa_text = json.dumps(qa, ensure_ascii=False)
+    assert "PUBLIC-NOTE" in qa_text
+    assert "SECRET-LEAD-ANALYSIS" not in qa_text
+    assert "DEV-PRIVATE-NOTE" not in qa_text
+
+
+def test_question_reply_is_exactly_once(server_factory):
+    scripts = {
+        "lead": [assistant(calls=[call("h1", "ask_human", question="Clarify please?")])]
+    }
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+    pending = client.request(
+        "GET", f"/api/sessions/{session_id}?channel=lead"
+    )[2]["pending"]
+    assert pending["kind"] == "question"
+
+    status, _, answered = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/reply",
+        {"request_id": pending["request_id"], "text": "Use the smaller scope."},
+    )
+    assert status == 200
+    assert answered["pending"] is None
+    state = _state(client, session_id)
+    assert state["answered_request_ids"] == [pending["request_id"]]
+    assert sum(event["type"] == "human_reply" for event in state["event_log"]) == 1
+
+    status, _, duplicate = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/reply",
+        {"request_id": pending["request_id"], "text": "again"},
+    )
+    assert status == 409
+    assert duplicate["error"]["code"] == "already_answered"
+
+
+def test_approval_preview_gate_exactly_once_and_sandbox_execution(server_factory, tmp_path):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[call("x1", "execute_python", code="print('APPROVED-CODE')")]
+            )
+        ]
+    }
+    book = SandboxBook()
+    root = tmp_path / "shared-web-chat"
+    live, _ = server_factory(
+        scripts=scripts, allow_live=True, sessions_root=root, sandbox_factory=book.factory
+    )
+    session_id = create_session(live)["id"]
+    assert live.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    paused = live.wait_job(session_id)
+    assert paused["job"]["status"] == "paused"
+
+    lead = live.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]
+    pending = lead["pending"]
+    assert pending["kind"] == "approval"
+    assert pending["preview"]["tool"] == "execute_python"
+    assert "APPROVED-CODE" in pending["preview"]["code"]
+
+    offline, _ = server_factory(
+        scripts=scripts, allow_live=False, sessions_root=root, sandbox_factory=book.factory
+    )
+    status, _, denied = offline.request(
+        "POST",
+        f"/api/sessions/{session_id}/reply",
+        {"request_id": pending["request_id"], "text": "", "decision": "approve"},
+    )
+    assert status == 409
+    assert denied["error"]["code"] == "live_not_allowed"
+    assert book.calls == []
+
+    status, _, approved = live.request(
+        "POST",
+        f"/api/sessions/{session_id}/reply",
+        {"request_id": pending["request_id"], "text": "", "decision": "approve"},
+    )
+    assert status == 200
+    assert approved["pending"] is None
+    assert book.calls == ["print('APPROVED-CODE')"]
+    state = _state(live, session_id)
+    assert sum(event["type"] == "tool_approval" for event in state["event_log"]) == 1
+
+    status, _, duplicate = live.request(
+        "POST",
+        f"/api/sessions/{session_id}/reply",
+        {"request_id": pending["request_id"], "text": "", "decision": "approve"},
+    )
+    assert status == 409
+    assert duplicate["error"]["code"] == "already_answered"
+    assert book.calls == ["print('APPROVED-CODE')"]
+
+
+def test_file_bounds_symlinks_origin_host_and_private_config(server_factory):
+    secret = "sk-VERYSECRET123456"
+    client, _ = server_factory(allow_live=False, private_config={"DEEPSEEK_API_KEY": secret})
+    session_id = create_session(client)["id"]
+    state = _state(client, session_id)
+    lead_dir = client.sessions_root / session_id / state["workspace_root"] / "lead"
+    lead_dir.mkdir(parents=True, exist_ok=True)
+    (lead_dir / "note.md").write_text("SAFE-FILE-CONTENT", encoding="utf-8")
+    (lead_dir / "secret.md").write_text("PRIVATE-CONTENT", encoding="utf-8")
+    (lead_dir / "big.py").write_text("x" * (64 * 1024 + 10), encoding="utf-8")
+    (lead_dir / "hidden.md").write_text("hidden", encoding="utf-8")
+    (lead_dir / "link.md").symlink_to(lead_dir / "secret.md")
+
+    query = urlencode({"agent_id": "lead", "path": "note.md"})
+    status, _, file_payload = client.request(
+        "GET", f"/api/sessions/{session_id}/file?{query}"
+    )
+    assert status == 200
+    assert file_payload["content"] == "SAFE-FILE-CONTENT"
+    assert file_payload["truncated"] is False
+
+    query = urlencode({"agent_id": "lead", "path": "big.py"})
+    status, _, big = client.request("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert big["truncated"] is True
+    assert len(big["content"].encode("utf-8")) <= 64 * 1024
+
+    query = urlencode({"agent_id": "lead", "path": "note.md", "download": "1"})
+    status, headers, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert raw == b"SAFE-FILE-CONTENT"
+    lowered = {key.lower(): value for key, value in headers.items()}
+    assert lowered["content-type"].startswith("text/plain")
+    assert lowered["content-disposition"].startswith("attachment;")
+
+    traversal = urlencode({"agent_id": "lead", "path": "../secret.md"})
+    assert client.request("GET", f"/api/sessions/{session_id}/file?{traversal}")[0] == 400
+    hidden = urlencode({"agent_id": "lead", "path": ".hidden.md"})
+    assert client.request("GET", f"/api/sessions/{session_id}/file?{hidden}")[0] == 400
+    symlink = urlencode({"agent_id": "lead", "path": "link.md"})
+    assert client.request("GET", f"/api/sessions/{session_id}/file?{symlink}")[0] == 400
+    wrong_agent = urlencode({"agent_id": "qa", "path": "note.md"})
+    assert client.request("GET", f"/api/sessions/{session_id}/file?{wrong_agent}")[0] == 404
+
+    status, _, payload = client.request("GET", "/api/config")
+    assert status == 200
+    assert secret not in json.dumps(payload)
+
+    status, _, rejected = client.request(
+        "POST",
+        "/api/sessions",
+        {"profile": "scenario_1_software_engineering", "provider": "deepseek", "task": "x"},
+        headers={"Origin": "https://evil.example"},
+    )
+    assert status == 403
+    assert rejected["error"]["code"] == "invalid_origin"
+
+    status, _, rejected = client.request(
+        "GET", "/api/config", headers={"Host": "evil.example"}
+    )
+    assert status == 403
+    assert rejected["error"]["code"] == "invalid_host"
+
+    status = client.raw(
+        "POST",
+        "/api/sessions",
+        b"{not-json",
+        {"Content-Type": "application/json"},
+    )[0]
+    assert status == 400
+
+
+def test_provider_failure_does_not_echo_secret(server_factory):
+    secret = "sk-VERYSECRET123456"
+    failing = FailingFactory(secret)
+    client, _ = server_factory(
+        factory=failing,
+        allow_live=True,
+        private_config={"DEEPSEEK_API_KEY": secret},
+    )
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    failed = client.wait_job(session_id)
+    assert failed["job"]["status"] == "error"
+    assert failed["job"]["error"]["message"]
+    status, _, raw = client.raw("GET", f"/api/sessions/{session_id}")
+    assert status == 200
+    text = raw.decode("utf-8")
+    assert secret not in text
+    assert "Bearer abcdefghij" not in text
+
+
+def test_static_routes_only_known_files(server_factory, tmp_path):
+    web_ui = tmp_path / "web_ui"
+    web_ui.mkdir()
+    (web_ui / "index.html").write_text("<h1>团队工作台</h1>", encoding="utf-8")
+    (web_ui / "app.js").write_text("console.log('ok')", encoding="utf-8")
+    (web_ui / "styles.css").write_text("body{color:#222}", encoding="utf-8")
+    (web_ui / "private.txt").write_text("must not serve", encoding="utf-8")
+    client, _ = server_factory(web_ui_dir=web_ui)
+
+    status, headers, raw = client.raw("GET", "/")
+    assert status == 200
+    assert "团队工作台".encode() in raw
+    assert headers["Content-Type"].startswith("text/html")
+
+    status, headers, raw = client.raw("GET", "/app.js")
+    assert status == 200
+    assert raw == b"console.log('ok')"
+    assert headers["Content-Type"].startswith("text/javascript")
+
+    status, headers, raw = client.raw("GET", "/styles.css")
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/css")
+
+    assert client.raw("GET", "/private.txt")[0] == 404
+    assert client.raw("GET", "/../session.json")[0] == 404
+
+
+def test_fenced_multiline_task_survives_create_and_reload_exactly(server_factory, tmp_path):
+    task = (
+        "\n  Keep these exact bytes:\n"
+        "```python\nprint('fenced task')\n```\n"
+        "  trailing whitespace  \n"
+    )
+    root = tmp_path / "reload-web-chat"
+    client, _ = server_factory(allow_live=False, sessions_root=root)
+    snapshot = create_session(client, task=task)
+    session_id = snapshot["id"]
+
+    state = _state(client, session_id)
+    assert state["scenario"]["tasks"][0]["text"] == task
+    assert state["config"]["requested_output_tokens"] == 2048
+    assert state["config"]["timeout"] == 30
+    assert state["config"]["max_history_messages"] == 128
+
+    reloaded, _ = server_factory(allow_live=False, sessions_root=root)
+    status, _, again = reloaded.request(
+        "GET", f"/api/sessions/{session_id}?channel=group"
+    )
+    assert status == 200
+    assert _state(reloaded, session_id)["scenario"]["tasks"][0]["text"] == task
+    assert again["id"] == session_id
+
+
+def test_group_idle_followup_targets_canonical_leader_not_dev(server_factory):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("f1", "finish_task", summary="First group delivery.")]),
+            assistant(calls=[call("f2", "finish_task", summary="Second group delivery.")]),
+        ]
+    }
+    client, factory = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+
+    status, _, _ = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "group", "text": "Please revise for the group."},
+    )
+    assert status == 200
+    state = _state(client, session_id)
+    assert state["queue"][0]["recipient"] == "lead"
+    assert state["event_log"][-1]["type"] == "ui_chat_turn"
+    assert state["event_log"][-1]["channel"] == "group"
+
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+    assert factory.calls == ["lead", "lead"]
+    assert "dev" not in factory.calls
+
+
+def test_active_item_projection_never_exposes_private_work_text(server_factory):
+    marker = "PRIVATE-DELEGATION-MARKER"
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call(
+                        "d1",
+                        "delegate_task",
+                        recipient="dev",
+                        task=f"{marker} inspect this private item",
+                    )
+                ]
+            )
+        ],
+        "dev": [assistant(calls=[call("h1", "ask_human", question="Clarify?")])],
+    }
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 2})[0] == 200
+    client.wait_job(session_id)
+
+    group = client.request("GET", f"/api/sessions/{session_id}?channel=group")[2]
+    assert marker not in json.dumps(group, ensure_ascii=False)
+    active = group["summary"]["active_item"]
+    assert set(active) == {"recipient", "sender", "kind", "depth", "chain", "task_id"}
+    assert "continuation_summary" not in active
+
+    qa = client.request("GET", f"/api/sessions/{session_id}?channel=qa")[2]
+    assert marker not in json.dumps(qa, ensure_ascii=False)
+    dev = client.request("GET", f"/api/sessions/{session_id}?channel=dev")[2]
+    assert marker in json.dumps(dev, ensure_ascii=False)
+
+
+def test_private_root_finish_is_scoped_to_private_role_and_preserves_public_history(
+    server_factory,
+):
+    public_marker = "FIRST-GROUP-COMPLETION"
+    private_marker = "PRIVATE-DEV-COMPLETION"
+    scripts = {
+        "lead": [assistant(calls=[call("f1", "finish_task", summary=public_marker)])],
+        "dev": [assistant(calls=[call("f2", "finish_task", summary=private_marker)])],
+    }
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+
+    status, _, _ = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "dev", "text": "Private revision request."},
+    )
+    assert status == 200
+    state = _state(client, session_id)
+    turn_events = [event for event in state["event_log"] if event["type"] == "ui_chat_turn"]
+    assert len(turn_events) == 1
+    assert turn_events[0]["channel"] == "dev"
+    assert turn_events[0]["private"] is True
+    assert not ({"content", "task", "question", "summary"} & set(turn_events[0]))
+
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+
+    group = client.request("GET", f"/api/sessions/{session_id}?channel=group")[2]
+    group_text = json.dumps(group, ensure_ascii=False)
+    assert public_marker in group_text
+    assert private_marker not in group_text
+    assert group["summary"]["tasks"]["1"]["summary"] is None
+
+    for channel in ("lead", "qa"):
+        wrong = client.request("GET", f"/api/sessions/{session_id}?channel={channel}")[2]
+        wrong_text = json.dumps(wrong, ensure_ascii=False)
+        assert private_marker not in wrong_text
+        assert wrong["summary"]["tasks"]["1"]["summary"] is None
+
+    dev = client.request("GET", f"/api/sessions/{session_id}?channel=dev")[2]
+    assert private_marker in json.dumps(dev, ensure_ascii=False)
+    assert dev["summary"]["tasks"]["1"]["summary"] == private_marker
+    assert dev["summary"]["budget"]["requests_used"] == 2
+
+    archives = sorted((client.sessions_root / session_id / "archive").iterdir())
+    assert len(archives) == 1
+    archived = json.loads(archives[0].read_text())
+    assert archived["tasks"]["1"]["delivered"] is True
+    assert archived["tasks"]["1"]["summary"] == public_marker
+    assert archived["acceptance"]["1"]["verdict"] == "unreviewed"
+
+
+def test_private_followup_while_active_does_not_record_a_new_root_turn(server_factory):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("m1", "send_message", recipient="group", content="working")])
+        ]
+    }
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+    state = _state(client, session_id)
+    assert state["active_item"] is not None
+
+    status, _, _ = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "dev", "text": "Instruction while work is active."},
+    )
+    assert status == 200
+    state = _state(client, session_id)
+    assert [event for event in state["event_log"] if event["type"] == "ui_chat_turn"] == []
+    assert state["queue"] == []
+
+
+class _RenderedText(HTMLParser):
+    """Collect visible message text and two header values from a DOM dump."""
+
+    _VOID = frozenset(
+        {
+            "area",
+            "base",
+            "br",
+            "col",
+            "embed",
+            "hr",
+            "img",
+            "input",
+            "link",
+            "meta",
+            "param",
+            "source",
+            "track",
+            "wbr",
+        }
+    )
+    _TARGET_IDS = frozenset({"budgetUsed", "topbarStatus"})
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self._stack: list[tuple[str, str | None, bool]] = []
+        self.rich_plain: list[str] = []
+        self.by_id: dict[str, list[str]] = {key: [] for key in self._TARGET_IDS}
+
+    def handle_starttag(self, tag, attrs):
+        if tag in self._VOID:
+            return
+        values = dict(attrs)
+        self._stack.append(
+            (
+                tag,
+                values.get("id"),
+                "rich-plain" in (values.get("class") or "").split(),
+            )
+        )
+
+    def handle_startendtag(self, tag, attrs):
+        # Self-closing elements cannot carry rendered message text.
+        return
+
+    def handle_endtag(self, tag):
+        for index in range(len(self._stack) - 1, -1, -1):
+            if self._stack[index][0] == tag:
+                del self._stack[index:]
+                return
+
+    def handle_data(self, data):
+        if any(frame[2] for frame in self._stack):
+            self.rich_plain.append(data)
+        for element_id in self._TARGET_IDS:
+            if any(frame[1] == element_id for frame in self._stack):
+                self.by_id[element_id].append(data)
+
+
+@pytest.mark.ui
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in headless Chromium render; set NLP_UI_TESTS=1 with chromium installed",
+)
+def test_headless_lead_render_shows_each_reply_once_without_billing(
+    server_factory, tmp_path
+):
+    scripts = {
+        "lead": [
+            assistant(content="UNIQUE-UI-REPLY-ONE"),
+            assistant(content="UNIQUE-UI-REPLY-TWO"),
+        ]
+    }
+    client, factory = server_factory(scripts=scripts, allow_live=True)
+    session_id = create_session(client, max_requests=4)["id"]
+
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+
+    status, _, sent = client.request(
+        "POST",
+        f"/api/sessions/{session_id}/message",
+        {"recipient": "lead", "text": "Please add one more private note."},
+    )
+    assert status == 200, sent
+
+    assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+    assert factory.calls == ["lead", "lead"]
+
+    chromium = shutil.which("chromium")
+    assert chromium is not None
+    profile = tmp_path / "chromium-profile"
+    profile.mkdir()
+    command = [
+        chromium,
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-gpu",
+        "--disable-dev-shm-usage",
+        "--disable-background-networking",
+        "--no-first-run",
+        "--host-resolver-rules=MAP * 0.0.0.0",
+        f"--user-data-dir={profile}",
+        "--virtual-time-budget=2500",
+        "--dump-dom",
+        f"{client.base}/?session={session_id}&channel=lead",
+    ]
+    try:
+        rendered = subprocess.run(
+            command,
+            capture_output=True,
+            text=True,
+            timeout=30,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        pytest.fail(f"headless Chromium timed out after {exc.timeout}s")
+    assert rendered.returncode == 0, (
+        f"headless Chromium failed with exit code {rendered.returncode}: "
+        f"{rendered.stderr[-800:]}"
+    )
+
+    dom = rendered.stdout
+    assert dom.strip(), "headless Chromium returned an empty DOM"
+    probe = _RenderedText()
+    probe.feed(dom)
+    probe.close()
+
+    rich_text = "".join(probe.rich_plain)
+    for marker in ("UNIQUE-UI-REPLY-ONE", "UNIQUE-UI-REPLY-TWO"):
+        count = rich_text.count(marker)
+        assert count == 1, (
+            f"{marker} appeared {count} times in rendered message text; "
+            f"DOM excerpt: {dom[:600]}"
+        )
+
+    budget = "".join(probe.by_id["budgetUsed"]).strip()
+    header = "".join(probe.by_id["topbarStatus"]).strip()
+    assert budget == "2/4", f"budget chip rendered {budget!r}; DOM excerpt: {dom[:600]}"
+    assert header not in {"已完成", "已验收"}, (
+        f"header rendered a terminal status {header!r}; DOM excerpt: {dom[:600]}"
+    )
+    assert "等待新消息" in header, (
+        f"header did not offer waiting for a new message: {header!r}; "
+        f"DOM excerpt: {dom[:600]}"
+    )
+
+    after = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]
+    assert after["summary"]["budget"]["requests_used"] == 2
+    assert len(factory.calls) == 2

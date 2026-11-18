@@ -40,3 +40,7 @@ CLI 提供离线 demo/replay 以及允许的 live 适配器 DeepSeek、HKGAI（�
 Git 服务在 session 服务目录维护独立 bare 仓库，位于所有 Docker mount 之外；用 plumbing 生成受控 commit，不执行 agent 内容中的 hooks/配置。push 固定一个已配置 GitHub remote 和分支，审批冻结 commit/remote/branch，只允许推送已记录的不可变 commit，不支持 force/delete/任意 refspec。Git服务已在隔离分支完成真实单文件推送，远端commit/tree/blob与冻结预览一致（见[传输验收](evidence/git_transport_check.md)）；此次是协调者批准helper调用同一服务，并非新一轮模型驱动全链路演示。主仓库同步是单独步骤。见 [git_service.py](../src/nlp_agents/git_service.py)。
 
 课程明确接受简单 CLI，因此无需额外 UI。整体限制是：离线/scripted/mock 测试证明的是 harness、隔离与持久化管线，不证明通用模型质量、安全性、自主协作效果或官方成绩；六任务真实多角色行为已有辅助集成记录；小型记忆对照两条件均3/3，尚未证明收益（见performance_report.md）。需求与命令见 [midtest_requirements.md](midtest_requirements.md)。
+
+## 本地网页入口（2026-11-18）
+
+按用户要求新增nlp-chat，team_web.py以标准库HTTP/后台线程包装同一TeamRuntime，见[使用说明](chat_ui.md)。网页仅管理独立runs/web-chat会话；每次显式运行最多3步、同会话互斥、轮询与刷新不调用模型。原文任务包括代码围栏写入自有快照，教师角色prompt不改。群组/私聊按事件与UI轮次投影；工作项只公开元数据，私聊完成摘要不串入其他频道。修订先归档，累计预算保留。凭据只由宿主私有配置读取，监听loopback、经SSH转发。HTML/CSS/JS随包提供，无新增依赖/CDN；文件按文本预览、HTML作附件下载。此入口不改变课程验收口径或此前稳定性/记忆收益结论。

@@ -1,5 +1,7 @@
 # NLP Agent Platform
 
+[网页对话工作台](docs/chat_ui.md)已提供：[桌面预览](docs/evidence/chat-ui-desktop.png) · [手机预览](docs/evidence/chat-ui-mobile.png)。支持新建团队、群聊/私聊、运行控制、澄清与审批、文件预览下载及预算查看。通过SSH使用kail时，在自己电脑运行 `ssh -N -L 7860:127.0.0.1:7860 kail`，再打开 http://127.0.0.1:7860 。
+
 课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)和[半导体HTML演示](deliverables/fund/semiconductor-outlook/README.md)已通过辅助技术/编辑验收（6/6），这是迭代开发后的集成验收，不是官方成绩或无人工介入成功率。课程必交的[系统架构说明](docs/architecture.md)、[性能报告](docs/performance_report.md)及[展示提纲](docs/presentation_outline.md)已补齐；[记忆对照](docs/evidence/memory_probe.md)未观察到收益，结果如实保留。
 
 稳定性复验更新（2026-11-18）：[冻结新任务对照](docs/evidence/frozen_rehearsal.md)两组均在子Agent普通文本交接处停住，预定四个实例0/4获验收，不能用上述成果验收代替新任务成功率。已修复该调度缺陷，默认227项测试通过；工程恢复验证与原失败分开记录，新会话虽生成草稿但耗尽14次预算，仍未验收；下一步优先减少重复确认与无效工具回合。用户确认按一人项目整理真实提交历史。

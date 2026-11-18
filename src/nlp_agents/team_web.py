@@ -1,0 +1,1631 @@
+"""Local, standard-library web chat API for the persisted four-role runtime.
+
+This module intentionally stays outside ``team.py``: it wraps the existing
+``TeamRuntime`` with an app-owned session directory (custom scenario snapshot,
+JSON state, revision archives) and a small loopback-only HTTP server.  Model
+providers are only constructed when an explicit run/reply needs one.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import os
+import re
+import shutil
+import threading
+import uuid
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path, PurePosixPath
+from urllib.parse import parse_qs, urlsplit
+
+from nlp_agents.providers import ProviderError
+from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
+from nlp_agents.team import (
+    DEFAULT_MAX_STEPS,
+    ProviderFactory,
+    TeamError,
+    TeamRuntime,
+)
+from nlp_agents.team_cli import make_provider_factory
+from nlp_agents.workspace import WorkspaceError
+
+APP_NAME = "团队工作台 / NLP Studio"
+DEFAULT_HOST = "127.0.0.1"
+DEFAULT_PORT = 7860
+DEFAULT_MAX_REQUESTS = 16
+MIN_MAX_REQUESTS = 4
+MAX_MAX_REQUESTS = 40
+MAX_BATCH_STEPS = 3
+MAX_BODY_BYTES = 64 * 1024
+MAX_FILE_BYTES = 64 * 1024
+MAX_TITLE_CHARS = 120
+MAX_TASK_CHARS = 32_000
+MAX_MESSAGE_CHARS = 16_000
+MAX_STATIC_BYTES = 4 * 1024 * 1024
+SESSION_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+PROVIDER_IDS = ("deepseek", "school")
+PROVIDER_LABELS = {"deepseek": "DeepSeek", "school": "HKGAI 学校网关"}
+PUBLIC_FILE_SUFFIXES = frozenset({".md", ".txt", ".py", ".html"})
+PRIVATE_CONFIG_KEYS = (
+    "DEEPSEEK_API_KEY",
+    "DEEPSEEK_MODEL",
+    "SCHOOL_API_KEY",
+    "SCHOOL_API_BASE_URL",
+    "SCHOOL_MODEL",
+    "SCHOOL_AUTH_MODE",
+)
+PUBLIC_MESSAGE_TYPES = frozenset(
+    {"task_started", "group_message", "finish_task", "session_revision"}
+)
+_SECRET_PATTERN = re.compile(
+    r"(?:sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._~+/-]{8,})",
+    re.IGNORECASE,
+)
+_ENV_LOCK = threading.Lock()
+
+
+class APIError(Exception):
+    """An HTTP/API failure with a stable code and a user-safe message."""
+
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status = int(status)
+        self.code = code
+        self.message = message
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _positive_int(value: object, name: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise APIError(400, f"invalid_{name}", f"{name} 必须是整数")
+    return value
+
+
+def _one_line(value: object, limit: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    text = " ".join(value.split())
+    return text[:limit].strip()
+
+
+def _json_safe(value: object) -> bool:
+    try:
+        json.dumps(value, ensure_ascii=False, allow_nan=False)
+    except (TypeError, ValueError):
+        return False
+    return True
+
+
+def _atomic_write(path: Path, data: bytes) -> None:
+    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(data)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+    finally:
+        try:
+            if temporary.exists():
+                temporary.unlink()
+        except OSError:
+            pass
+
+
+def _load_private_config(source: object) -> dict[str, str]:
+    """Read only the allowlisted private file keys, never echoing values."""
+    if source is None:
+        return {}
+    if isinstance(source, dict):
+        raw: object = source
+    else:
+        path = Path(str(source)).expanduser()
+        if path.is_symlink():
+            raise ValueError("Private config must not be a symbolic link")
+        try:
+            raw_bytes = path.read_bytes()
+        except OSError as exc:
+            raise ValueError("Private config could not be read") from exc
+        if len(raw_bytes) > MAX_BODY_BYTES:
+            raise ValueError("Private config is too large")
+        try:
+            raw = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Private config is not valid JSON") from exc
+    if not isinstance(raw, dict):
+        raise TypeError("Private config must be a JSON object")
+    result: dict[str, str] = {}
+    unknown = sorted(set(raw) - set(PRIVATE_CONFIG_KEYS))
+    if unknown:
+        raise ValueError(f"Private config key is not allowed: {unknown[0]}")
+    for key, value in raw.items():
+        if not isinstance(value, str):
+            raise TypeError(f"Private config value for {key} must be text")
+        result[key] = value
+    return result
+
+
+@contextmanager
+def _env_overlay(values: dict[str, str]) -> Iterator[None]:
+    """Temporarily expose allowlisted config to existing provider constructors."""
+    with _ENV_LOCK:
+        previous: dict[str, str | None] = {}
+        try:
+            for key, value in values.items():
+                previous[key] = os.environ.get(key)
+                if value:
+                    os.environ[key] = value
+                else:
+                    os.environ.pop(key, None)
+            yield
+        finally:
+            for key, old in previous.items():
+                if old is None:
+                    os.environ.pop(key, None)
+                else:
+                    os.environ[key] = old
+
+
+def _loopback_host(value: object) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("host must be a loopback host name")
+    host = value.strip().lower()
+    if host not in LOOPBACK_HOSTS:
+        raise ValueError("host must be 127.0.0.1, localhost, or ::1")
+    return host
+
+
+def _host_header_is_local(value: str) -> bool:
+    if not isinstance(value, str) or not value:
+        return False
+    if any(character in value for character in "/\\@ \t\r\n"):
+        return False
+    try:
+        parsed = urlsplit(f"//{value}")
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError:
+        return False
+    if hostname is None or hostname.lower() not in LOOPBACK_HOSTS:
+        return False
+    return not (port is not None and not 0 < port <= 65535)
+
+
+def _origin_is_same(request_host: str, origin: str) -> bool:
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        return False
+    if parsed.hostname.lower() not in LOOPBACK_HOSTS:
+        return False
+    if parsed.username or parsed.password or parsed.query or parsed.fragment:
+        return False
+    try:
+        expected = urlsplit(f"//{request_host}")
+        expected_port = expected.port
+    except ValueError:
+        return False
+    expected_host = (expected.hostname or "").lower()
+    if expected_host not in LOOPBACK_HOSTS:
+        return False
+    origin_port = parsed.port
+    if origin_port is None:
+        origin_port = 80 if parsed.scheme == "http" else 443
+    if expected_port is None:
+        expected_port = 80 if parsed.scheme == "http" else 443
+    return parsed.hostname.lower() == expected_host and origin_port == expected_port
+
+
+def _safe_filename(value: str) -> str:
+    name = re.sub(r"[^A-Za-z0-9._-]", "_", value).strip("._")
+    return name or "download.txt"
+
+
+class _SessionRecord:
+    def __init__(self, session_dir: Path, meta: dict):
+        self.session_dir = session_dir
+        self.id = str(meta["id"])
+        self.meta = meta
+        self.lock = threading.RLock()
+        self.job_lock = threading.Lock()
+        self.job: dict[str, object] = {
+            "status": "idle",
+            "steps_completed": 0,
+            "max_steps": 0,
+            "pause_requested": False,
+        }
+        self.thread: threading.Thread | None = None
+
+    @property
+    def session_path(self) -> Path:
+        return self.session_dir / "session.json"
+
+    @property
+    def meta_path(self) -> Path:
+        return self.session_dir / "meta.json"
+
+
+class ChatApplication:
+    """Application state plus all API operations; independent of HTTP classes."""
+
+    def __init__(
+        self,
+        scenario_dir: str | Path,
+        sessions_root: str | Path,
+        *,
+        allow_live: bool = False,
+        private_config: object = None,
+        provider_factory: ProviderFactory | None = None,
+        sandbox_factory: Callable[[object], object] | None = None,
+        web_ui_dir: str | Path | None = None,
+    ):
+        self.scenario_dir = Path(scenario_dir).expanduser().resolve(strict=True)
+        if not self.scenario_dir.is_dir():
+            raise ValueError("Scenario directory is not a directory")
+        self.sessions_root = Path(sessions_root).expanduser().resolve(strict=False)
+        if self.sessions_root.is_symlink():
+            raise ValueError("Sessions root must not be a symbolic link")
+        self.sessions_root.mkdir(parents=True, exist_ok=True, mode=0o700)
+        if not self.sessions_root.is_dir():
+            raise ValueError("Sessions root is not a directory")
+        self.allow_live = bool(allow_live)
+        self.private_config = _load_private_config(private_config)
+        self.provider_factory = provider_factory
+        self.sandbox_factory = sandbox_factory
+        self.web_ui_dir = (
+            Path(web_ui_dir).expanduser().resolve(strict=False)
+            if web_ui_dir is not None
+            else Path(__file__).resolve().parent / "web_ui"
+        )
+        self.scenarios = {item.scenario_id: item for item in discover_scenarios(self.scenario_dir)}
+        if not self.scenarios:
+            raise ValueError("No scenarios were found")
+        self.records: dict[str, _SessionRecord] = {}
+        self._base_factories: dict[str, ProviderFactory] = {}
+        self._load_existing_sessions()
+
+    # ------------------------------------------------------------------
+    # Configuration and provider helpers
+    # ------------------------------------------------------------------
+    def _effective(self, key: str) -> str:
+        value = self.private_config.get(key)
+        if isinstance(value, str) and value:
+            return value
+        return os.environ.get(key, "")
+
+    def _provider_configured(self, provider: str) -> bool:
+        if self.provider_factory is not None:
+            # Test/in-process injection is deliberately not exposed over HTTP.
+            return True
+        if provider == "deepseek":
+            return bool(self._effective("DEEPSEEK_API_KEY") and self._effective("DEEPSEEK_MODEL"))
+        if provider == "school":
+            return bool(
+                self._effective("SCHOOL_API_KEY")
+                and self._effective("SCHOOL_MODEL")
+                and self._effective("SCHOOL_API_BASE_URL")
+            )
+        return False
+
+    def _provider_model(self, provider: str) -> str:
+        if provider == "deepseek":
+            return self._effective("DEEPSEEK_MODEL") or "deepseek-chat"
+        if provider == "school":
+            return self._effective("SCHOOL_MODEL") or ""
+        return ""
+
+    def _factory_for(self, provider: str) -> ProviderFactory:
+        if self.provider_factory is not None:
+            return self.provider_factory
+        base = self._base_factories.get(provider)
+        if base is None:
+            base = make_provider_factory(provider, None)
+            self._base_factories[provider] = base
+
+        def factory(agent_id: str, provider_state: dict, budget: object):
+            with _env_overlay(self.private_config):
+                return base(agent_id, provider_state, budget)
+
+        return factory
+
+    def _secret_values(self) -> list[str]:
+        values = {
+            self.private_config.get(key, "")
+            for key in PRIVATE_CONFIG_KEYS
+            if key.endswith(("_KEY", "_TOKEN"))
+        }
+        values.update(
+            os.environ.get(key, "")
+            for key in PRIVATE_CONFIG_KEYS
+            if key.endswith(("_KEY", "_TOKEN"))
+        )
+        return sorted((value for value in values if len(value) >= 4), key=len, reverse=True)
+
+    def redact_text(self, text: str) -> str:
+        if not isinstance(text, str):
+            return ""
+        for value in self._secret_values():
+            text = text.replace(value, "[redacted]")
+        return _SECRET_PATTERN.sub("[redacted]", text)
+
+    def redact_object(self, value: object) -> object:
+        if isinstance(value, str):
+            return self.redact_text(value)
+        if isinstance(value, list):
+            return [self.redact_object(item) for item in value]
+        if isinstance(value, dict):
+            return {str(key): self.redact_object(item) for key, item in value.items()}
+        return value
+
+    def config_payload(self) -> dict:
+        providers = [
+            {
+                "id": provider,
+                "label": PROVIDER_LABELS[provider],
+                "model": self._provider_model(provider),
+                "configured": self._provider_configured(provider),
+            }
+            for provider in PROVIDER_IDS
+        ]
+        profiles = [
+            {
+                "id": scenario.scenario_id,
+                "label": scenario.title,
+                "description": (
+                    f"{scenario.source_name} · {len(scenario.roles)} 个角色 · "
+                    "保留原始角色提示词"
+                ),
+                "roles": [
+                    {"agent_id": role.agent_id, "role": role.role} for role in scenario.roles
+                ],
+            }
+            for scenario in sorted(self.scenarios.values(), key=lambda item: item.scenario_id)
+        ]
+        return {
+            "allow_live": self.allow_live,
+            "providers": providers,
+            "profiles": profiles,
+            "max_batch_steps": MAX_BATCH_STEPS,
+        }
+
+    # ------------------------------------------------------------------
+    # Persistence helpers
+    # ------------------------------------------------------------------
+    def _load_existing_sessions(self) -> None:
+        try:
+            children = sorted(self.sessions_root.iterdir(), key=lambda item: item.name)
+        except OSError as exc:
+            raise ValueError("Sessions root could not be listed") from exc
+        for child in children:
+            if (
+                not child.is_dir()
+                or child.is_symlink()
+                or not SESSION_ID_RE.fullmatch(child.name)
+            ):
+                continue
+            meta_path = child / "meta.json"
+            session_path = child / "session.json"
+            if meta_path.is_symlink() or session_path.is_symlink():
+                continue
+            try:
+                meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                continue
+            if (
+                not isinstance(meta, dict)
+                or meta.get("id") != child.name
+                or meta.get("profile") not in self.scenarios
+                or meta.get("provider") not in PROVIDER_IDS
+            ):
+                continue
+            try:
+                if not session_path.is_file():
+                    continue
+            except OSError:
+                continue
+            self.records[child.name] = _SessionRecord(child, meta)
+
+    def _write_meta(self, record: _SessionRecord) -> None:
+        record.meta["updated_at"] = _now()
+        text = json.dumps(record.meta, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+        _atomic_write(record.meta_path, text.encode("utf-8"))
+
+    def _load_runtime(self, record: _SessionRecord, *, with_factory: bool) -> TeamRuntime:
+        provider = str(record.meta["provider"])
+        return TeamRuntime.load(
+            record.session_path,
+            provider_factory=self._factory_for(provider) if with_factory else None,
+            allow_live=self.allow_live,
+            sandbox_factory=self.sandbox_factory,
+        )
+
+    def _require_record(self, session_id: str) -> _SessionRecord:
+        if not SESSION_ID_RE.fullmatch(session_id or ""):
+            raise APIError(404, "session_missing", "会话不存在")
+        record = self.records.get(session_id)
+        if record is None:
+            raise APIError(404, "session_missing", "会话不存在")
+        return record
+
+    def _job_snapshot(self, record: _SessionRecord) -> dict:
+        with record.job_lock:
+            job = copy.deepcopy(record.job)
+        result = {
+            "status": job.get("status", "idle"),
+            "steps_completed": int(job.get("steps_completed", 0)),
+            "max_steps": int(job.get("max_steps", 0)),
+            "pause_requested": bool(job.get("pause_requested", False)),
+        }
+        if job.get("error") is not None:
+            result["error"] = copy.deepcopy(job["error"])
+        return result
+
+    def _job_status(self, record: _SessionRecord) -> str:
+        with record.job_lock:
+            return str(record.job.get("status", "idle"))
+
+    def _busy(self, record: _SessionRecord) -> bool:
+        return self._job_status(record) == "running"
+
+    def _require_writable(self, record: _SessionRecord) -> None:
+        if self._busy(record):
+            raise APIError(409, "job_busy", "会话正在执行任务，请等待当前批次结束")
+        if not record.lock.acquire(blocking=False):
+            raise APIError(409, "job_busy", "会话正在写入，请稍后重试")
+
+    def _release(self, record: _SessionRecord) -> None:
+        record.lock.release()
+
+    # ------------------------------------------------------------------
+    # Session creation and listing
+    # ------------------------------------------------------------------
+    def _custom_scenario_text(
+        self, scenario: Scenario, task: str, task_title: str
+    ) -> dict[str, str]:
+        roles = scenario.roles
+        table = "\n".join(f"| `{role.agent_id}` | {role.role} |" for role in roles)
+        sections = "\n\n".join(
+            f"## {role.role} ({role.agent_id})\n\n```text\n{role.prompt}\n```" for role in roles
+        )
+        number_match = re.search(r"scenario_(\d+)", scenario.scenario_id)
+        number = number_match.group(1) if number_match else "1"
+        safe_title = _one_line(task_title, 120) or "自定义任务"
+        # The external Markdown loader uses a single fenced text block. Always
+        # write a harmless generated scaffold here; the exact freeform task
+        # (including fences and surrounding whitespace) is injected into the
+        # persisted state before ``start_task`` below.
+        initial_scaffold = "（初始占位任务：用户任务原文在创建会话后写入会话状态。）"
+        placeholder = (
+            "（占位任务 2：本工作台只在任务 1 内进行用户发起的多轮修订；"
+            "不会自动开始任务 2，也不会生成课程评测结论。）"
+        )
+        return {
+            "01_role_initialization.md": (
+                f"# {scenario.title}\n\n"
+                "The group consists of **4 agents**, with the human participating as the "
+                "requester.\n\n"
+                f"| Agent ID | Role |\n|---|---|\n{table}\n\n{sections}\n"
+            ),
+            "02_task_1.md": (
+                f"# Scenario {number}, Task 1: {safe_title}\n\n"
+                f"```text\n{initial_scaffold}\n```\n"
+            ),
+            "03_task_2.md": (
+                f"# Scenario {number}, Task 2: 占位任务\n\n"
+                f"```text\n{placeholder}\n```\n"
+            ),
+        }
+
+    def create_session(self, body: object) -> dict:
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        profile = body.get("profile")
+        provider = body.get("provider")
+        if not isinstance(profile, str) or profile not in self.scenarios:
+            raise APIError(400, "unknown_profile", "未知的角色场景")
+        if provider not in PROVIDER_IDS:
+            raise APIError(400, "unknown_provider", "未知的模型提供方")
+        raw_task = body.get("task")
+        if not isinstance(raw_task, str) or not raw_task.strip():
+            raise APIError(400, "invalid_task", "任务不能为空")
+        if len(raw_task) > MAX_TASK_CHARS:
+            raise APIError(400, "invalid_task", "任务内容过长")
+        max_requests = body.get("max_requests", DEFAULT_MAX_REQUESTS)
+        max_requests = _positive_int(max_requests, "max_requests")
+        if not MIN_MAX_REQUESTS <= max_requests <= MAX_MAX_REQUESTS:
+            raise APIError(
+                400,
+                "invalid_max_requests",
+                f"max_requests 必须在 {MIN_MAX_REQUESTS} 到 {MAX_MAX_REQUESTS} 之间",
+            )
+        title_value = body.get("title")
+        if title_value is not None and not isinstance(title_value, str):
+            raise APIError(400, "invalid_title", "标题必须是文本")
+        title = _one_line(title_value or raw_task, MAX_TITLE_CHARS) or "新会话"
+        if self.allow_live and not self._provider_configured(provider):
+            raise APIError(400, "provider_not_configured", "该模型提供方尚未配置凭据")
+        scenario = self.scenarios[profile]
+        session_id = uuid.uuid4().hex
+        session_dir = self.sessions_root / session_id
+        try:
+            session_dir.mkdir(mode=0o700)
+        except OSError as exc:
+            raise APIError(500, "storage_error", "无法创建会话目录") from exc
+        try:
+            scenario_root = session_dir / "scenario"
+            scenario_dir = scenario_root / scenario.scenario_id
+            scenario_dir.mkdir(parents=True, mode=0o700)
+            for filename, text in self._custom_scenario_text(scenario, raw_task, title).items():
+                _atomic_write(scenario_dir / filename, text.encode("utf-8"))
+            runtime = TeamRuntime.create(
+                session_dir / "session.json",
+                scenario_root,
+                scenario.scenario_id,
+                provider_name=provider,
+                allow_live=self.allow_live,
+                sandbox_factory=self.sandbox_factory,
+                max_requests=max_requests,
+                max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
+                max_output_tokens=2048,
+                timeout=30,
+                max_history_messages=128,
+            )
+            runtime.state["scenario"]["tasks"][0]["text"] = raw_task
+            runtime.start_task("1")
+            created_at = str(runtime.state.get("created_at") or _now())
+            meta = {
+                "id": session_id,
+                "title": title,
+                "profile": profile,
+                "provider": provider,
+                "created_at": created_at,
+                "revisions": 0,
+            }
+            record = _SessionRecord(session_dir, meta)
+            self._write_meta(record)
+            self.records[session_id] = record
+        except Exception:
+            self.records.pop(session_id, None)
+            try:
+                if session_dir.is_dir() and not session_dir.is_symlink():
+                    shutil.rmtree(session_dir)
+            except OSError:
+                pass
+            raise
+        return self.snapshot(record, "group")
+
+    def list_sessions(self) -> dict:
+        sessions: list[dict] = []
+        for record in sorted(
+            self.records.values(), key=lambda item: str(item.meta.get("created_at", "")), reverse=True
+        ):
+            try:
+                runtime = self._load_runtime(record, with_factory=False)
+                state = runtime.state
+                summary = runtime.summary()
+                task = state["tasks"].get("1") or {}
+                status = str(task.get("status", "pending"))
+                if self._busy(record):
+                    status = "running"
+                elif state.get("pending_human") is not None:
+                    status = "waiting_human"
+                sessions.append(
+                    {
+                        "id": record.id,
+                        "title": str(record.meta.get("title", "新会话")),
+                        "profile": str(record.meta["profile"]),
+                        "provider": str(record.meta["provider"]),
+                        "created_at": str(state.get("created_at", record.meta.get("created_at", ""))),
+                        "updated_at": str(state.get("updated_at", "")),
+                        "status": status,
+                        "requests_used": int(summary["budget"]["requests_used"]),
+                        "max_requests": int(summary["budget"]["max_requests"]),
+                        "busy": self._busy(record),
+                    }
+                )
+            except (APIError, TeamError, OSError):
+                continue
+        return {"sessions": sessions}
+
+    # ------------------------------------------------------------------
+    # Snapshot and channel/privacy shaping
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _event_turns(events: list[dict]) -> list[str]:
+        """Return the UI turn channel active at each event index."""
+        turns: list[str] = []
+        current = "group"
+        for event in events:
+            event_type = event.get("type")
+            if event_type == "task_started":
+                current = "group"
+            elif event_type == "ui_chat_turn":
+                channel = event.get("channel")
+                current = channel if isinstance(channel, str) and channel else "group"
+            turns.append(current)
+        return turns
+
+    @staticmethod
+    def _public_active_item(value: object) -> dict | None:
+        if not isinstance(value, dict):
+            return None
+        allowed = ("recipient", "sender", "kind", "depth", "chain", "task_id")
+        return {key: copy.deepcopy(value[key]) for key in allowed if key in value}
+
+    def _hide_private_completions(
+        self, summary: dict, state: dict, selected: str
+    ) -> None:
+        """Hide task summaries whose latest root completion was a private UI turn."""
+        tasks = summary.get("tasks")
+        if not isinstance(tasks, dict):
+            return
+        events = state["event_log"]
+        turns = self._event_turns(events)
+        latest_finish: dict[str, tuple[str, str]] = {}
+        for index, event in enumerate(events):
+            if event.get("type") != "finish_task":
+                continue
+            task_id = event.get("task_id")
+            sender = event.get("sender")
+            if isinstance(task_id, str) and isinstance(sender, str):
+                latest_finish[task_id] = (turns[index], sender)
+        for task_id, (turn, sender) in latest_finish.items():
+            task = tasks.get(task_id)
+            if (
+                isinstance(task, dict)
+                and turn != "group"
+                and (selected != turn or sender != turn)
+            ):
+                task["summary"] = None
+
+    def _visible_events(self, state: dict, channel: str) -> list[dict]:
+        events = state["event_log"]
+        turns = self._event_turns(events)
+
+        def in_turn_scope(index: int, event: dict) -> bool:
+            if event.get("type") != "finish_task":
+                return True
+            turn = turns[index]
+            return turn == "group" or (
+                channel == turn and event.get("sender") == turn
+            )
+
+        visible: list[dict] = []
+        for index, event in enumerate(events):
+            if event.get("type") == "ui_chat_turn" or not in_turn_scope(index, event):
+                continue
+            if channel == "group":
+                if not event.get("private") and (
+                    event.get("group") is True
+                    or event.get("type") in PUBLIC_MESSAGE_TYPES
+                ):
+                    visible.append(event)
+            elif event.get("sender") == channel or channel in (
+                event.get("recipients") or []
+            ):
+                visible.append(event)
+        return visible
+
+    @staticmethod
+    def _message_content(event: dict) -> str | None:
+        for key in ("content", "summary", "question"):
+            value = event.get(key)
+            if isinstance(value, str) and value:
+                return value
+        return None
+
+    def _messages(self, events: list[dict]) -> list[dict]:
+        messages: list[dict] = []
+        for event in events:
+            content = self._message_content(event)
+            if content is None:
+                continue
+            messages.append(
+                {
+                    "id": str(event.get("event_id", "")),
+                    "sender": str(event.get("sender", "")),
+                    "recipients": [
+                        str(item) for item in (event.get("recipients") or [])
+                    ],
+                    "type": str(event.get("type", "")),
+                    "content": content,
+                    "timestamp": str(event.get("timestamp", "")),
+                    "private": bool(event.get("private", False)),
+                }
+            )
+        return messages
+
+    def _activity(self, events: list[dict]) -> list[dict]:
+        return [
+            {
+                "id": str(event.get("event_id", "")),
+                "agent_id": str(event.get("sender", "")),
+                "type": str(event.get("type", "")),
+                "status": str(event.get("status", "")),
+                "timestamp": str(event.get("timestamp", "")),
+            }
+            for event in events
+        ]
+
+    @staticmethod
+    def _pending_payload(pending: dict | None) -> dict | None:
+        if not isinstance(pending, dict):
+            return None
+        preview: object | None = None
+        if pending.get("kind") == "approval":
+            raw_preview = pending.get("approval_preview")
+            if isinstance(raw_preview, dict):
+                preview = copy.deepcopy(raw_preview)
+            else:
+                preview = {"tool": "unknown"}
+                resume = pending.get("resume_action")
+                call = resume.get("tool_call") if isinstance(resume, dict) else None
+                function = call.get("function") if isinstance(call, dict) else None
+                name = function.get("name") if isinstance(function, dict) else None
+                arguments = function.get("arguments") if isinstance(function, dict) else None
+                if isinstance(name, str):
+                    preview["tool"] = name
+                if isinstance(arguments, str):
+                    try:
+                        parsed = json.loads(arguments)
+                    except json.JSONDecodeError:
+                        parsed = None
+                    if isinstance(parsed, dict):
+                        if name == "execute_python" and isinstance(parsed.get("code"), str):
+                            preview["code"] = parsed["code"]
+                        else:
+                            preview.update(
+                                {str(key): value for key, value in parsed.items()}
+                            )
+        return {
+            "request_id": str(pending.get("request_id", "")),
+            "agent_id": str(pending.get("agent_id", "")),
+            "kind": str(pending.get("kind", "")),
+            "question": str(pending.get("question", "")),
+            "preview": preview,
+        }
+
+    def _public_files(self, runtime: TeamRuntime, agent_id: str) -> list[dict]:
+        workspace = runtime.workspaces.get(agent_id)
+        if workspace is None:
+            return []
+        return [
+            {
+                "agent_id": agent_id,
+                "path": item["path"],
+                "size_bytes": item["size_bytes"],
+            }
+            for item in self._workspace_files(workspace)
+        ]
+
+    def snapshot(self, record: _SessionRecord, channel: str | None = None) -> dict:
+        job_before = self._job_snapshot(record)
+        try:
+            runtime = self._load_runtime(record, with_factory=False)
+        except (TeamError, WorkspaceError, ScenarioError) as exc:
+            raise APIError(500, "invalid_state", "会话状态无法读取") from exc
+        job = self._job_snapshot(record)
+        if job != job_before:
+            # A worker may have saved a step between the first job read and the
+            # state read. Reload once so a completed job cannot be paired with
+            # the pre-step snapshot.
+            try:
+                runtime = self._load_runtime(record, with_factory=False)
+            except (TeamError, WorkspaceError, ScenarioError) as exc:
+                raise APIError(500, "invalid_state", "会话状态无法读取") from exc
+        state = runtime.state
+        selected = (channel or "group").strip()
+        if selected.lower() == "group":
+            selected = "group"
+        elif selected not in state["agents"]:
+            raise APIError(400, "unknown_channel", "未知的频道")
+        events = self._visible_events(state, selected)
+        pending = state.get("pending_human")
+        pending_payload = None
+        if (
+            selected != "group"
+            and isinstance(pending, dict)
+            and pending.get("agent_id") == selected
+        ):
+            pending_payload = self._pending_payload(pending)
+        files = [] if selected == "group" else self._public_files(runtime, selected)
+        roles = []
+        for scenario_role in state["scenario"]["roles"]:
+            agent_id = str(scenario_role["agent_id"])
+            agent = state["agents"][agent_id]
+            roles.append(
+                {
+                    "agent_id": agent_id,
+                    "role": agent["role"],
+                    "status": agent["status"],
+                    "turns": agent["turns"],
+                }
+            )
+        summary = runtime.summary()
+        summary["active_item"] = self._public_active_item(summary.get("active_item"))
+        self._hide_private_completions(summary, state, selected)
+        pending_matches = isinstance(pending, dict) and pending.get("agent_id") == selected
+        if selected == "group" or not pending_matches:
+            summary["pending_human"] = None
+        payload = {
+            "id": record.id,
+            "title": str(record.meta.get("title", "新会话")),
+            "profile": str(record.meta["profile"]),
+            "provider": str(record.meta["provider"]),
+            "model": self._provider_model(str(record.meta["provider"])),
+            "summary": summary,
+            "busy": job.get("status") == "running",
+            "job": job,
+            "roles": roles,
+            "channel": selected,
+            "messages": self._messages(events),
+            "activity": self._activity(events),
+            "pending": pending_payload,
+            "files": files,
+        }
+        return self.redact_object(payload)  # type: ignore[return-value]
+
+    # ------------------------------------------------------------------
+    # Message, revision and reply operations
+    # ------------------------------------------------------------------
+    def _archive_revision(self, record: _SessionRecord, runtime: TeamRuntime) -> str:
+        archive_dir = record.session_dir / "archive"
+        if archive_dir.is_symlink():
+            raise APIError(500, "storage_error", "修订归档目录不可用")
+        archive_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+        revision = int(record.meta.get("revisions", 0)) + 1
+        name = f"revision-{revision:04d}.json"
+        target = archive_dir / name
+        if target.exists() or target.is_symlink():
+            raise APIError(500, "storage_error", "修订归档已存在")
+        text = json.dumps(runtime.state, ensure_ascii=False, indent=2, sort_keys=True) + "\n"
+        _atomic_write(target, text.encode("utf-8"))
+        record.meta["revisions"] = revision
+        return f"archive/{name}"
+
+    def _enqueue_human_followup(
+        self,
+        runtime: TeamRuntime,
+        *,
+        text: str,
+        target: str,
+        source_event_id: str,
+        revision: bool,
+        channel: str,
+    ) -> None:
+        state = runtime.state
+        if state.get("active_item") is not None or state.get("queue"):
+            return
+        task_id = state.get("active_task_id") or "1"
+        item = {
+            "recipient": target,
+            "sender": "human",
+            "task": text,
+            "task_id": task_id,
+            "kind": "revision" if revision else "task",
+            "depth": 0,
+            "chain": [target],
+            "parent": "human",
+            "created_at": _now(),
+            "source_event": source_event_id,
+        }
+        state["queue"].append(item)
+        state["active_task_id"] = task_id
+        task = state["tasks"].get(task_id)
+        if task is not None and task.get("status") != "running":
+            task["status"] = "running"
+            task["finished_at"] = None
+        runtime._event(
+            "ui_chat_turn",
+            sender="runtime",
+            recipients=[],
+            status="queued",
+            channel=channel,
+            private=True,
+        )
+        runtime._save()
+
+    def send_message(self, record: _SessionRecord, body: object) -> dict:
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        raw_recipient = body.get("recipient")
+        raw_text = body.get("text")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise APIError(400, "invalid_message", "消息不能为空")
+        text = raw_text.strip()
+        if len(text) > MAX_MESSAGE_CHARS:
+            raise APIError(400, "invalid_message", "消息内容过长")
+        self._require_writable(record)
+        try:
+            runtime = self._load_runtime(record, with_factory=False)
+            state = runtime.state
+            role_ids = [
+                str(role["agent_id"]) for role in state["scenario"]["roles"]
+            ]
+            if not isinstance(raw_recipient, str):
+                raise APIError(400, "invalid_recipient", "收件人必须是 group 或角色 id")
+            recipient = raw_recipient.strip()
+            if recipient.casefold() in {"group", "all", "everyone", "*"}:
+                channel = "group"
+                runtime_recipient: str | None = None
+            elif recipient in state["agents"]:
+                channel = recipient
+                runtime_recipient = recipient
+            else:
+                raise APIError(400, "invalid_recipient", "未知的收件人")
+            if state.get("pending_human") is not None:
+                raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
+            budget = state["budget"]
+            if (
+                budget.get("exhausted")
+                or budget["requests_used"] >= budget["max_requests"]
+                or budget["steps_used"] >= budget["max_steps"]
+            ):
+                raise APIError(409, "budget_exhausted", "会话预算已用尽，不能继续发送")
+            task = state["tasks"].get("1")
+            if not isinstance(task, dict):
+                raise APIError(500, "invalid_state", "会话缺少任务 1")
+            previous_delivered = bool(task.get("delivered")) or task.get("status") == "delivered"
+            archive_name = None
+            if previous_delivered:
+                archive_name = self._archive_revision(record, runtime)
+                task["status"] = "running"
+                task["delivered"] = False
+                task["human_acceptance"] = "unverified"
+                task["summary"] = None
+                task["finished_at"] = None
+                task["error"] = None
+                state["acceptance"]["1"] = {
+                    "verdict": "unreviewed",
+                    "evidence": None,
+                    "reason": None,
+                    "reviewed_at": None,
+                }
+                state["active_task_id"] = "1"
+                revision = int(record.meta["revisions"])
+                recipients = role_ids if channel == "group" else [channel]
+                runtime._event(
+                    "session_revision",
+                    sender="human",
+                    recipients=recipients,
+                    status="reopened",
+                    task_id="1",
+                    revision=revision,
+                    previous_delivered=True,
+                    archive=archive_name,
+                    group=channel == "group",
+                    private=channel != "group",
+                )
+                runtime._save()
+            sent = runtime.send_human_message(text, runtime_recipient)
+            leader = str(state["scenario"]["roles"][0]["agent_id"])
+            target = leader if channel == "group" else channel
+            self._enqueue_human_followup(
+                runtime,
+                text=text,
+                target=target,
+                source_event_id=str(sent["event_id"]),
+                revision=previous_delivered,
+                channel=channel,
+            )
+            self._write_meta(record)
+            return self.snapshot(record, channel)
+        finally:
+            self._release(record)
+
+    def reply(self, record: _SessionRecord, body: object) -> dict:
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        request_id = body.get("request_id")
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise APIError(400, "invalid_request_id", "缺少待处理请求 id")
+        text = body.get("text", "")
+        if text is None:
+            text = ""
+        if not isinstance(text, str):
+            raise APIError(400, "invalid_reply", "回复必须是文本")
+        decision = body.get("decision")
+        if decision is not None and decision not in {"approve", "reject"}:
+            raise APIError(400, "invalid_decision", "decision 只能是 approve 或 reject")
+        self._require_writable(record)
+        try:
+            runtime = self._load_runtime(record, with_factory=True)
+            pending = runtime.state.get("pending_human")
+            if isinstance(pending, dict) and pending.get("kind") == "approval":
+                if decision not in {"approve", "reject"}:
+                    raise APIError(400, "invalid_decision", "审批请求必须选择批准或拒绝")
+                if decision == "approve" and not self.allow_live:
+                    raise APIError(409, "live_not_allowed", "当前服务未启用执行审批")
+            elif (
+                isinstance(pending, dict)
+                and pending.get("kind") == "question"
+                and decision is not None
+            ):
+                raise APIError(400, "invalid_decision", "问题回复不使用审批选项")
+            try:
+                runtime.reply(
+                    request_id.strip(),
+                    text,
+                    approve=True if decision == "approve" else None,
+                    reject=True if decision == "reject" else None,
+                )
+            except TeamError as exc:
+                raise APIError(self._status_for_code(exc.code), exc.code, str(exc)) from exc
+            except (WorkspaceError, ProviderError) as exc:
+                raise APIError(409, getattr(exc, "code", "reply_failed"), "回复处理失败") from exc
+            self._write_meta(record)
+            agent_id = pending.get("agent_id") if isinstance(pending, dict) else None
+            channel = agent_id if isinstance(agent_id, str) and agent_id in runtime.state["agents"] else "group"
+            return self.snapshot(record, channel)
+        finally:
+            self._release(record)
+
+    # ------------------------------------------------------------------
+    # Bounded async jobs
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _status_for_code(code: str | None) -> int:
+        if code in {"session_missing", "unknown_agent", "unknown_request"}:
+            return 404
+        if code in {
+            "already_answered",
+            "waiting_human",
+            "budget_exhausted",
+            "task_busy",
+            "live_not_allowed",
+            "provider_unavailable",
+            "task_active",
+            "job_busy",
+        }:
+            return 409
+        return 400
+
+    def start_run(self, record: _SessionRecord, body: object) -> dict:
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        steps = body.get("steps", 1)
+        steps = _positive_int(steps, "steps")
+        if not 1 <= steps <= MAX_BATCH_STEPS:
+            raise APIError(400, "invalid_steps", f"steps 必须在 1 到 {MAX_BATCH_STEPS} 之间")
+        if not self.allow_live:
+            raise APIError(409, "live_not_allowed", "当前服务未启用模型执行")
+        provider = str(record.meta["provider"])
+        if not self._provider_configured(provider):
+            raise APIError(409, "provider_not_configured", "该模型提供方尚未配置凭据")
+        if not record.lock.acquire(blocking=False):
+            raise APIError(409, "job_busy", "会话正在执行任务")
+        try:
+            with record.job_lock:
+                if record.job.get("status") == "running":
+                    raise APIError(409, "job_busy", "会话已有运行中的任务")
+                record.job = {
+                    "status": "running",
+                    "steps_completed": 0,
+                    "max_steps": steps,
+                    "pause_requested": False,
+                }
+        finally:
+            record.lock.release()
+        thread = threading.Thread(
+            target=self._run_worker,
+            args=(record, steps),
+            name=f"chat-job-{record.id[:8]}",
+            daemon=True,
+        )
+        record.thread = thread
+        thread.start()
+        return {"job": self._job_snapshot(record)}
+
+    def _run_worker(self, record: _SessionRecord, steps: int) -> None:
+        final_status = "done"
+        error_payload: dict | None = None
+        try:
+            with record.lock:
+                runtime = self._load_runtime(record, with_factory=True)
+                for index in range(steps):
+                    with record.job_lock:
+                        if bool(record.job.get("pause_requested")):
+                            final_status = "paused"
+                            break
+                    outcome = runtime.step()
+                    with record.job_lock:
+                        record.job["steps_completed"] = index + 1
+                    status = str(outcome.get("status", ""))
+                    if status == "waiting_human":
+                        final_status = "paused"
+                        break
+                    if status in {"delivered", "idle", "no_task"}:
+                        final_status = "done"
+                        break
+                    if status in {"failed", "budget_exhausted"}:
+                        final_status = "error"
+                        last_error = runtime.state.get("last_error")
+                        code = "job_failed"
+                        if isinstance(last_error, dict) and isinstance(
+                            last_error.get("code"), str
+                        ):
+                            code = last_error["code"]
+                        if status == "budget_exhausted":
+                            code = "budget_exhausted"
+                        error_payload = {
+                            "code": code,
+                            "message": "模型或运行时步骤失败，请查看角色频道状态",
+                        }
+                        break
+                else:
+                    final_status = "done"
+                with record.job_lock:
+                    if (
+                        bool(record.job.get("pause_requested"))
+                        and final_status != "error"
+                    ):
+                        final_status = "paused"
+        except (TeamError, WorkspaceError, ScenarioError, ProviderError) as exc:
+            final_status = "error"
+            error_payload = {
+                "code": str(getattr(exc, "code", "job_failed")),
+                "message": "会话执行失败，请检查配置或预算",
+            }
+        except Exception:  # noqa: BLE001 - job boundary keeps unexpected text private
+            final_status = "error"
+            error_payload = {"code": "internal_error", "message": "会话执行失败"}
+        finally:
+            with record.job_lock:
+                record.job["status"] = final_status
+                record.job["pause_requested"] = False
+                if error_payload is not None:
+                    record.job["error"] = error_payload
+                else:
+                    record.job.pop("error", None)
+
+    def stop_run(self, record: _SessionRecord, body: object | None = None) -> dict:
+        if body is not None and not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        with record.job_lock:
+            if record.job.get("status") != "running":
+                raise APIError(409, "job_not_running", "没有运行中的任务")
+            record.job["pause_requested"] = True
+        return {"job": self._job_snapshot(record)}
+
+    # ------------------------------------------------------------------
+    # Workspace file access
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _file_relative_path(raw_path: object) -> PurePosixPath:
+        if not isinstance(raw_path, str) or not raw_path:
+            raise APIError(400, "invalid_path", "路径不能为空")
+        if "\x00" in raw_path or "\\" in raw_path:
+            raise APIError(400, "invalid_path", "路径包含不支持字符")
+        path = PurePosixPath(raw_path)
+        if path.is_absolute() or raw_path.startswith("/") or re.match(r"[A-Za-z]:", raw_path):
+            raise APIError(400, "absolute_path", "不允许绝对路径")
+        parts = raw_path.split("/")
+        if any(part in {"", ".", ".."} for part in parts):
+            raise APIError(400, "path_escape", "不允许路径穿越")
+        if any(part.startswith(".") for part in parts):
+            raise APIError(400, "hidden_path", "不允许隐藏文件")
+        if path.parts != tuple(parts):
+            raise APIError(400, "invalid_path", "路径不是规范相对路径")
+        if path.suffix.lower() not in PUBLIC_FILE_SUFFIXES:
+            raise APIError(400, "invalid_suffix", "仅允许 .md/.txt/.py/.html 文件")
+        return path
+
+    def _file_path(self, workspace: object, relative: PurePosixPath) -> Path:
+        agent_dir = Path(workspace.agent_dir)  # type: ignore[attr-defined]
+        current = agent_dir
+        for part in relative.parts:
+            current = current / part
+            try:
+                if current.is_symlink():
+                    raise APIError(400, "symlink_escape", "不允许符号链接")
+            except OSError as exc:
+                raise APIError(400, "invalid_path", "路径无法读取") from exc
+        try:
+            resolved = current.resolve(strict=False)
+        except (OSError, RuntimeError) as exc:
+            raise APIError(400, "invalid_path", "路径无法解析") from exc
+        if not resolved.is_relative_to(agent_dir):
+            raise APIError(400, "path_escape", "路径超出角色工作区")
+        try:
+            if not resolved.is_file():
+                raise APIError(404, "not_found", "文件不存在")
+        except OSError as exc:
+            raise APIError(404, "not_found", "文件不存在") from exc
+        return resolved
+
+    def _workspace_files(self, workspace: object) -> list[dict]:
+        agent_dir = Path(workspace.agent_dir)  # type: ignore[attr-defined]
+        found: list[dict] = []
+
+        def walk(directory: Path, prefix: tuple[str, ...]) -> None:
+            try:
+                entries = sorted(os.scandir(directory), key=lambda item: item.name)
+            except OSError:
+                return
+            for entry in entries:
+                if entry.name.startswith("."):
+                    continue
+                try:
+                    if entry.is_symlink():
+                        continue
+                    if entry.is_dir(follow_symlinks=False):
+                        walk(Path(entry.path), (*prefix, entry.name))
+                        continue
+                    if not entry.is_file(follow_symlinks=False):
+                        continue
+                    if Path(entry.name).suffix.lower() not in PUBLIC_FILE_SUFFIXES:
+                        continue
+                    found.append(
+                        {
+                            "path": "/".join((*prefix, entry.name)),
+                            "size_bytes": int(entry.stat(follow_symlinks=False).st_size),
+                        }
+                    )
+                except OSError:
+                    continue
+
+        walk(agent_dir, ())
+        found.sort(key=lambda item: item["path"])
+        return found
+
+    def read_file(self, record: _SessionRecord, query: dict[str, list[str]]) -> dict:
+        agent_id = (query.get("agent_id") or [""])[0]
+        raw_path = (query.get("path") or [""])[0]
+        if not isinstance(agent_id, str) or not agent_id:
+            raise APIError(400, "invalid_agent", "缺少 agent_id")
+        runtime = self._load_runtime(record, with_factory=False)
+        workspace = runtime.workspaces.get(agent_id)
+        if workspace is None:
+            raise APIError(404, "unknown_agent", "未知角色")
+        relative = self._file_relative_path(raw_path)
+        resolved = self._file_path(workspace, relative)
+        try:
+            with resolved.open("rb") as handle:
+                data = handle.read(MAX_FILE_BYTES + 1)
+        except OSError as exc:
+            raise APIError(404, "not_found", "文件无法读取") from exc
+        truncated = len(data) > MAX_FILE_BYTES
+        data = data[:MAX_FILE_BYTES]
+        try:
+            content = data.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise APIError(400, "not_text", "文件不是 UTF-8 文本") from exc
+        result = {
+            "agent_id": agent_id,
+            "path": relative.as_posix(),
+            "content": content,
+            "truncated": truncated,
+        }
+        return self.redact_object(result)  # type: ignore[return-value]
+
+
+class _ChatHTTPServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+    def __init__(self, address: tuple[str, int], app: ChatApplication):
+        self.app = app
+        super().__init__(address, _ChatHandler)
+
+
+class _ChatHandler(BaseHTTPRequestHandler):
+    server: _ChatHTTPServer
+    server_version = "nlp-chat"
+    sys_version = ""
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, format: str, *args: object) -> None:
+        return
+
+    # ------------------------------------------------------------------
+    # Response helpers
+    # ------------------------------------------------------------------
+    def _headers(self, status: int, content_type: str, length: int, **extra: str) -> None:
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+        )
+        for key, value in extra.items():
+            self.send_header(key.replace("_", "-"), value)
+        self.end_headers()
+
+    def _json(self, status: int, payload: object) -> None:
+        safe = self.server.app.redact_object(payload)
+        data = json.dumps(safe, ensure_ascii=False, allow_nan=False).encode("utf-8")
+        self._headers(status, "application/json; charset=utf-8", len(data))
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def _error(self, status: int, code: str, message: str) -> None:
+        self._json(
+            status,
+            {"error": {"code": code, "message": self.server.app.redact_text(message)}},
+        )
+
+    def _api_error(self, exc: APIError) -> None:
+        self._error(exc.status, exc.code, exc.message)
+
+    def _request_host(self) -> str:
+        return self.headers.get("Host", "")
+
+    def _guard_request(self) -> bool:
+        host = self._request_host()
+        if not _host_header_is_local(host):
+            self._error(403, "invalid_host", "仅允许本机访问")
+            return False
+        origin = self.headers.get("Origin")
+        if origin is not None and not _origin_is_same(host, origin):
+            self._error(403, "invalid_origin", "跨站请求被拒绝")
+            return False
+        fetch_site = self.headers.get("Sec-Fetch-Site")
+        if fetch_site is not None and fetch_site.lower() not in {
+            "same-origin",
+            "none",
+        }:
+            self._error(403, "invalid_origin", "跨站请求被拒绝")
+            return False
+        return True
+
+    @staticmethod
+    def _content_type(name: str) -> str:
+        return {
+            "index.html": "text/html; charset=utf-8",
+            "app.js": "text/javascript; charset=utf-8",
+            "styles.css": "text/css; charset=utf-8",
+        }.get(name, "application/octet-stream")
+
+    # ------------------------------------------------------------------
+    # HTTP methods
+    # ------------------------------------------------------------------
+    def do_GET(self) -> None:
+        try:
+            if not self._guard_request():
+                return
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            if path == "/api/config":
+                self._json(200, self.server.app.config_payload())
+                return
+            if path == "/api/sessions":
+                self._json(200, self.server.app.list_sessions())
+                return
+            match = re.fullmatch(r"/api/sessions/([0-9a-f]{32})", path)
+            if match:
+                record = self.server.app._require_record(match.group(1))
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                channel = (query.get("channel") or ["group"])[0]
+                self._json(200, self.server.app.snapshot(record, channel))
+                return
+            match = re.fullmatch(r"/api/sessions/([0-9a-f]{32})/file", path)
+            if match:
+                record = self.server.app._require_record(match.group(1))
+                query = parse_qs(parsed.query, keep_blank_values=True)
+                result = self.server.app.read_file(record, query)
+                if (query.get("download") or ["0"])[0] in {"1", "true", "yes"}:
+                    data = str(result["content"]).encode("utf-8")
+                    filename = _safe_filename(PurePosixPath(result["path"]).name)
+                    self._headers(
+                        200,
+                        "text/plain; charset=utf-8",
+                        len(data),
+                        Content_Disposition=f'attachment; filename="{filename}"',
+                    )
+                    if self.command != "HEAD":
+                        self.wfile.write(data)
+                    return
+                self._json(200, result)
+                return
+            if path in {"/", "/index.html", "/app.js", "/styles.css"}:
+                self._serve_static(path)
+                return
+            self._error(404, "not_found", "接口或文件不存在")
+        except APIError as exc:
+            self._api_error(exc)
+        except TeamError as exc:
+            self._error(
+                self.server.app._status_for_code(getattr(exc, "code", None)),
+                getattr(exc, "code", "team_error"),
+                str(exc),
+            )
+        except (WorkspaceError, ScenarioError) as exc:
+            self._error(400, getattr(exc, "code", "workspace_error"), str(exc))
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:  # noqa: BLE001 - HTTP boundary never leaks exception text
+            self._error(500, "internal_error", "服务器内部错误")
+
+    def _serve_static(self, path: str) -> None:
+        name = "index.html" if path in {"/", "/index.html"} else path.lstrip("/")
+        root = self.server.app.web_ui_dir
+        if root.is_symlink():
+            self._error(404, "not_found", "静态文件不存在")
+            return
+        target = root / name
+        try:
+            if target.is_symlink() or not target.is_file():
+                self._error(404, "not_found", "静态文件不存在")
+                return
+            resolved = target.resolve(strict=False)
+            if not resolved.is_relative_to(root.resolve(strict=False)):
+                self._error(404, "not_found", "静态文件不存在")
+                return
+            size = resolved.stat().st_size
+            if size > MAX_STATIC_BYTES:
+                self._error(404, "not_found", "静态文件不存在")
+                return
+            data = resolved.read_bytes()
+        except OSError:
+            self._error(404, "not_found", "静态文件不存在")
+            return
+        self._headers(200, self._content_type(name), len(data))
+        if self.command != "HEAD":
+            self.wfile.write(data)
+
+    def do_POST(self) -> None:
+        try:
+            if not self._guard_request():
+                return
+            parsed = urlsplit(self.path)
+            path = parsed.path
+            body = self._read_json_body()
+            if path == "/api/sessions":
+                self._json(200, self.server.app.create_session(body))
+                return
+            match = re.fullmatch(r"/api/sessions/([0-9a-f]{32})/(message|run|reply|stop)", path)
+            if match is None:
+                self._error(404, "not_found", "接口不存在")
+                return
+            record = self.server.app._require_record(match.group(1))
+            action = match.group(2)
+            if action == "message":
+                self._json(200, self.server.app.send_message(record, body))
+                return
+            if action == "run":
+                self._json(200, self.server.app.start_run(record, body))
+                return
+            if action == "reply":
+                self._json(200, self.server.app.reply(record, body))
+                return
+            self._json(200, self.server.app.stop_run(record, body))
+        except APIError as exc:
+            self._api_error(exc)
+        except TeamError as exc:
+            self._error(
+                self.server.app._status_for_code(getattr(exc, "code", None)),
+                getattr(exc, "code", "team_error"),
+                str(exc),
+            )
+        except (WorkspaceError, ScenarioError) as exc:
+            self._error(400, getattr(exc, "code", "workspace_error"), str(exc))
+        except ProviderError:
+            self._error(502, "provider_error", "模型调用失败，未返回任何凭据或原始错误")
+        except (BrokenPipeError, ConnectionResetError):
+            return
+        except Exception:  # noqa: BLE001 - HTTP boundary never leaks exception text
+            self._error(500, "internal_error", "服务器内部错误")
+
+    def do_OPTIONS(self) -> None:
+        if self._guard_request():
+            self._error(405, "method_not_allowed", "不支持的方法")
+
+    def do_PUT(self) -> None:
+        if self._guard_request():
+            self._error(405, "method_not_allowed", "不支持的方法")
+
+    def do_DELETE(self) -> None:
+        if self._guard_request():
+            self._error(405, "method_not_allowed", "不支持的方法")
+
+    def _read_json_body(self) -> object:
+        raw_length = self.headers.get("Content-Length")
+        if raw_length is None:
+            self.close_connection = True
+            raise APIError(411, "length_required", "缺少请求长度")
+        try:
+            length = int(raw_length)
+        except (TypeError, ValueError) as exc:
+            raise APIError(400, "invalid_length", "请求长度无效") from exc
+        if length < 0:
+            raise APIError(400, "invalid_length", "请求长度无效")
+        if length > MAX_BODY_BYTES:
+            self.close_connection = True
+            raise APIError(413, "payload_too_large", "请求体超过 64 KiB")
+        data = self.rfile.read(length)
+        if len(data) != length:
+            raise APIError(400, "invalid_body", "请求体不完整")
+        try:
+            value = json.loads(data.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise APIError(400, "invalid_json", "请求体不是有效 JSON") from exc
+        if not isinstance(value, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        return value
+
+
+def make_server(
+    scenario_dir: str | Path,
+    sessions_root: str | Path,
+    *,
+    host: str = DEFAULT_HOST,
+    port: int = DEFAULT_PORT,
+    allow_live: bool = False,
+    private_config: object = None,
+    provider_factory: ProviderFactory | None = None,
+    sandbox_factory: Callable[[object], object] | None = None,
+    web_ui_dir: str | Path | None = None,
+) -> ThreadingHTTPServer:
+    """Create an independent loopback server; ``port=0`` binds an ephemeral port."""
+    bind_host = _loopback_host(host)
+    if not isinstance(port, int) or isinstance(port, bool) or not 0 <= port <= 65535:
+        raise ValueError("port must be an integer from 0 to 65535")
+    app = ChatApplication(
+        scenario_dir,
+        sessions_root,
+        allow_live=allow_live,
+        private_config=private_config,
+        provider_factory=provider_factory,
+        sandbox_factory=sandbox_factory,
+        web_ui_dir=web_ui_dir,
+    )
+    return _ChatHTTPServer((bind_host, port), app)
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="nlp-chat",
+        description=f"{APP_NAME}: local standard-library team chat server",
+    )
+    parser.add_argument("--scenario-dir", required=True)
+    parser.add_argument("--sessions-root", default="runs/web-chat")
+    parser.add_argument("--host", default=DEFAULT_HOST)
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT)
+    parser.add_argument("--allow-live", action="store_true")
+    parser.add_argument("--private-config", default=None)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    try:
+        server = make_server(
+            args.scenario_dir,
+            args.sessions_root,
+            host=args.host,
+            port=args.port,
+            allow_live=bool(args.allow_live),
+            private_config=args.private_config,
+        )
+    except (TypeError, ValueError, OSError) as exc:
+        print(f"nlp-chat: {exc}")
+        return 2
+    print(f"{APP_NAME} listening on http://{args.host}:{server.server_port}")
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -9,6 +9,7 @@ dependencies = ["langgraph>=1,<2", "httpx>=0.28,<1"]
 nlp-agents = "nlp_agents.cli:main"
 nlp-team = "nlp_agents.team_cli:main"
 nlp-evaluate = "nlp_agents.evaluation:main"
+nlp-chat = "nlp_agents.team_web:main"
 
 [build-system]
 requires = ["hatchling"]
@@ -29,4 +30,5 @@ packages = ["src/nlp_agents"]
 [tool.pytest.ini_options]
 markers = [
     "docker: opt-in real Docker tests; set NLP_DOCKER_TESTS=1 and cache the image",
+    "ui: opt-in headless Chromium local UI render; set NLP_UI_TESTS=1 and install chromium",
 ]

@@ -1,0 +1,41 @@
+{
+  "date": "2026-11-18",
+  "test_command": "NLP_UI_TESTS=1 uv run pytest -q",
+  "passed": 242,
+  "skipped_docker": 7,
+  "chat_http_cases": 14,
+  "render_regressions": 1,
+  "live_smoke": {
+    "session_id": "1fb4d6b6473a4076a44bea91f4a9ca0e",
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "requests_used": 2,
+    "usage": {
+      "completion_tokens": 10,
+      "prompt_tokens": 4848,
+      "total_tokens": 4858,
+      "unknown_calls": 0
+    },
+    "followup_reply_received": true,
+    "private_reply_absent_from_group": true,
+    "reply": "收到第二条消息"
+  },
+  "restart_restored_budget": 2,
+  "restart_auto_model_calls": 0,
+  "screenshots": {
+    "desktop": "1440x1000",
+    "mobile": "390x844"
+  },
+  "checks": [
+    "ruff",
+    "node syntax",
+    "wheel content hashes"
+  ],
+  "sources": {
+    "src/nlp_agents/team_web.py": "9a4183de548e08d4e1f0e302948b0f3c20abe5ef00394bafb91c9dd4902e9d60",
+    "src/nlp_agents/web_ui/app.js": "1c56ad9e3b235130cd1b83776f6dcacd83046542152b042bdef84805719e811f",
+    "src/nlp_agents/web_ui/index.html": "3d97cf35be000906caa54d44721ec16073d9b7b8582b89d16c83ea93609a41fc",
+    "src/nlp_agents/web_ui/styles.css": "b297020ccdb405e3e6882df79f57d9ddd34436da8e3350623896701e234e2e97"
+  },
+  "limits": "Browser control host unavailable. HTTP workflows and read-only headless DOM/screenshots verified; no claim of manual clicking every control, task-quality improvement, or new course benchmark success."
+}
