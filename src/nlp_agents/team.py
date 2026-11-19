@@ -1641,6 +1641,11 @@ class TeamRuntime:
                     "additional work, use delegate_task instead of sending a message "
                     "and going idle. Use finish_task after delivering the requested work."
                 ),
+                (
+                    "[WEB COLLABORATION] For large deliverables, write the content to "
+                    "files in small chunks with the existing file tools, respecting "
+                    "their limits, then use finish_task after the work is complete."
+                ),
             ]
         context = "\n".join(lines)
         if len(context) > HARNESS_CONTEXT_MAX_CHARS:
@@ -3249,6 +3254,8 @@ class TeamRuntime:
         task_id: str,
         reason: str,
         max_output_tokens: int | None = None,
+        *,
+        automatic: bool = False,
     ) -> dict:
         """Explicitly requeue one failed task without resetting budget or history."""
         task_id = str(task_id)
@@ -3315,7 +3322,7 @@ class TeamRuntime:
         self.state["agents"][agent_id]["status"] = "available"
         event = self._event(
             "task_retry",
-            sender="human",
+            sender="runtime" if automatic else "human",
             recipients=[agent_id],
             status="queued",
             task_id=task_id,

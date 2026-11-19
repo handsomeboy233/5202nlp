@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from nlp_agents import team_web
-from nlp_agents.providers import ProviderError
+from nlp_agents.providers import ProviderError, ProviderOutputLimitError
 from nlp_agents.team import ScriptedTeamProvider
 
 
@@ -74,6 +74,31 @@ class Factory:
         with self.lock:
             self.calls.append(agent_id)
         return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
+class OutputLimitThenFinishProvider:
+    def __init__(self, agent_id, state, attempts):
+        self.agent_id = agent_id
+        self.state = state
+        self.attempts = attempts
+
+    def respond(self, messages, tools):
+        position = self.state.get("position", 0)
+        self.state["position"] = position + 1
+        self.attempts.append(position)
+        if position == 0:
+            raise ProviderOutputLimitError("Fake", "length")
+        return assistant(calls=[call("f-retry", "finish_task", summary="Recovered.")])
+
+
+class OutputLimitThenFinishFactory:
+    def __init__(self):
+        self.attempts = []
+        self.lock = threading.Lock()
+
+    def __call__(self, agent_id, state, budget):
+        with self.lock:
+            return OutputLimitThenFinishProvider(agent_id, state, self.attempts)
 
 
 class BlockingFactory(Factory):
@@ -458,6 +483,47 @@ def test_auto_run_stops_at_budget_then_resumes_saved_work(server_factory):
     assert delivered["budget"]["requests_used"] == 5
 
 
+@pytest.mark.parametrize("fail_before_auto_run", [False, True])
+def test_auto_run_recovers_saved_output_limit_and_preserves_counters(
+    server_factory, fail_before_auto_run
+):
+    factory = OutputLimitThenFinishFactory()
+    client, _ = server_factory(factory=factory)
+    session_id = create_session(client, max_requests=16)["id"]
+    route = f"/api/sessions/{session_id}"
+    assert _state(client, session_id)["config"]["requested_output_tokens"] == 4096
+
+    if fail_before_auto_run:
+        assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+        failed = client.wait_job(session_id)
+        assert failed["job"]["error"]["code"] == "provider_output_limit"
+        assert failed["summary"]["budget"]["requests_used"] == 1
+
+    status, _, started = client.request("POST", route + "/run", {"auto": True})
+    assert status == 200, started
+    done = client.wait_job(session_id)
+    assert done["job"]["status"] == "done"
+    assert done["summary"]["tasks"]["1"]["delivered"] is True
+    assert done["summary"]["budget"]["requests_used"] == 2
+    assert done["summary"]["budget"]["steps_used"] == 2
+
+    state = _state(client, session_id)
+    assert state["config"]["requested_output_tokens"] == 8192
+    retries = [event for event in state["event_log"] if event["type"] == "task_retry"]
+    assert len(retries) == 1
+    assert retries[0]["old_max_output_tokens"] == 4096
+    assert retries[0]["new_max_output_tokens"] == 8192
+    assert retries[0]["sender"] == "runtime"
+    assert retries[0]["original_error"]["code"] == "provider_output_limit"
+    assert retries[0]["original_error"]["finish_reason"] == "length"
+    assert len(
+        [event for event in state["event_log"] if event["type"] == "provider_error"]
+    ) == 1
+    assert state["queue"] == []
+    assert state["active_item"] is None
+    assert factory.attempts == [0, 1]
+
+
 def test_approval_preview_gate_exactly_once_and_sandbox_execution(server_factory, tmp_path):
     scripts = {
         "lead": [assistant(calls=[call("x1", "execute_python", code="print('APPROVED-CODE')")])]
@@ -639,7 +705,7 @@ def test_fenced_multiline_task_survives_create_and_reload_exactly(server_factory
 
     state = _state(client, session_id)
     assert state["scenario"]["tasks"][0]["text"] == task
-    assert state["config"]["requested_output_tokens"] == 2048
+    assert state["config"]["requested_output_tokens"] == 4096
     assert state["config"]["timeout"] == 30
     assert state["config"]["max_history_messages"] == 128
 

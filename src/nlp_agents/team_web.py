@@ -28,6 +28,7 @@ from nlp_agents.sandbox import DockerSandbox
 from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
+    MAX_RETRY_OUTPUT_TOKENS,
     ProviderFactory,
     TeamError,
     TeamRuntime,
@@ -43,6 +44,12 @@ MIN_MAX_REQUESTS = 4
 MAX_MAX_REQUESTS = 160
 MAX_BATCH_STEPS = 3
 MAX_AUTO_PARALLEL = 3
+WEB_INITIAL_OUTPUT_TOKENS = 4096
+WEB_AUTO_OUTPUT_CAPS = {2048: 4096, 4096: MAX_RETRY_OUTPUT_TOKENS}
+AUTO_OUTPUT_RETRY_REASON = (
+    "Automatic web recovery after provider_output_limit; resume the exact saved "
+    "work item without replaying tools or a partial reply."
+)
 MAX_BODY_BYTES = 64 * 1024
 MAX_FILE_BYTES = 64 * 1024
 MAX_TITLE_CHARS = 120
@@ -629,7 +636,7 @@ class ChatApplication:
                 require_execution_approval=require_approval,
                 max_requests=max_requests,
                 max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
-                max_output_tokens=2048,
+                max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,
                 timeout=30,
                 max_history_messages=128,
             )
@@ -1359,11 +1366,95 @@ class ChatApplication:
             "task_busy",
             "live_not_allowed",
             "provider_unavailable",
+            "provider_output_limit",
             "task_active",
             "job_busy",
         }:
             return 409
         return 400
+
+    @staticmethod
+    def _output_limit_task_id(state: dict, preferred: str | None = None) -> str | None:
+        tasks = state.get("tasks")
+        if not isinstance(tasks, dict):
+            return None
+        candidates: list[str] = []
+        for value in (preferred, state.get("active_task_id")):
+            if isinstance(value, str) and value in tasks and value not in candidates:
+                candidates.append(value)
+        for value in tasks:
+            if isinstance(value, str) and value not in candidates:
+                candidates.append(value)
+        for task_id in candidates:
+            task = tasks.get(task_id)
+            if not isinstance(task, dict) or task.get("delivered"):
+                continue
+            error = task.get("error")
+            if isinstance(error, dict) and error.get("code") == "provider_output_limit":
+                return task_id
+        return None
+
+    @staticmethod
+    def _output_limit_message(runtime: TeamRuntime) -> str:
+        cap = runtime.state["config"].get("requested_output_tokens")
+        cap_text = str(cap) if isinstance(cap, int) and not isinstance(cap, bool) else "当前"
+        return (
+            f"模型输出达到单次输出上限（{cap_text} tokens），自动恢复已停止；"
+            "工作进度与累计用量已保留，请新建会话或缩短单次输出后重试。"
+        )
+
+    def _auto_recover_output_limit(
+        self, runtime: TeamRuntime, *, task_id: str | None = None
+    ) -> dict:
+        """Resume one saved truncated turn in auto mode, with bounded cap growth."""
+        state = runtime.state
+        if state.get("pending_human") is not None:
+            return {"status": "blocked", "reason": "pending_human"}
+        if state.get("active_item") is not None:
+            return {"status": "blocked", "reason": "active_item"}
+        budget = state["budget"]
+        remaining_requests = max(0, int(budget["max_requests"]) - int(budget["requests_used"]))
+        remaining_steps = max(0, int(budget["max_steps"]) - int(budget["steps_used"]))
+        if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
+            return {"status": "blocked", "reason": "budget"}
+        selected = self._output_limit_task_id(state, task_id)
+        if selected is None:
+            return {"status": "not_applicable"}
+        task = state["tasks"][selected]
+        if task.get("status") != "failed":
+            return {"status": "not_applicable"}
+        acceptance = state["acceptance"].get(selected)
+        verdict = acceptance.get("verdict") if isinstance(acceptance, dict) else None
+        if verdict != "unreviewed":
+            return {"status": "blocked", "reason": "reviewed"}
+        current = state["config"].get("requested_output_tokens")
+        if not isinstance(current, int) or isinstance(current, bool):
+            return {"status": "unrecoverable"}
+        next_cap = WEB_AUTO_OUTPUT_CAPS.get(current)
+        if next_cap is None:
+            return {"status": "unrecoverable"}
+        # Use only the exact saved work item; retry_task must never infer a new one.
+        if not runtime._valid_retry_item(task.get("retry_item"), selected):
+            return {"status": "unrecoverable"}
+        try:
+            result = runtime.retry_task(
+                selected,
+                AUTO_OUTPUT_RETRY_REASON,
+                max_output_tokens=next_cap,
+                automatic=True,
+            )
+        except TeamError as exc:
+            code = getattr(exc, "code", None)
+            if code in {"waiting_human", "task_active", "budget_exhausted"}:
+                return {"status": "blocked", "reason": code}
+            return {"status": "unrecoverable"}
+        return {
+            "status": "retried",
+            "task_id": selected,
+            "old_cap": current,
+            "new_cap": next_cap,
+            "result": result,
+        }
 
     def start_run(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):
@@ -1413,6 +1504,9 @@ class ChatApplication:
                         "会话预算已用尽，请先显式提高预算",
                     )
                 auto_quota = min(remaining_requests, remaining_steps)
+                # Resume a persisted truncated turn before the worker can observe
+                # an empty queue and report a misleading idle completion.
+                self._auto_recover_output_limit(runtime)
             with record.job_lock:
                 record.job = {
                     "status": "running",
@@ -1450,6 +1544,11 @@ class ChatApplication:
             or budget["steps_used"] >= budget["max_steps"]
         ):
             code = "budget_exhausted"
+        if code == "provider_output_limit":
+            return {
+                "code": code,
+                "message": ChatApplication._output_limit_message(runtime),
+            }
         return {
             "code": code,
             "message": (
@@ -1530,6 +1629,15 @@ class ChatApplication:
     def _run_auto_worker(
         self, record: _SessionRecord, runtime: TeamRuntime
     ) -> tuple[str, dict | None]:
+        with record.job_lock:
+            if bool(record.job.get("pause_requested")):
+                return "paused", None
+        recovery = self._auto_recover_output_limit(runtime)
+        if recovery["status"] == "unrecoverable":
+            return "error", {
+                "code": "provider_output_limit",
+                "message": self._output_limit_message(runtime),
+            }
         while True:
             with record.job_lock:
                 if bool(record.job.get("pause_requested")):
@@ -1568,6 +1676,18 @@ class ChatApplication:
             if terminal_status == "waiting_human":
                 return "paused", None
             if terminal_status in _FAILED_STEP_STATUSES:
+                with record.job_lock:
+                    if bool(record.job.get("pause_requested")):
+                        return "paused", None
+                if terminal_status == "failed":
+                    recovery = self._auto_recover_output_limit(runtime)
+                    if recovery["status"] == "retried":
+                        continue
+                    if recovery["status"] == "unrecoverable":
+                        return "error", {
+                            "code": "provider_output_limit",
+                            "message": self._output_limit_message(runtime),
+                        }
                 return "error", self._job_error_payload(runtime, terminal_status)
             return "done", None
 

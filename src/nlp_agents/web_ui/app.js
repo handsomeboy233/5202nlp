@@ -2380,9 +2380,13 @@
     if (job.status === 'paused') {
       card.appendChild(makeNode('p', 'job-note', '任务已暂停。你可以发送新的消息或继续执行。'));
     }
-    if (job.status === 'error') {
-      const errorText = job.error ? String(job.error) : '任务执行时出错。';
-      card.appendChild(makeNode('p', 'job-error', `执行时出错：${errorText}`));
+    const root = snapshot.summary?.tasks?.['1'];
+    const error = job.error || (root?.status === 'failed' ? root.error : null);
+    if (job.status === 'error' || error) {
+      const errorText = error?.code === 'provider_output_limit'
+        ? '模型回复达到单次输出上限。已保存工作进度。'
+        : (error?.message || '任务执行时出错。');
+      card.appendChild(makeNode('p', 'job-error', errorText));
     }
     if (budgetStats(snapshot).exhausted) {
       card.appendChild(makeNode('p', 'job-note is-warning', '请求预算已用尽，可在上方显式提高预算后继续；累计用量不会重置。'));
