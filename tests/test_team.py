@@ -1,6 +1,7 @@
 import copy
 import hashlib
 import json
+import threading
 
 import pytest
 
@@ -69,6 +70,36 @@ class ProviderFactory:
 
     def __call__(self, agent_id, state, budget):
         self.calls.append(agent_id)
+        return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
+class BarrierProvider(ScriptedTeamProvider):
+    def __init__(self, agent_id, responses, state, barrier):
+        super().__init__(agent_id, responses, state)
+        self.barrier = barrier
+
+    def respond(self, messages, tools):
+        self.barrier.wait(timeout=5)
+        return super().respond(messages, tools)
+
+
+class WaveProviderFactory(ProviderFactory):
+    def __init__(self, scripts, wave_agents=("dev", "qa")):
+        super().__init__(scripts)
+        self.wave_agents = frozenset(wave_agents)
+        self.barrier = threading.Barrier(len(self.wave_agents))
+        self.wave_budgets = []
+        self.wave_providers = []
+
+    def __call__(self, agent_id, state, budget):
+        self.calls.append(agent_id)
+        if agent_id in self.wave_agents and budget.max_calls == 1:
+            provider = BarrierProvider(
+                agent_id, self.scripts.get(agent_id, []), state, self.barrier
+            )
+            self.wave_budgets.append(budget)
+            self.wave_providers.append(provider)
+            return provider
         return ScriptedTeamProvider(agent_id, self.scripts.get(agent_id, []), state)
 
 
@@ -1326,6 +1357,101 @@ def test_invalid_recipient_self_and_cycle_are_tool_errors(tmp_path, scenario_roo
     ]
     assert any(item.get("code") == "cyclic_delegation" for item in dev_observations)
     assert runtime.state["counters"]["delegation_hops"] == 1
+
+
+@pytest.mark.parametrize("developer_needs_another_turn", [False, True])
+def test_step_wave_overlaps_sibling_inference_and_applies_in_queue_order(
+    tmp_path, scenario_root, developer_needs_another_turn
+):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="dev", task="Draft part one."),
+                    call("d2", "delegate_task", recipient="qa", task="Check part one."),
+                ]
+            )
+        ],
+        "dev": [assistant(calls=[call("fd", "finish_task", summary="Developer part done.")])],
+        "qa": [assistant(calls=[call("fq", "finish_task", summary="QA part done.")])],
+    }
+    if developer_needs_another_turn:
+        scripts["dev"].insert(
+            0, assistant(calls=[call("wd", "write_text", path="draft.md", content="Draft.")])
+        )
+    factory = WaveProviderFactory(scripts)
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts, provider_factory=factory)
+    runtime.start_task("1")
+
+    assert [outcome["status"] for outcome in runtime.step_wave()] == ["continue"]
+    outcomes = runtime.step_wave(max_parallel=3)
+
+    assert [outcome["status"] for outcome in outcomes] == [
+        "continue" if developer_needs_another_turn else "subtask_completed",
+        "subtask_completed",
+    ]
+    assert [outcome["agent_id"] for outcome in outcomes] == ["dev", "qa"]
+    assert len(factory.wave_budgets) == 2
+    assert len({id(budget) for budget in factory.wave_budgets}) == 2
+    assert len({id(provider) for provider in factory.wave_providers}) == 2
+    assert all(budget.max_calls == 1 for budget in factory.wave_budgets)
+    assert runtime.state["budget"]["requests_used"] == 3
+    assert runtime.state["budget"]["steps_used"] == 3
+    assert runtime.state["agents"]["dev"]["provider_state"]["position"] == 1
+    assert runtime.state["agents"]["qa"]["provider_state"]["position"] == 1
+    attempts = [event for event in runtime.state["event_log"] if event["type"] == "wave_attempt"]
+    assert [event["recipient"] for event in attempts] == ["dev", "qa"]
+    assert all(event["status"] == "applied" for event in attempts)
+    if developer_needs_another_turn:
+        assert runtime.state["queue"][0]["recipient"] == "dev"
+        assert runtime.workspaces["dev"].read_text("draft.md")["content"] == "Draft."
+        assert runtime.step()["status"] == "subtask_completed"
+    continuations = [item for item in runtime.state["queue"] if item.get("continuation")]
+    assert len(continuations) == 1
+    assert continuations[0]["recipient"] == "lead"
+    assert runtime.state["tasks"]["1"]["delivered"] is False
+
+
+def test_step_wave_pauses_first_sibling_and_discards_later_response(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="dev", task="Draft part one."),
+                    call("d2", "delegate_task", recipient="qa", task="Check part one."),
+                ]
+            )
+        ],
+        "dev": [assistant(calls=[call("h1", "ask_human", question="Which draft?")])],
+        "qa": [assistant(calls=[call("fq", "finish_task", summary="QA must not run yet.")])],
+    }
+    factory = WaveProviderFactory(scripts)
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts, provider_factory=factory)
+    runtime.start_task("1")
+    runtime.step_wave()
+
+    outcomes = runtime.step_wave(max_parallel=2)
+
+    assert len(outcomes) == 1
+    assert outcomes[0]["status"] == "waiting_human"
+    assert outcomes[0]["agent_id"] == "dev"
+    assert runtime.state["pending_human"]["agent_id"] == "dev"
+    assert runtime.state["budget"]["requests_used"] == 3
+    assert runtime.state["budget"]["steps_used"] == 3
+    assert runtime.state["agents"]["qa"]["provider_state"].get("position", 0) == 0
+    queued = [item["recipient"] for item in runtime.state["queue"]]
+    assert queued == ["qa"]
+    assert not any(
+        message.get("role") == "assistant" for message in runtime.state["agents"]["qa"]["messages"]
+    )
+    discarded = [event for event in runtime.state["event_log"] if event["type"] == "wave_discarded"]
+    assert len(discarded) == 1
+    assert discarded[0]["recipient"] == "qa"
+    assert discarded[0]["reason"] == "waiting_human"
+    assert discarded[0]["tool_call_count"] == 1
+    assert not any(
+        event.get("status") == "subtask_completed" for event in runtime.state["event_log"]
+    )
 
 
 def test_export_labels_private_dialogue_and_artifact_manifest(tmp_path, scenario_root):

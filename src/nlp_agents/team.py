@@ -19,6 +19,7 @@ import subprocess
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -1098,6 +1099,9 @@ class TeamRuntime:
         self.workspaces: dict[str, Workspace] = {}
         self.sandboxes: dict[str, Any] = {}
         self._providers: dict[str, ProviderProtocol] = {}
+        # Callers (for example the web worker) opt in to extra generic
+        # collaboration guidance. Legacy CLI step behavior stays unchanged.
+        self.collaborative_mode = False
         self._usage_seen = {
             "prompt_tokens": 0,
             "completion_tokens": 0,
@@ -1621,6 +1625,23 @@ class TeamRuntime:
                 + ("." if approval else "; approval is not required in this session.")
             ),
         ]
+        if getattr(self, "collaborative_mode", False):
+            lines[6:6] = [
+                (
+                    "[WEB COLLABORATION] When several genuinely independent specialist "
+                    "tasks are ready, issue all of their delegate_task calls in the same "
+                    "turn so their model inference can overlap. Do not serialize them or "
+                    "ask the human to confirm routine, reversible delegation."
+                ),
+                (
+                    "Coordinators: integrate the specialists' returned results after they "
+                    "return. Specialists: put the actionable result in your return, or "
+                    "publish the file to your parent and include the artifact ID. "
+                    "send_message only records a message. When you need a response or "
+                    "additional work, use delegate_task instead of sending a message "
+                    "and going idle. Use finish_task after delivering the requested work."
+                ),
+            ]
         context = "\n".join(lines)
         if len(context) > HARNESS_CONTEXT_MAX_CHARS:
             context = context[: HARNESS_CONTEXT_MAX_CHARS - 3].rstrip() + "..."
@@ -1686,6 +1707,253 @@ class TeamRuntime:
                 state_usage["unknown_calls"] += delta
             self._usage_seen["unknown_calls"] = unknown
         self.state["budget"]["usage"] = state_usage
+
+    def _record_isolated_usage(self, budget: object) -> None:
+        """Add a fresh per-invocation budget's usage to the session exactly once."""
+        usage = getattr(budget, "usage", None)
+        if not isinstance(usage, dict):
+            return
+        state_usage = self.state["budget"]["usage"]
+        for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            value = usage.get(key)
+            if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+                state_usage[key] = (state_usage.get(key) or 0) + value
+        unknown = usage.get("unknown_calls")
+        if isinstance(unknown, int) and not isinstance(unknown, bool) and unknown >= 0:
+            state_usage["unknown_calls"] = state_usage.get("unknown_calls", 0) + unknown
+        self.state["budget"]["usage"] = state_usage
+
+    def _merge_provider_state(self, agent_id: str, provider: object) -> None:
+        """Copy a completed invocation's state into persisted role state in place."""
+        snapshot = getattr(provider, "state", None)
+        if not isinstance(snapshot, dict):
+            snapshot = getattr(provider, "provider_state", None)
+        if not isinstance(snapshot, dict):
+            return
+        persisted = self.state["agents"][agent_id]["provider_state"]
+        merged = copy.deepcopy(snapshot)
+        # Mutate in place so a cached provider holding this dict observes the merge.
+        persisted.clear()
+        persisted.update(merged)
+
+    def _prepare_invocation(
+        self,
+        item: dict,
+        *,
+        isolated: bool,
+        provider: ProviderProtocol | None = None,
+    ) -> dict:
+        """Snapshot one provider call on the main thread; never mutate runtime state.
+
+        An isolated invocation gets a deep copy of role provider state and a fresh
+        CallBudget, so sibling inference shares no mutable provider or accounting.
+        """
+        agent_id = item["recipient"]
+        task_id = item["task_id"]
+        if provider is None:
+            if isolated:
+                if self.provider_factory is None:
+                    raise TeamError("No provider factory is configured", "provider_unavailable")
+                budget = CallBudget(
+                    max_calls=1,
+                    max_output_tokens=self.state["config"]["requested_output_tokens"],
+                    timeout=self.state["config"]["timeout"],
+                )
+                provider_state = copy.deepcopy(self.state["agents"][agent_id]["provider_state"])
+                provider = self.provider_factory(agent_id, provider_state, budget)
+            else:
+                provider = self._provider_for(agent_id)
+        budget = getattr(provider, "budget", None)
+        context = self._experience_context(agent_id, task_id, item)
+        messages = self._provider_messages(agent_id, context, item)
+        tools = team_tool_definitions(
+            self.sandboxes[agent_id],
+            web_enabled=self.web_research is not None,
+            git_enabled=self.git_service is not None,
+            html_enabled=task_id in self.state["config"].get("html_tasks", []),
+        )
+        return {
+            "agent_id": agent_id,
+            "task_id": task_id,
+            "item": item,
+            "provider": provider,
+            "budget": budget,
+            "messages": messages,
+            "tools": tools,
+        }
+
+    def _activate_item(self, item: dict) -> None:
+        self.state["active_item"] = item
+        self.state["agents"][item["recipient"]]["status"] = "working"
+        self._event(
+            "agent_activated",
+            sender=item.get("sender", "runtime"),
+            recipients=[item["recipient"]],
+            status="active",
+            task_id=item["task_id"],
+            chain=item.get("chain", []),
+            depth=item.get("depth", 0),
+        )
+
+    def _apply_step_response(self, item: dict, reply: dict) -> str:
+        """Apply one validated model response serially, returning the step outcome."""
+        agent_id = item["recipient"]
+        task_id = item["task_id"]
+        task = self.state["tasks"][task_id]
+        self.state["agents"][agent_id]["turns"] += 1
+        self._append_message(agent_id, reply)
+        self._event(
+            "assistant_response",
+            sender=agent_id,
+            recipients=[agent_id],
+            status="responded",
+            task_id=task_id,
+            content=reply.get("content"),
+            tool_call_count=len(reply.get("tool_calls") or []),
+            private=True,
+        )
+        calls = reply.get("tool_calls") or []
+        if not calls:
+            content = reply.get("content")
+            if item.get("kind") == "delegation" and isinstance(content, str) and content.strip():
+                self._return_child_text(agent_id, task_id, item, content)
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+            self._event(
+                "turn_complete",
+                sender=agent_id,
+                recipients=[agent_id],
+                status="continue" if self.state["queue"] else "idle",
+                task_id=task_id,
+                private=True,
+            )
+            if self.state["queue"]:
+                return "continue"
+            if task["status"] == "delivered":
+                return "delivered"
+            return "idle"
+        if len(calls) > self.state["config"]["max_tool_calls"]:
+            self._failure(
+                task_id,
+                TeamError("Too many tool calls in one response", "tool_limit"),
+                "tool_batch",
+                item=item,
+                agent_id=agent_id,
+            )
+            return self.state["tasks"][task_id]["status"]
+        outcome = self._process_batch(agent_id, task_id, calls)
+        if outcome == "delivered":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+            self.state["queue"] = [
+                queued for queued in self.state["queue"] if queued["task_id"] != task_id
+            ]
+        elif outcome == "subtask_completed":
+            self.state["active_item"] = None
+            self.state["agents"][agent_id]["status"] = "available"
+        elif outcome == "waiting_human":
+            self.state["pending_human"] = self.state["pending_human"]
+        else:
+            self._yield_to_queued_delegation(agent_id, task_id)
+        return outcome
+
+    def _find_wave_attempt(self, event_id: object) -> dict | None:
+        if not isinstance(event_id, str):
+            return None
+        for event in reversed(self.state["event_log"]):
+            if event.get("event_id") == event_id:
+                return event
+        return None
+
+    def _set_wave_attempt_status(self, event_id: object, status: str, **extra: Any) -> None:
+        event = self._find_wave_attempt(event_id)
+        if event is None:
+            return
+        event["status"] = status
+        event.update(extra)
+
+    def _audit_discarded_wave_invocation(self, invocation: dict, reason: str) -> None:
+        """Persist an audit record for a computed response that was never applied."""
+        agent_id = invocation["agent_id"]
+        task_id = invocation["task_id"]
+        item = invocation["item"]
+        reply = invocation.get("reply")
+        error = invocation.get("error")
+        tool_call_count = 0
+        if isinstance(reply, dict):
+            tool_call_count = len(reply.get("tool_calls") or [])
+        diagnostic: dict[str, Any] = {}
+        if isinstance(error, Exception):
+            failure = _safe_failure(error, "provider")
+            diagnostic = {
+                "error_type": failure["type"],
+                "error_code": failure.get("code"),
+                "error_message": failure["message"],
+            }
+        self._set_wave_attempt_status(
+            invocation.get("attempt_event_id"),
+            "discarded",
+            discard_reason=reason,
+            tool_call_count=tool_call_count,
+            **diagnostic,
+        )
+        self._event(
+            "wave_discarded",
+            sender="runtime",
+            recipients=[agent_id],
+            status="discarded",
+            task_id=task_id,
+            recipient=item.get("recipient"),
+            parent=item.get("parent"),
+            depth=item.get("depth", 0),
+            reason=reason,
+            attempt_event_id=invocation.get("attempt_event_id"),
+            tool_call_count=tool_call_count,
+            private=True,
+            **diagnostic,
+        )
+        agent = self.state["agents"][agent_id]
+        if agent.get("status") == "working":
+            agent["status"] = "available"
+
+    def _wave_candidates(self, max_parallel: int) -> list[dict]:
+        """Return the contiguous front run of independent sibling delegations."""
+        if self.state["active_item"] is not None or self.state["pending_human"] is not None:
+            return []
+        queue = self.state["queue"]
+        if len(queue) < 2:
+            return []
+        first = queue[0]
+        if (
+            not isinstance(first, dict)
+            or first.get("kind") != "delegation"
+            or first.get("continuation") is True
+            or not isinstance(first.get("parent"), str)
+            or not isinstance(first.get("task_id"), str)
+        ):
+            return []
+        depth = first.get("depth")
+        if not isinstance(depth, int) or isinstance(depth, bool) or depth < 0:
+            return []
+        identity = (first["task_id"], first["parent"], depth)
+        recipients: set[str] = set()
+        candidates: list[dict] = []
+        for item in queue:
+            if len(candidates) >= max_parallel:
+                break
+            if (
+                not isinstance(item, dict)
+                or item.get("kind") != "delegation"
+                or item.get("continuation") is True
+                or (item.get("task_id"), item.get("parent"), item.get("depth")) != identity
+            ):
+                break
+            recipient = item.get("recipient")
+            if not isinstance(recipient, str) or recipient in recipients:
+                break
+            recipients.add(recipient)
+            candidates.append(item)
+        return candidates if len(candidates) >= 2 else []
 
     def _account_step(self) -> None:
         if not self._step_accounted and self._step_started is not None:
@@ -3107,18 +3375,22 @@ class TeamRuntime:
             if not self.state["queue"]:
                 status = "idle" if self.state["active_task_id"] else "no_task"
                 return self._outcome(status)
-            item = self.state["queue"].pop(0)
-            self.state["active_item"] = item
-            self.state["agents"][item["recipient"]]["status"] = "working"
-            self._event(
-                "agent_activated",
-                sender=item.get("sender", "runtime"),
-                recipients=[item["recipient"]],
-                status="active",
-                task_id=item["task_id"],
-                chain=item.get("chain", []),
-                depth=item.get("depth", 0),
-            )
+            queue = self.state["queue"]
+            next_index = 0
+            if self.collaborative_mode and queue[0].get("continuation"):
+                parent = queue[0]
+                chain = parent["chain"]
+                for index, candidate in enumerate(queue[1:], 1):
+                    child_chain = candidate["chain"]
+                    if (
+                        candidate["task_id"] == parent["task_id"]
+                        and len(child_chain) > len(chain)
+                        and child_chain[: len(chain)] == chain
+                    ):
+                        next_index = index
+                        break
+            item = queue.pop(next_index)
+            self._activate_item(item)
         task_id = item["task_id"]
         task = self.state["tasks"][task_id]
         agent_id = item["recipient"]
@@ -3139,16 +3411,8 @@ class TeamRuntime:
         budget["requests_used"] += 1
         try:
             provider = self._provider_for(agent_id)
-            context = self._experience_context(agent_id, task_id, item)
-            reply = provider.respond(
-                self._provider_messages(agent_id, context, item),
-                team_tool_definitions(
-                    self.sandboxes[agent_id],
-                    web_enabled=self.web_research is not None,
-                    git_enabled=self.git_service is not None,
-                    html_enabled=task_id in self.state["config"].get("html_tasks", []),
-                ),
-            )
+            invocation = self._prepare_invocation(item, isolated=False, provider=provider)
+            reply = provider.respond(invocation["messages"], invocation["tools"])
             reply = _validate_reply(reply)
         except Exception as exc:  # noqa: BLE001 - provider failures are diagnostics
             # Record usage exactly once on this failure path. Validation failures
@@ -3161,72 +3425,180 @@ class TeamRuntime:
             return self._outcome(self.state["tasks"][task_id]["status"])
         if provider is not None:
             self._record_usage(provider)
-        self.state["agents"][agent_id]["turns"] += 1
-        self._append_message(agent_id, reply)
-        self._event(
-            "assistant_response",
-            sender=agent_id,
-            recipients=[agent_id],
-            status="responded",
-            task_id=task_id,
-            content=reply.get("content"),
-            tool_call_count=len(reply.get("tool_calls") or []),
-            private=True,
-        )
-        calls = reply.get("tool_calls") or []
-        if not calls:
-            content = reply.get("content")
-            if (
-                item.get("kind") == "delegation"
-                and isinstance(content, str)
-                and content.strip()
-            ):
-                self._return_child_text(agent_id, task_id, item, content)
-            self.state["active_item"] = None
-            self.state["agents"][agent_id]["status"] = "available"
-            self._event(
-                "turn_complete",
-                sender=agent_id,
-                recipients=[agent_id],
-                status="continue" if self.state["queue"] else "idle",
-                task_id=task_id,
-                private=True,
-            )
-            self._account_step()
-            self._save()
-            if self.state["queue"]:
-                return self._outcome("continue", agent_id=agent_id)
-            if task["status"] == "delivered":
-                return self._outcome("delivered", agent_id=agent_id)
-            return self._outcome("idle", agent_id=agent_id)
-        if len(calls) > self.state["config"]["max_tool_calls"]:
-            self._failure(
-                task_id,
-                TeamError("Too many tool calls in one response", "tool_limit"),
-                "tool_batch",
-                item=item,
-                agent_id=agent_id,
-            )
-            self._account_step()
-            self._save()
-            return self._outcome(self.state["tasks"][task_id]["status"])
-        outcome = self._process_batch(agent_id, task_id, calls)
-        if outcome == "delivered":
-            self.state["active_item"] = None
-            self.state["agents"][agent_id]["status"] = "available"
-            self.state["queue"] = [
-                queued for queued in self.state["queue"] if queued["task_id"] != task_id
-            ]
-        elif outcome == "subtask_completed":
-            self.state["active_item"] = None
-            self.state["agents"][agent_id]["status"] = "available"
-        elif outcome == "waiting_human":
-            self.state["pending_human"] = self.state["pending_human"]
-        else:
-            self._yield_to_queued_delegation(agent_id, task_id)
+        outcome = self._apply_step_response(item, reply)
         self._account_step()
         self._save()
         return self._outcome(outcome, agent_id=agent_id)
+
+    def step_wave(self, max_parallel: int = 3) -> list[dict]:
+        """Run ready sibling delegations with overlapping model inference.
+
+        Only a contiguous front run of independent delegations (same parent,
+        root task and depth; distinct recipients) is eligible.  A single step is
+        returned unchanged when no wave is possible, so callers can use this as
+        the normal web-worker scheduler.  Tool calls, approvals, messages and
+        every state write are applied serially in original queue order.
+        """
+        _positive_int("max_parallel", max_parallel)
+        budget = self.state["budget"]
+        candidates = self._wave_candidates(max_parallel)
+        if not candidates:
+            return [self.step()]
+        remaining_requests = max(0, budget["max_requests"] - budget["requests_used"])
+        remaining_steps = max(0, budget["max_steps"] - budget["steps_used"])
+        limit = min(len(candidates), remaining_requests, remaining_steps)
+        candidates = candidates[: max(0, limit)]
+        if len(candidates) < 2 or (self.state["provider"]["live"] and not self.allow_live):
+            return [self.step()]
+
+        # Reserve every attempted call before any inference starts.  A crash or
+        # partial failure therefore cannot make the global budget under-count.
+        budget["requests_used"] += len(candidates)
+        budget["steps_used"] += len(candidates)
+        self._step_started = time.perf_counter()
+        self._step_accounted = False
+        invocations: list[dict] = []
+        for index, item in enumerate(candidates):
+            attempt = self._event(
+                "wave_attempt",
+                sender="runtime",
+                recipients=[item["recipient"]],
+                status="reserved",
+                task_id=item["task_id"],
+                recipient=item["recipient"],
+                parent=item.get("parent"),
+                depth=item.get("depth", 0),
+                wave_index=index,
+                private=True,
+            )
+            self.state["agents"][item["recipient"]]["status"] = "working"
+            invocations.append(
+                {
+                    "agent_id": item["recipient"],
+                    "task_id": item["task_id"],
+                    "item": item,
+                    "attempt_event_id": attempt["event_id"],
+                    "provider": None,
+                    "budget": None,
+                    "messages": None,
+                    "tools": None,
+                    "error": None,
+                    "reply": None,
+                }
+            )
+        self._save()
+
+        # Build all provider instances, budgets, messages and tool schemas on the
+        # main thread.  Worker threads only call respond() on their own snapshot.
+        for invocation in invocations:
+            try:
+                prepared = self._prepare_invocation(invocation["item"], isolated=True)
+                invocation.update(
+                    {
+                        "provider": prepared["provider"],
+                        "budget": prepared["budget"],
+                        "messages": prepared["messages"],
+                        "tools": prepared["tools"],
+                    }
+                )
+            except Exception as exc:  # noqa: BLE001 - reported per invocation
+                invocation["error"] = exc
+
+        def infer(invocation: dict) -> None:
+            if invocation["error"] is not None:
+                return
+            try:
+                invocation["reply"] = invocation["provider"].respond(
+                    invocation["messages"], invocation["tools"]
+                )
+            except Exception as exc:  # noqa: BLE001 - reported on the main thread
+                invocation["error"] = exc
+
+        with ThreadPoolExecutor(max_workers=len(invocations)) as executor:
+            list(executor.map(infer, invocations))
+
+        # Merge usage and validation results deterministically before application.
+        for invocation in invocations:
+            if invocation["budget"] is not None:
+                self._record_isolated_usage(invocation["budget"])
+            error = invocation["error"]
+            if error is None:
+                try:
+                    invocation["reply"] = _validate_reply(invocation["reply"])
+                except Exception as exc:  # noqa: BLE001 - reported per invocation
+                    invocation["error"] = exc
+                    error = exc
+            usage = getattr(invocation["budget"], "usage", None)
+            extra: dict[str, Any] = {}
+            if isinstance(usage, dict):
+                extra["usage"] = copy.deepcopy(usage)
+            if isinstance(error, Exception):
+                failure = _safe_failure(error, "provider")
+                extra.update(
+                    {
+                        "error_type": failure["type"],
+                        "error_code": failure.get("code"),
+                        "error_message": failure["message"],
+                    }
+                )
+                self._set_wave_attempt_status(invocation["attempt_event_id"], "failed", **extra)
+            else:
+                self._set_wave_attempt_status(invocation["attempt_event_id"], "responded", **extra)
+        self._save()
+
+        results: list[dict] = []
+        deferred: list[dict] = []
+        discard_reason: str | None = None
+        for index, invocation in enumerate(invocations):
+            item = invocation["item"]
+            agent_id = invocation["agent_id"]
+            task_id = invocation["task_id"]
+            if discard_reason is not None:
+                self._audit_discarded_wave_invocation(invocation, discard_reason)
+                continue
+            if item not in self.state["queue"]:
+                self._audit_discarded_wave_invocation(invocation, "queue_removed")
+                discard_reason = "queue_removed"
+                continue
+            self.state["queue"].remove(item)
+            self._activate_item(item)
+            if invocation["error"] is not None:
+                self._failure(
+                    task_id,
+                    invocation["error"],
+                    "provider",
+                    item=item,
+                    agent_id=agent_id,
+                )
+                outcome = self.state["tasks"][task_id]["status"]
+            else:
+                self._merge_provider_state(agent_id, invocation["provider"])
+                self._set_wave_attempt_status(invocation["attempt_event_id"], "applied")
+                outcome = self._apply_step_response(item, invocation["reply"])
+            results.append(self._outcome(outcome, agent_id=agent_id))
+            if outcome == "waiting_human":
+                discard_reason = "waiting_human"
+            elif outcome in {"failed", "budget_exhausted"}:
+                discard_reason = "prior_failure"
+            elif outcome == "delivered":
+                discard_reason = "task_delivered"
+            elif index + 1 < len(invocations) and self.state["active_item"] is not None:
+                # A sibling can finish its current tool turn while still having
+                # more work. Preserve it and apply the other ready replies.
+                deferred.append(self.state["active_item"])
+                self.state["active_item"] = None
+                self.state["queue"].append(deferred[-1])
+            self._save()
+
+        if deferred:
+            queue = self.state["queue"]
+            for item in reversed(deferred):
+                if item in queue:
+                    queue.remove(item)
+                    queue.insert(0, item)
+        self._account_step()
+        self._save()
+        return results
 
     def run(self, max_steps: int | None = None) -> dict:
         if max_steps is not None:

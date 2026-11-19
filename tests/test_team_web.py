@@ -157,9 +157,7 @@ class Client:
         if body is not None:
             raw_body = json.dumps(body, ensure_ascii=False).encode("utf-8")
             request_headers.setdefault("Content-Type", "application/json")
-        status, response_headers, raw = self.raw(
-            method, path, raw_body, request_headers
-        )
+        status, response_headers, raw = self.raw(method, path, raw_body, request_headers)
         payload = json.loads(raw.decode("utf-8")) if raw else None
         return status, response_headers, payload
 
@@ -167,9 +165,7 @@ class Client:
         deadline = time.monotonic() + timeout
         last = None
         while time.monotonic() < deadline:
-            status, _, last = self.request(
-                "GET", f"/api/sessions/{session_id}?channel=group"
-            )
+            status, _, last = self.request("GET", f"/api/sessions/{session_id}?channel=group")
             assert status == 200
             if last["job"]["status"] != "running":
                 return last
@@ -274,9 +270,7 @@ def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_facto
     snapshot = create_session(client)
     session_id = snapshot["id"]
 
-    status, _, _ = client.request(
-        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
-    )
+    status, _, _ = client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})
     assert status == 200
     done = client.wait_job(session_id)
     assert done["summary"]["tasks"]["1"]["delivered"] is True
@@ -292,7 +286,9 @@ def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_facto
     assert reopened["summary"]["tasks"]["1"]["verdict"] == "unreviewed"
     assert reopened["summary"]["queue_length"] == 1
     assert reopened["summary"]["budget"]["requests_used"] == 1
-    assert any(event["type"] == "session_revision" for event in _state(client, session_id)["event_log"])
+    assert any(
+        event["type"] == "session_revision" for event in _state(client, session_id)["event_log"]
+    )
 
     archives = sorted((client.sessions_root / session_id / "archive").iterdir())
     assert len(archives) == 1
@@ -300,9 +296,7 @@ def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_facto
     assert archived["tasks"]["1"]["delivered"] is True
     assert archived["budget"]["requests_used"] == 1
 
-    status, _, _ = client.request(
-        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
-    )
+    status, _, _ = client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})
     assert status == 200
     revised = client.wait_job(session_id)
     assert revised["summary"]["tasks"]["1"]["delivered"] is True
@@ -319,9 +313,7 @@ def _state(client, session_id):
 def test_async_job_reentry_polling_and_step_limit(server_factory):
     scripts = {
         "lead": [
-            assistant(
-                calls=[call("d1", "delegate_task", recipient="dev", task="small task")]
-            )
+            assistant(calls=[call("d1", "delegate_task", recipient="dev", task="small task")])
         ],
         "dev": [assistant(content="finished")],
     }
@@ -330,9 +322,7 @@ def test_async_job_reentry_polling_and_step_limit(server_factory):
     snapshot = create_session(client)
     session_id = snapshot["id"]
 
-    status, _, started = client.request(
-        "POST", f"/api/sessions/{session_id}/run", {"steps": 2}
-    )
+    status, _, started = client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 2})
     assert status == 200
     assert started["job"]["status"] == "running"
     assert factory.entered.wait(5)
@@ -341,9 +331,7 @@ def test_async_job_reentry_polling_and_step_limit(server_factory):
     assert polled["busy"] is True
     assert len(factory.calls) == 1
 
-    status, _, busy = client.request(
-        "POST", f"/api/sessions/{session_id}/run", {"steps": 1}
-    )
+    status, _, busy = client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})
     assert status == 409
     assert busy["error"]["code"] == "job_busy"
 
@@ -390,7 +378,9 @@ def test_channel_privacy_and_pending_only_on_matching_role(server_factory):
     assert group["pending"] is None
     assert group["summary"]["pending_human"] is None
     assert group["files"] == []
-    assert all(set(item) == {"id", "agent_id", "type", "status", "timestamp"} for item in group["activity"])
+    assert all(
+        set(item) == {"id", "agent_id", "type", "status", "timestamp"} for item in group["activity"]
+    )
 
     lead = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]
     assert "SECRET-LEAD-ANALYSIS" in json.dumps(lead, ensure_ascii=False)
@@ -411,16 +401,12 @@ def test_channel_privacy_and_pending_only_on_matching_role(server_factory):
 
 
 def test_question_reply_is_exactly_once(server_factory):
-    scripts = {
-        "lead": [assistant(calls=[call("h1", "ask_human", question="Clarify please?")])]
-    }
+    scripts = {"lead": [assistant(calls=[call("h1", "ask_human", question="Clarify please?")])]}
     client, _ = server_factory(scripts=scripts)
     session_id = create_session(client)["id"]
     assert client.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
     client.wait_job(session_id)
-    pending = client.request(
-        "GET", f"/api/sessions/{session_id}?channel=lead"
-    )[2]["pending"]
+    pending = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]["pending"]
     assert pending["kind"] == "question"
 
     status, _, answered = client.request(
@@ -443,20 +429,45 @@ def test_question_reply_is_exactly_once(server_factory):
     assert duplicate["error"]["code"] == "already_answered"
 
 
-def test_approval_preview_gate_exactly_once_and_sandbox_execution(server_factory, tmp_path):
+def test_auto_run_stops_at_budget_then_resumes_saved_work(server_factory):
+    book = SandboxBook()
     scripts = {
         "lead": [
-            assistant(
-                calls=[call("x1", "execute_python", code="print('APPROVED-CODE')")]
-            )
+            assistant(calls=[call("x1", "execute_python", code="print(1)")]),
+            assistant(calls=[call("w1", "write_text", path="draft.md", content="draft")]),
+            assistant(calls=[call("c1", "count_words", text="draft")]),
+            assistant(calls=[call("c2", "count_words", text="draft")]),
+            assistant(calls=[call("f1", "finish_task", summary="Draft ready.")]),
         ]
+    }
+    client, _ = server_factory(scripts=scripts, sandbox_factory=book.factory)
+    session_id = create_session(client, max_requests=4)["id"]
+    route = f"/api/sessions/{session_id}"
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    stopped = client.wait_job(session_id)
+    assert stopped["summary"]["budget"]["requests_used"] == 4
+    assert stopped["job"]["error"]["code"] == "budget_exhausted"
+    assert book.calls == ["print(1)"]
+    assert client.request("POST", route + "/budget", {"max_requests": 4})[0] == 409
+    status, _, raised = client.request("POST", route + "/budget", {"max_requests": 12})
+    assert status == 200
+    assert raised["summary"]["budget"]["requests_used"] == 4
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    delivered = client.wait_job(session_id)["summary"]
+    assert delivered["tasks"]["1"]["delivered"] is True
+    assert delivered["budget"]["requests_used"] == 5
+
+
+def test_approval_preview_gate_exactly_once_and_sandbox_execution(server_factory, tmp_path):
+    scripts = {
+        "lead": [assistant(calls=[call("x1", "execute_python", code="print('APPROVED-CODE')")])]
     }
     book = SandboxBook()
     root = tmp_path / "shared-web-chat"
     live, _ = server_factory(
         scripts=scripts, allow_live=True, sessions_root=root, sandbox_factory=book.factory
     )
-    session_id = create_session(live)["id"]
+    session_id = create_session(live, require_execution_approval=True)["id"]
     assert live.request("POST", f"/api/sessions/{session_id}/run", {"steps": 1})[0] == 200
     paused = live.wait_job(session_id)
     assert paused["job"]["status"] == "paused"
@@ -514,9 +525,7 @@ def test_file_bounds_symlinks_origin_host_and_private_config(server_factory):
     (lead_dir / "link.md").symlink_to(lead_dir / "secret.md")
 
     query = urlencode({"agent_id": "lead", "path": "note.md"})
-    status, _, file_payload = client.request(
-        "GET", f"/api/sessions/{session_id}/file?{query}"
-    )
+    status, _, file_payload = client.request("GET", f"/api/sessions/{session_id}/file?{query}")
     assert status == 200
     assert file_payload["content"] == "SAFE-FILE-CONTENT"
     assert file_payload["truncated"] is False
@@ -557,9 +566,7 @@ def test_file_bounds_symlinks_origin_host_and_private_config(server_factory):
     assert status == 403
     assert rejected["error"]["code"] == "invalid_origin"
 
-    status, _, rejected = client.request(
-        "GET", "/api/config", headers={"Host": "evil.example"}
-    )
+    status, _, rejected = client.request("GET", "/api/config", headers={"Host": "evil.example"})
     assert status == 403
     assert rejected["error"]["code"] == "invalid_host"
 
@@ -637,9 +644,7 @@ def test_fenced_multiline_task_survives_create_and_reload_exactly(server_factory
     assert state["config"]["max_history_messages"] == 128
 
     reloaded, _ = server_factory(allow_live=False, sessions_root=root)
-    status, _, again = reloaded.request(
-        "GET", f"/api/sessions/{session_id}?channel=group"
-    )
+    status, _, again = reloaded.request("GET", f"/api/sessions/{session_id}?channel=group")
     assert status == 200
     assert _state(reloaded, session_id)["scenario"]["tasks"][0]["text"] == task
     assert again["id"] == session_id
@@ -851,9 +856,7 @@ class _RenderedText(HTMLParser):
     os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
     reason="opt-in headless Chromium render; set NLP_UI_TESTS=1 with chromium installed",
 )
-def test_headless_lead_render_shows_each_reply_once_without_billing(
-    server_factory, tmp_path
-):
+def test_headless_lead_render_shows_each_reply_once_without_billing(server_factory, tmp_path):
     scripts = {
         "lead": [
             assistant(content="UNIQUE-UI-REPLY-ONE"),
@@ -906,8 +909,7 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(
     except subprocess.TimeoutExpired as exc:
         pytest.fail(f"headless Chromium timed out after {exc.timeout}s")
     assert rendered.returncode == 0, (
-        f"headless Chromium failed with exit code {rendered.returncode}: "
-        f"{rendered.stderr[-800:]}"
+        f"headless Chromium failed with exit code {rendered.returncode}: {rendered.stderr[-800:]}"
     )
 
     dom = rendered.stdout
@@ -920,8 +922,7 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(
     for marker in ("UNIQUE-UI-REPLY-ONE", "UNIQUE-UI-REPLY-TWO"):
         count = rich_text.count(marker)
         assert count == 1, (
-            f"{marker} appeared {count} times in rendered message text; "
-            f"DOM excerpt: {dom[:600]}"
+            f"{marker} appeared {count} times in rendered message text; DOM excerpt: {dom[:600]}"
         )
 
     budget = "".join(probe.by_id["budgetUsed"]).strip()
@@ -931,8 +932,7 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(
         f"header rendered a terminal status {header!r}; DOM excerpt: {dom[:600]}"
     )
     assert "等待新消息" in header, (
-        f"header did not offer waiting for a new message: {header!r}; "
-        f"DOM excerpt: {dom[:600]}"
+        f"header did not offer waiting for a new message: {header!r}; DOM excerpt: {dom[:600]}"
     )
 
     after = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]

@@ -151,9 +151,12 @@ class DockerSandbox:
         cpus: float = DEFAULT_CPUS,
         pids_limit: int = DEFAULT_PIDS_LIMIT,
         docker: str = "docker",
+        read_only_workspace: bool = False,
     ):
         if not isinstance(workspace, Workspace):
             raise SandboxError("A Workspace is required", code="invalid_workspace")
+        if not isinstance(read_only_workspace, bool):
+            raise SandboxError("read_only_workspace must be a boolean", code="invalid_config")
         self.workspace = workspace
         self.image = validate_image(image)
         self.timeout = _positive_float("timeout", timeout)
@@ -165,6 +168,7 @@ class DockerSandbox:
             raise SandboxError("cpus limit is unreasonably large", code="invalid_config")
         self.pids_limit = _positive_int("pids_limit", pids_limit)
         self.docker = _validate_executable(docker)
+        self.read_only_workspace = read_only_workspace
 
     def setup_command(self) -> list[str]:
         return docker_pull_command(self.image, self.docker)
@@ -211,6 +215,9 @@ class DockerSandbox:
         if not isinstance(container_name, str) or not _CONTAINER_NAME_RE.fullmatch(container_name):
             raise SandboxError("Invalid generated container name", code="invalid_container_name")
         source = self._validated_mount_source()
+        mount = f"type=bind,source={source},target=/workspace"
+        if self.read_only_workspace:
+            mount = f"{mount},readonly"
         return [
             self.docker,
             "run",
@@ -239,7 +246,7 @@ class DockerSandbox:
             "--pids-limit",
             str(self.pids_limit),
             "--mount",
-            f"type=bind,source={source},target=/workspace",
+            mount,
             "--workdir",
             "/workspace",
             "--env",
@@ -475,6 +482,7 @@ class DockerSandbox:
         result = {
             "image": self.image,
             "container_name": container_name,
+            "read_only_workspace": self.read_only_workspace,
             "exit_code": outcome.exit_code,
             "stdout": outcome.stdout,
             "stderr": outcome.stderr,

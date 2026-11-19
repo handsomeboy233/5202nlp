@@ -24,6 +24,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
 from nlp_agents.providers import ProviderError
+from nlp_agents.sandbox import DockerSandbox
 from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
@@ -37,10 +38,11 @@ from nlp_agents.workspace import WorkspaceError
 APP_NAME = "团队工作台 / NLP Studio"
 DEFAULT_HOST = "127.0.0.1"
 DEFAULT_PORT = 7860
-DEFAULT_MAX_REQUESTS = 16
+DEFAULT_MAX_REQUESTS = 64
 MIN_MAX_REQUESTS = 4
-MAX_MAX_REQUESTS = 40
+MAX_MAX_REQUESTS = 160
 MAX_BATCH_STEPS = 3
+MAX_AUTO_PARALLEL = 3
 MAX_BODY_BYTES = 64 * 1024
 MAX_FILE_BYTES = 64 * 1024
 MAX_TITLE_CHARS = 120
@@ -63,6 +65,9 @@ PRIVATE_CONFIG_KEYS = (
 PUBLIC_MESSAGE_TYPES = frozenset(
     {"task_started", "group_message", "finish_task", "session_revision"}
 )
+NONTERMINAL_STEP_STATUSES = frozenset({"continue", "queued", "subtask_completed"})
+_FINISHED_STEP_STATUSES = frozenset({"delivered", "idle", "no_task"})
+_FAILED_STEP_STATUSES = frozenset({"failed", "budget_exhausted"})
 _SECRET_PATTERN = re.compile(
     r"(?:sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._~+/-]{8,})",
     re.IGNORECASE,
@@ -340,6 +345,32 @@ class ChatApplication:
 
         return factory
 
+    def _require_execution_approval(self, session_path: Path) -> bool:
+        """Read the persisted approval policy before constructing sandboxes.
+
+        Missing or unreadable config is treated as approval-required, matching the
+        core runtime's safe default. Existing sessions therefore keep their policy.
+        """
+        try:
+            state = json.loads(session_path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+            return True
+        config = state.get("config") if isinstance(state, dict) else None
+        if not isinstance(config, dict):
+            return True
+        return bool(config.get("require_execution_approval", True))
+
+    def _sandbox_factory_for(self, *, require_execution_approval: bool):
+        if self.sandbox_factory is not None:
+            return self.sandbox_factory
+
+        read_only = not require_execution_approval
+
+        def factory(workspace: object):
+            return DockerSandbox(workspace, read_only_workspace=read_only)
+
+        return factory
+
     def _secret_values(self) -> list[str]:
         values = {
             self.private_config.get(key, "")
@@ -384,8 +415,7 @@ class ChatApplication:
                 "id": scenario.scenario_id,
                 "label": scenario.title,
                 "description": (
-                    f"{scenario.source_name} · {len(scenario.roles)} 个角色 · "
-                    "保留原始角色提示词"
+                    f"{scenario.source_name} · {len(scenario.roles)} 个角色 · 保留原始角色提示词"
                 ),
                 "roles": [
                     {"agent_id": role.agent_id, "role": role.role} for role in scenario.roles
@@ -398,6 +428,18 @@ class ChatApplication:
             "providers": providers,
             "profiles": profiles,
             "max_batch_steps": MAX_BATCH_STEPS,
+            "max_auto_parallel": MAX_AUTO_PARALLEL,
+            "default_max_requests": DEFAULT_MAX_REQUESTS,
+            "min_max_requests": MIN_MAX_REQUESTS,
+            "max_max_requests": MAX_MAX_REQUESTS,
+            "default_budget": DEFAULT_MAX_REQUESTS,
+            "min_budget": MIN_MAX_REQUESTS,
+            "max_budget": MAX_MAX_REQUESTS,
+            "budget_limits": {
+                "default": DEFAULT_MAX_REQUESTS,
+                "min": MIN_MAX_REQUESTS,
+                "max": MAX_MAX_REQUESTS,
+            },
         }
 
     # ------------------------------------------------------------------
@@ -409,11 +451,7 @@ class ChatApplication:
         except OSError as exc:
             raise ValueError("Sessions root could not be listed") from exc
         for child in children:
-            if (
-                not child.is_dir()
-                or child.is_symlink()
-                or not SESSION_ID_RE.fullmatch(child.name)
-            ):
+            if not child.is_dir() or child.is_symlink() or not SESSION_ID_RE.fullmatch(child.name):
                 continue
             meta_path = child / "meta.json"
             session_path = child / "session.json"
@@ -444,11 +482,12 @@ class ChatApplication:
 
     def _load_runtime(self, record: _SessionRecord, *, with_factory: bool) -> TeamRuntime:
         provider = str(record.meta["provider"])
+        approval_required = self._require_execution_approval(record.session_path)
         return TeamRuntime.load(
             record.session_path,
             provider_factory=self._factory_for(provider) if with_factory else None,
             allow_live=self.allow_live,
-            sandbox_factory=self.sandbox_factory,
+            sandbox_factory=self._sandbox_factory_for(require_execution_approval=approval_required),
         )
 
     def _require_record(self, session_id: str) -> _SessionRecord:
@@ -467,6 +506,10 @@ class ChatApplication:
             "steps_completed": int(job.get("steps_completed", 0)),
             "max_steps": int(job.get("max_steps", 0)),
             "pause_requested": bool(job.get("pause_requested", False)),
+            "auto": bool(job.get("auto", False)),
+            "mode": str(job.get("mode", "auto" if job.get("auto") else "steps")),
+            "max_parallel": int(job.get("max_parallel", 1)),
+            "collaborative_mode": bool(job.get("collaborative_mode", False)),
         }
         if job.get("error") is not None:
             result["error"] = copy.deepcopy(job["error"])
@@ -519,12 +562,10 @@ class ChatApplication:
                 f"| Agent ID | Role |\n|---|---|\n{table}\n\n{sections}\n"
             ),
             "02_task_1.md": (
-                f"# Scenario {number}, Task 1: {safe_title}\n\n"
-                f"```text\n{initial_scaffold}\n```\n"
+                f"# Scenario {number}, Task 1: {safe_title}\n\n```text\n{initial_scaffold}\n```\n"
             ),
             "03_task_2.md": (
-                f"# Scenario {number}, Task 2: 占位任务\n\n"
-                f"```text\n{placeholder}\n```\n"
+                f"# Scenario {number}, Task 2: 占位任务\n\n```text\n{placeholder}\n```\n"
             ),
         }
 
@@ -554,6 +595,13 @@ class ChatApplication:
         if title_value is not None and not isinstance(title_value, str):
             raise APIError(400, "invalid_title", "标题必须是文本")
         title = _one_line(title_value or raw_task, MAX_TITLE_CHARS) or "新会话"
+        require_approval = body.get("require_execution_approval", False)
+        if not isinstance(require_approval, bool):
+            raise APIError(
+                400,
+                "invalid_require_execution_approval",
+                "require_execution_approval 必须是布尔值",
+            )
         if self.allow_live and not self._provider_configured(provider):
             raise APIError(400, "provider_not_configured", "该模型提供方尚未配置凭据")
         scenario = self.scenarios[profile]
@@ -575,7 +623,10 @@ class ChatApplication:
                 scenario.scenario_id,
                 provider_name=provider,
                 allow_live=self.allow_live,
-                sandbox_factory=self.sandbox_factory,
+                sandbox_factory=self._sandbox_factory_for(
+                    require_execution_approval=require_approval
+                ),
+                require_execution_approval=require_approval,
                 max_requests=max_requests,
                 max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
                 max_output_tokens=2048,
@@ -609,7 +660,9 @@ class ChatApplication:
     def list_sessions(self) -> dict:
         sessions: list[dict] = []
         for record in sorted(
-            self.records.values(), key=lambda item: str(item.meta.get("created_at", "")), reverse=True
+            self.records.values(),
+            key=lambda item: str(item.meta.get("created_at", "")),
+            reverse=True,
         ):
             try:
                 runtime = self._load_runtime(record, with_factory=False)
@@ -627,11 +680,14 @@ class ChatApplication:
                         "title": str(record.meta.get("title", "新会话")),
                         "profile": str(record.meta["profile"]),
                         "provider": str(record.meta["provider"]),
-                        "created_at": str(state.get("created_at", record.meta.get("created_at", ""))),
+                        "created_at": str(
+                            state.get("created_at", record.meta.get("created_at", ""))
+                        ),
                         "updated_at": str(state.get("updated_at", "")),
                         "status": status,
                         "requests_used": int(summary["budget"]["requests_used"]),
                         "max_requests": int(summary["budget"]["max_requests"]),
+                        "budget_exhausted": bool(summary["budget"].get("exhausted")),
                         "busy": self._busy(record),
                     }
                 )
@@ -664,9 +720,7 @@ class ChatApplication:
         allowed = ("recipient", "sender", "kind", "depth", "chain", "task_id")
         return {key: copy.deepcopy(value[key]) for key in allowed if key in value}
 
-    def _hide_private_completions(
-        self, summary: dict, state: dict, selected: str
-    ) -> None:
+    def _hide_private_completions(self, summary: dict, state: dict, selected: str) -> None:
         """Hide task summaries whose latest root completion was a private UI turn."""
         tasks = summary.get("tasks")
         if not isinstance(tasks, dict):
@@ -683,11 +737,7 @@ class ChatApplication:
                 latest_finish[task_id] = (turns[index], sender)
         for task_id, (turn, sender) in latest_finish.items():
             task = tasks.get(task_id)
-            if (
-                isinstance(task, dict)
-                and turn != "group"
-                and (selected != turn or sender != turn)
-            ):
+            if isinstance(task, dict) and turn != "group" and (selected != turn or sender != turn):
                 task["summary"] = None
 
     def _visible_events(self, state: dict, channel: str) -> list[dict]:
@@ -698,9 +748,7 @@ class ChatApplication:
             if event.get("type") != "finish_task":
                 return True
             turn = turns[index]
-            return turn == "group" or (
-                channel == turn and event.get("sender") == turn
-            )
+            return turn == "group" or (channel == turn and event.get("sender") == turn)
 
         visible: list[dict] = []
         for index, event in enumerate(events):
@@ -708,13 +756,10 @@ class ChatApplication:
                 continue
             if channel == "group":
                 if not event.get("private") and (
-                    event.get("group") is True
-                    or event.get("type") in PUBLIC_MESSAGE_TYPES
+                    event.get("group") is True or event.get("type") in PUBLIC_MESSAGE_TYPES
                 ):
                     visible.append(event)
-            elif event.get("sender") == channel or channel in (
-                event.get("recipients") or []
-            ):
+            elif event.get("sender") == channel or channel in (event.get("recipients") or []):
                 visible.append(event)
         return visible
 
@@ -736,9 +781,7 @@ class ChatApplication:
                 {
                     "id": str(event.get("event_id", "")),
                     "sender": str(event.get("sender", "")),
-                    "recipients": [
-                        str(item) for item in (event.get("recipients") or [])
-                    ],
+                    "recipients": [str(item) for item in (event.get("recipients") or [])],
                     "type": str(event.get("type", "")),
                     "content": content,
                     "timestamp": str(event.get("timestamp", "")),
@@ -751,7 +794,7 @@ class ChatApplication:
         return [
             {
                 "id": str(event.get("event_id", "")),
-                "agent_id": str(event.get("sender", "")),
+                "agent_id": str(event.get("recipient") or event.get("sender", "")),
                 "type": str(event.get("type", "")),
                 "status": str(event.get("status", "")),
                 "timestamp": str(event.get("timestamp", "")),
@@ -786,9 +829,7 @@ class ChatApplication:
                         if name == "execute_python" and isinstance(parsed.get("code"), str):
                             preview["code"] = parsed["code"]
                         else:
-                            preview.update(
-                                {str(key): value for key, value in parsed.items()}
-                            )
+                            preview.update({str(key): value for key, value in parsed.items()})
         return {
             "request_id": str(pending.get("request_id", "")),
             "agent_id": str(pending.get("agent_id", "")),
@@ -859,6 +900,25 @@ class ChatApplication:
         pending_matches = isinstance(pending, dict) and pending.get("agent_id") == selected
         if selected == "group" or not pending_matches:
             summary["pending_human"] = None
+        approval_required = bool(state["config"].get("require_execution_approval", True))
+        activity_events = events
+        if selected == "group":
+            visible_ids = {event["event_id"] for event in events}
+            collaboration = {
+                "delegation",
+                "wave_attempt",
+                "subtask_completed",
+                "subtask_returned",
+                "parent_continuation",
+            }
+            activity_events = [
+                event
+                for event, turn in zip(
+                    state["event_log"], self._event_turns(state["event_log"]), strict=True
+                )
+                if event["event_id"] in visible_ids
+                or (turn == "group" and event["type"] in collaboration)
+            ]
         payload = {
             "id": record.id,
             "title": str(record.meta.get("title", "新会话")),
@@ -866,12 +926,18 @@ class ChatApplication:
             "provider": str(record.meta["provider"]),
             "model": self._provider_model(str(record.meta["provider"])),
             "summary": summary,
+            "execution_policy": {
+                "require_execution_approval": approval_required,
+                "sandbox_read_only": not approval_required,
+                "sandbox_network": "none",
+                "automatic_routine_python": not approval_required,
+            },
             "busy": job.get("status") == "running",
             "job": job,
             "roles": roles,
             "channel": selected,
             "messages": self._messages(events),
-            "activity": self._activity(events),
+            "activity": self._activity(activity_events),
             "pending": pending_payload,
             "files": files,
         }
@@ -951,9 +1017,7 @@ class ChatApplication:
         try:
             runtime = self._load_runtime(record, with_factory=False)
             state = runtime.state
-            role_ids = [
-                str(role["agent_id"]) for role in state["scenario"]["roles"]
-            ]
+            role_ids = [str(role["agent_id"]) for role in state["scenario"]["roles"]]
             if not isinstance(raw_recipient, str):
                 raise APIError(400, "invalid_recipient", "收件人必须是 group 或角色 id")
             recipient = raw_recipient.strip()
@@ -1067,10 +1131,217 @@ class ChatApplication:
                 raise APIError(409, getattr(exc, "code", "reply_failed"), "回复处理失败") from exc
             self._write_meta(record)
             agent_id = pending.get("agent_id") if isinstance(pending, dict) else None
-            channel = agent_id if isinstance(agent_id, str) and agent_id in runtime.state["agents"] else "group"
+            channel = (
+                agent_id
+                if isinstance(agent_id, str) and agent_id in runtime.state["agents"]
+                else "group"
+            )
             return self.snapshot(record, channel)
         finally:
             self._release(record)
+
+    # ------------------------------------------------------------------
+    # Explicit, audited budget increases
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _valid_retry_item(state: dict, item: object, task_id: str) -> bool:
+        if not isinstance(item, dict):
+            return False
+        if item.get("recipient") not in state["agents"]:
+            return False
+        if item.get("task_id") != task_id:
+            return False
+        chain = item.get("chain")
+        if not isinstance(chain, list) or not all(
+            isinstance(role, str) and role in state["agents"] for role in chain
+        ):
+            return False
+        depth = item.get("depth")
+        return isinstance(depth, int) and not isinstance(depth, bool) and depth >= 0
+
+    def _retry_context_available(self, state: dict, task_id: str, task: dict) -> bool:
+        """Resume only the original saved work item, not an inferred root task."""
+        return self._valid_retry_item(state, task.get("retry_item"), task_id)
+
+    def _budget_task_id(self, state: dict) -> str:
+        active_task_id = state.get("active_task_id")
+        if isinstance(active_task_id, str) and active_task_id in state["tasks"]:
+            return active_task_id
+        for task_id in ("1", "2"):
+            task = state["tasks"].get(task_id)
+            if isinstance(task, dict) and task.get("status") == "budget_exhausted":
+                return task_id
+        return "1"
+
+    def raise_budget(self, record: _SessionRecord, body: object) -> dict:
+        """Explicitly raise one session budget while preserving cumulative usage."""
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        target = body.get("max_requests")
+        if target is None:
+            target = body.get("new_max_requests")
+        if target is None:
+            raise APIError(400, "invalid_max_requests", "缺少新的 max_requests")
+        target = _positive_int(target, "max_requests")
+        if target > MAX_MAX_REQUESTS:
+            raise APIError(
+                400,
+                "invalid_max_requests",
+                f"max_requests 不能超过 {MAX_MAX_REQUESTS}",
+            )
+        self._require_writable(record)
+        try:
+            runtime = self._load_runtime(record, with_factory=False)
+            state = runtime.state
+            backup = copy.deepcopy(state)
+            budget = state["budget"]
+            current = int(budget["max_requests"])
+            used = int(budget["requests_used"])
+            old_steps = int(budget["max_steps"])
+            used_steps = int(budget["steps_used"])
+            if target <= current:
+                raise APIError(
+                    409,
+                    "budget_not_increased",
+                    f"新预算必须高于当前上限 {current}",
+                )
+            if target < used:
+                raise APIError(
+                    400,
+                    "invalid_max_requests",
+                    f"新预算不能低于已用请求数 {used}",
+                )
+            new_steps = max(
+                old_steps,
+                DEFAULT_MAX_STEPS,
+                target * 3,
+                used_steps + max(1, target - used),
+            )
+            budget["max_requests"] = target
+            budget["max_steps"] = new_steps
+            budget["exhausted"] = False
+            budget["exhausted_reason"] = None
+
+            task_id = self._budget_task_id(state)
+            task = state["tasks"].get(task_id)
+            if not isinstance(task, dict):
+                task = None
+            acceptance = state["acceptance"].get(task_id, {})
+            verdict = acceptance.get("verdict") if isinstance(acceptance, dict) else None
+            task_error = task.get("error") if isinstance(task, dict) else None
+            budget_error = isinstance(task_error, dict) and task_error.get("code") in {
+                "budget_exhausted",
+                "request_budget",
+                "step_budget",
+            }
+            needs_retry = bool(
+                task
+                and not task.get("delivered")
+                and task.get("status") != "delivered"
+                and (task.get("status") == "budget_exhausted" or budget_error)
+            )
+            queue_pending = bool(state.get("queue"))
+            active_pending = state.get("active_item") is not None
+            human_pending = state.get("pending_human") is not None
+            can_retry = bool(
+                needs_retry
+                and not queue_pending
+                and not active_pending
+                and not human_pending
+                and verdict in {None, "unreviewed"}
+                and self._retry_context_available(state, task_id, task)
+            )
+            if needs_retry and task is not None:
+                if active_pending or queue_pending:
+                    task["status"] = "running"
+                    task["error"] = None
+                elif can_retry:
+                    task["status"] = "failed"
+                    task["error"] = None
+                else:
+                    task["status"] = "failed"
+                    task["error"] = {
+                        "code": "retry_context_unavailable",
+                        "message": (
+                            "预算已提高，但未找到可安全恢复的失败上下文；"
+                            "请新建会话或在角色频道发送新的说明后继续。"
+                        ),
+                    }
+
+            event = runtime._event(
+                "budget_increased",
+                sender="human",
+                recipients=[],
+                status="raised",
+                task_id=task_id,
+                old_max_requests=current,
+                new_max_requests=target,
+                old_max_steps=old_steps,
+                new_max_steps=new_steps,
+                requests_used=used,
+                steps_used=used_steps,
+                requeued=can_retry,
+                reason="explicit_raise",
+            )
+            runtime._save()
+            if can_retry:
+                try:
+                    runtime.retry_task(
+                        task_id,
+                        "Explicit budget raise requeues the saved retry context.",
+                    )
+                except TeamError as exc:
+                    runtime.state = backup
+                    runtime._save()
+                    raise APIError(
+                        self._status_for_code(getattr(exc, "code", None)),
+                        getattr(exc, "code", "retry_unavailable"),
+                        str(exc),
+                    ) from exc
+
+            if can_retry:
+                notice = (
+                    f"预算上限已从 {current} 提高到 {target}；"
+                    "已恢复保存的失败上下文并重新排队，累计用量保持不变。"
+                )
+            elif human_pending:
+                notice = f"预算上限已从 {current} 提高到 {target}；当前待处理回复保持不变。"
+            elif queue_pending:
+                notice = (
+                    f"预算上限已从 {current} 提高到 {target}；"
+                    "现有队列会继续执行，累计用量保持不变。"
+                )
+            elif needs_retry:
+                notice = (
+                    f"预算上限已从 {current} 提高到 {target}；"
+                    "未找到可安全恢复的失败上下文，请新建会话或发送新的说明后继续。"
+                )
+            else:
+                notice = (
+                    f"预算上限已从 {current} 提高到 {target}；"
+                    "累计用量保持不变，可以继续发送消息或运行。"
+                )
+            snapshot = self.snapshot(record, "group")
+            snapshot["budget"] = copy.deepcopy(runtime.state["budget"])
+            snapshot["budget_change"] = {
+                "old_max_requests": current,
+                "new_max_requests": target,
+                "old_max_steps": old_steps,
+                "new_max_steps": new_steps,
+                "requests_used": used,
+                "steps_used": used_steps,
+                "requeued": can_retry,
+                "event_id": str(event.get("event_id", "")),
+                "message": notice,
+            }
+            snapshot["message"] = notice
+            return snapshot
+        finally:
+            self._release(record)
+
+    def increase_budget(self, record: _SessionRecord, body: object) -> dict:
+        """Compatibility alias for the explicit budget operation."""
+        return self.raise_budget(record, body)
 
     # ------------------------------------------------------------------
     # Bounded async jobs
@@ -1083,6 +1354,8 @@ class ChatApplication:
             "already_answered",
             "waiting_human",
             "budget_exhausted",
+            "budget_not_increased",
+            "retry_context_unavailable",
             "task_busy",
             "live_not_allowed",
             "provider_unavailable",
@@ -1095,10 +1368,19 @@ class ChatApplication:
     def start_run(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):
             raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
-        steps = body.get("steps", 1)
-        steps = _positive_int(steps, "steps")
-        if not 1 <= steps <= MAX_BATCH_STEPS:
-            raise APIError(400, "invalid_steps", f"steps 必须在 1 到 {MAX_BATCH_STEPS} 之间")
+        auto = body.get("auto", False)
+        if not isinstance(auto, bool):
+            raise APIError(400, "invalid_auto", "auto 必须是布尔值")
+        steps = 1
+        if not auto:
+            steps = body.get("steps", 1)
+            steps = _positive_int(steps, "steps")
+            if not 1 <= steps <= MAX_BATCH_STEPS:
+                raise APIError(
+                    400,
+                    "invalid_steps",
+                    f"steps 必须在 1 到 {MAX_BATCH_STEPS} 之间",
+                )
         if not self.allow_live:
             raise APIError(409, "live_not_allowed", "当前服务未启用模型执行")
         provider = str(record.meta["provider"])
@@ -1110,17 +1392,43 @@ class ChatApplication:
             with record.job_lock:
                 if record.job.get("status") == "running":
                     raise APIError(409, "job_busy", "会话已有运行中的任务")
+            auto_quota = steps
+            if auto:
+                try:
+                    runtime = self._load_runtime(record, with_factory=False)
+                except (TeamError, WorkspaceError, ScenarioError) as exc:
+                    raise APIError(409, "invalid_state", "会话状态无法读取") from exc
+                state = runtime.state
+                if state.get("pending_human") is not None:
+                    raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
+                budget = state["budget"]
+                remaining_requests = max(
+                    0, int(budget["max_requests"]) - int(budget["requests_used"])
+                )
+                remaining_steps = max(0, int(budget["max_steps"]) - int(budget["steps_used"]))
+                if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
+                    raise APIError(
+                        409,
+                        "budget_exhausted",
+                        "会话预算已用尽，请先显式提高预算",
+                    )
+                auto_quota = min(remaining_requests, remaining_steps)
+            with record.job_lock:
                 record.job = {
                     "status": "running",
                     "steps_completed": 0,
-                    "max_steps": steps,
+                    "max_steps": auto_quota,
                     "pause_requested": False,
+                    "auto": auto,
+                    "mode": "auto" if auto else "steps",
+                    "max_parallel": MAX_AUTO_PARALLEL if auto else 1,
+                    "collaborative_mode": True,
                 }
         finally:
             record.lock.release()
         thread = threading.Thread(
             target=self._run_worker,
-            args=(record, steps),
+            args=(record, steps, auto),
             name=f"chat-job-{record.id[:8]}",
             daemon=True,
         )
@@ -1128,49 +1436,44 @@ class ChatApplication:
         thread.start()
         return {"job": self._job_snapshot(record)}
 
-    def _run_worker(self, record: _SessionRecord, steps: int) -> None:
+    @staticmethod
+    def _job_error_payload(runtime: TeamRuntime, status: str) -> dict:
+        last_error = runtime.state.get("last_error")
+        code = "job_failed"
+        if isinstance(last_error, dict) and isinstance(last_error.get("code"), str):
+            code = last_error["code"]
+        budget = runtime.state["budget"]
+        if (
+            status == "budget_exhausted"
+            or budget.get("exhausted")
+            or budget["requests_used"] >= budget["max_requests"]
+            or budget["steps_used"] >= budget["max_steps"]
+        ):
+            code = "budget_exhausted"
+        return {
+            "code": code,
+            "message": (
+                "调用预算已用尽，可提高预算继续"
+                if code == "budget_exhausted"
+                else "运行失败，请查看角色频道状态"
+            ),
+        }
+
+    def _run_worker(self, record: _SessionRecord, steps: int, auto: bool = False) -> None:
         final_status = "done"
         error_payload: dict | None = None
         try:
             with record.lock:
                 runtime = self._load_runtime(record, with_factory=True)
-                for index in range(steps):
-                    with record.job_lock:
-                        if bool(record.job.get("pause_requested")):
-                            final_status = "paused"
-                            break
-                    outcome = runtime.step()
-                    with record.job_lock:
-                        record.job["steps_completed"] = index + 1
-                    status = str(outcome.get("status", ""))
-                    if status == "waiting_human":
-                        final_status = "paused"
-                        break
-                    if status in {"delivered", "idle", "no_task"}:
-                        final_status = "done"
-                        break
-                    if status in {"failed", "budget_exhausted"}:
-                        final_status = "error"
-                        last_error = runtime.state.get("last_error")
-                        code = "job_failed"
-                        if isinstance(last_error, dict) and isinstance(
-                            last_error.get("code"), str
-                        ):
-                            code = last_error["code"]
-                        if status == "budget_exhausted":
-                            code = "budget_exhausted"
-                        error_payload = {
-                            "code": code,
-                            "message": "模型或运行时步骤失败，请查看角色频道状态",
-                        }
-                        break
+                # Web chat opts in to generic collaboration guidance; the CLI
+                # runtime keeps its original step-only behavior and prompts.
+                runtime.collaborative_mode = True
+                if auto:
+                    final_status, error_payload = self._run_auto_worker(record, runtime)
                 else:
-                    final_status = "done"
+                    final_status, error_payload = self._run_step_worker(record, runtime, steps)
                 with record.job_lock:
-                    if (
-                        bool(record.job.get("pause_requested"))
-                        and final_status != "error"
-                    ):
+                    if bool(record.job.get("pause_requested")) and final_status != "error":
                         final_status = "paused"
         except (TeamError, WorkspaceError, ScenarioError, ProviderError) as exc:
             final_status = "error"
@@ -1189,6 +1492,84 @@ class ChatApplication:
                     record.job["error"] = error_payload
                 else:
                     record.job.pop("error", None)
+
+    def _run_step_worker(
+        self, record: _SessionRecord, runtime: TeamRuntime, steps: int
+    ) -> tuple[str, dict | None]:
+        final_status = "done"
+        error_payload: dict | None = None
+        completed = 0
+        while completed < steps:
+            with record.job_lock:
+                if bool(record.job.get("pause_requested")):
+                    return "paused", None
+            outcomes = [runtime.step()]
+            stop = False
+            for outcome in outcomes:
+                completed += 1
+                with record.job_lock:
+                    record.job["steps_completed"] = completed
+                status = str(outcome.get("status", ""))
+                if status == "waiting_human":
+                    final_status = "paused"
+                    stop = True
+                    break
+                if status in _FINISHED_STEP_STATUSES:
+                    final_status = "done"
+                    stop = True
+                    break
+                if status in _FAILED_STEP_STATUSES:
+                    final_status = "error"
+                    error_payload = self._job_error_payload(runtime, status)
+                    stop = True
+                    break
+            if stop:
+                break
+        return final_status, error_payload
+
+    def _run_auto_worker(
+        self, record: _SessionRecord, runtime: TeamRuntime
+    ) -> tuple[str, dict | None]:
+        while True:
+            with record.job_lock:
+                if bool(record.job.get("pause_requested")):
+                    return "paused", None
+                completed = int(record.job.get("steps_completed", 0))
+                job_limit = int(record.job.get("max_steps", 0))
+            budget = runtime.state["budget"]
+            remaining_job = max(0, job_limit - completed)
+            remaining_requests = max(0, int(budget["max_requests"]) - int(budget["requests_used"]))
+            remaining_steps = max(0, int(budget["max_steps"]) - int(budget["steps_used"]))
+            quota = min(
+                MAX_AUTO_PARALLEL,
+                remaining_job,
+                remaining_requests,
+                remaining_steps,
+            )
+            if quota <= 0:
+                if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
+                    return "error", self._job_error_payload(runtime, "budget_exhausted")
+                return "done", None
+            outcomes = runtime.step_wave(max_parallel=quota)
+            outcomes = [item for item in outcomes if isinstance(item, dict)]
+            if not outcomes:
+                return "done", None
+            terminal_status: str | None = None
+            for outcome in outcomes:
+                completed += 1
+                with record.job_lock:
+                    record.job["steps_completed"] = completed
+                status = str(outcome.get("status", ""))
+                if status not in NONTERMINAL_STEP_STATUSES:
+                    terminal_status = status
+                    break
+            if terminal_status is None:
+                continue
+            if terminal_status == "waiting_human":
+                return "paused", None
+            if terminal_status in _FAILED_STEP_STATUSES:
+                return "error", self._job_error_payload(runtime, terminal_status)
+            return "done", None
 
     def stop_run(self, record: _SessionRecord, body: object | None = None) -> dict:
         if body is not None and not isinstance(body, dict):
@@ -1490,7 +1871,9 @@ class _ChatHandler(BaseHTTPRequestHandler):
             if path == "/api/sessions":
                 self._json(200, self.server.app.create_session(body))
                 return
-            match = re.fullmatch(r"/api/sessions/([0-9a-f]{32})/(message|run|reply|stop)", path)
+            match = re.fullmatch(
+                r"/api/sessions/([0-9a-f]{32})/(message|run|reply|stop|budget)", path
+            )
             if match is None:
                 self._error(404, "not_found", "接口不存在")
                 return
@@ -1504,6 +1887,9 @@ class _ChatHandler(BaseHTTPRequestHandler):
                 return
             if action == "reply":
                 self._json(200, self.server.app.reply(record, body))
+                return
+            if action == "budget":
+                self._json(200, self.server.app.raise_budget(record, body))
                 return
             self._json(200, self.server.app.stop_run(record, body))
         except APIError as exc:

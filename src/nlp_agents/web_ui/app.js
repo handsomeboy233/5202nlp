@@ -4,9 +4,9 @@
   const API_ROOT = '/api';
   const STORAGE_KEY = 'teamwork.selectedSession';
   const AUTO_STEPS = 3;
-  const DEFAULT_BUDGET = 16;
+  const DEFAULT_BUDGET = 64;
   const MIN_BUDGET = 4;
-  const MAX_BUDGET = 40;
+  const MAX_BUDGET = 160;
   const POLL_BUSY_MS = 1000;
   const POLL_IDLE_MS = 3000;
   const SESSION_REFRESH_MS = 20000;
@@ -43,6 +43,9 @@
     idle: '空闲',
     ready: '就绪',
     available: '可用',
+    reserved: '并行处理中',
+    applied: '已返回',
+    discarded: '已暂停处理',
     active: '进行中',
     working: '进行中',
     running: '进行中',
@@ -116,6 +119,7 @@
     tool_observation: '工具调用',
     tool_error: '工具出错',
     delegation: '委派',
+    wave_attempt: '并行协作',
     parent_continuation: '汇总后续',
     subtask_completed: '子任务完成',
     subtask_returned: '子任务返回',
@@ -143,6 +147,7 @@
 
   const ACTIVITY_TYPE_WHITELIST = new Set([
     'delegation',
+    'wave_attempt',
     'parent_continuation',
     'subtask_completed',
     'subtask_returned',
@@ -208,6 +213,10 @@
     runBusy: false,
     stopBusy: false,
     replyBusy: false,
+    budgetBusy: false,
+    budgetDraft: '',
+    budgetNotice: '',
+    budgetSessionId: '',
     continueVisible: false,
     stopNotice: '',
     pendingDraft: '',
@@ -249,7 +258,8 @@
       'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'taskInput', 'providerCards', 'providerEmpty',
-      'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'newSessionNotice',
+      'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
+      'newSessionNotice',
       'newSessionError', 'newSessionCostNote', 'newSessionCancel', 'createSessionBtn',
       'fileDialog', 'fileDialogTitle', 'fileMeta', 'fileDownload', 'fileClose',
       'fileLoading', 'fileError', 'fileTruncated', 'fileContent', 'liveRegion'
@@ -424,8 +434,6 @@
         tone: 'running'
       };
     }
-    if (snapshot.job?.status === 'error') return { label: '运行出错', tone: 'error' };
-
     const root = snapshot.summary?.tasks?.['1'] || null;
     const rootStatus = String(root?.status || '').toLowerCase();
     const rootDelivered = root?.delivered === true || rootStatus === 'delivered';
@@ -433,6 +441,9 @@
     const rootFailed = rootStatus === 'failed';
     if (rootBudgetExhausted || (budgetStats(snapshot).exhausted && !rootDelivered)) {
       return { label: '预算用尽', tone: 'error' };
+    }
+    if (snapshot.job?.status === 'error' && snapshot.job?.error?.code !== 'budget_exhausted') {
+      return { label: '运行出错', tone: 'error' };
     }
     if (rootFailed) return { label: '执行失败', tone: 'error' };
     if (rootDelivered) return { label: '已交付', tone: 'done' };
@@ -466,6 +477,22 @@
       usedKnown,
       maxKnown,
       exhausted
+    };
+  }
+
+  function budgetLimits() {
+    const raw = state.config || {};
+    const min = Number(raw.min_budget ?? raw.min_max_requests ?? raw.budget_limits?.min);
+    const max = Number(raw.max_budget ?? raw.max_max_requests ?? raw.budget_limits?.max);
+    const defaultValue = Number(
+      raw.default_budget ?? raw.default_max_requests ?? raw.budget_limits?.default
+    );
+    return {
+      min: Number.isFinite(min) && min > 0 ? Math.round(min) : MIN_BUDGET,
+      max: Number.isFinite(max) && max > 0 ? Math.round(max) : MAX_BUDGET,
+      default: Number.isFinite(defaultValue) && defaultValue > 0
+        ? Math.round(defaultValue)
+        : DEFAULT_BUDGET
     };
   }
 
@@ -742,12 +769,14 @@
     }
     if (error.status === 0) return error.message;
     if (error.status === 404) return '会话或文件不存在，可能已经被移除。';
+    const code = String(error.code || '').toLowerCase();
+    if (code === 'budget_not_increased') return '新预算必须高于当前上限。';
+    if (code === 'retry_context_unavailable') return error.message || '未找到可安全恢复的失败上下文，请新建会话后继续。';
     if (error.status === 409) {
-      if (/budget|预算/i.test(error.message)) return '请求预算已用尽，无法继续。';
+      if (/budget|预算/i.test(error.message)) return '请求预算已用尽，可在团队详情中显式提高预算。';
       return '当前会话正在执行其他操作，请稍后再试。';
     }
-    const code = String(error.code || '').toLowerCase();
-    if (code.includes('budget')) return '请求预算已用尽，无法继续。';
+    if (code.includes('budget')) return '请求预算已用尽，可在团队详情中显式提高预算。';
     if (code.includes('pending') || code.includes('hitl')) return '还有待审阅事项，请先处理。';
     if (code.includes('live') || code.includes('allow')) return '模型未启用，当前无法运行。';
     if (code.includes('provider') || code.includes('credential')) return '所选模型服务尚未配置，当前无法运行。';
@@ -804,11 +833,25 @@
         configured: provider.configured === true
       }));
     const batchSteps = Number(raw?.max_batch_steps);
+    const minBudget = Number(raw?.min_budget ?? raw?.min_max_requests ?? raw?.budget_limits?.min);
+    const maxBudget = Number(raw?.max_budget ?? raw?.max_max_requests ?? raw?.budget_limits?.max);
+    const defaultBudget = Number(
+      raw?.default_budget ?? raw?.default_max_requests ?? raw?.budget_limits?.default
+    );
+    const maxAutoParallel = Number(raw?.max_auto_parallel);
     return {
       allow_live: raw?.allow_live === true,
       providers,
       profiles,
-      max_batch_steps: Number.isFinite(batchSteps) && batchSteps > 0 ? batchSteps : AUTO_STEPS
+      max_batch_steps: Number.isFinite(batchSteps) && batchSteps > 0 ? batchSteps : AUTO_STEPS,
+      min_budget: Number.isFinite(minBudget) && minBudget > 0 ? Math.round(minBudget) : MIN_BUDGET,
+      max_budget: Number.isFinite(maxBudget) && maxBudget > 0 ? Math.round(maxBudget) : MAX_BUDGET,
+      default_budget: Number.isFinite(defaultBudget) && defaultBudget > 0
+        ? Math.round(defaultBudget)
+        : DEFAULT_BUDGET,
+      max_auto_parallel: Number.isFinite(maxAutoParallel) && maxAutoParallel > 0
+        ? Math.round(maxAutoParallel)
+        : AUTO_STEPS
     };
   }
 
@@ -1307,7 +1350,7 @@
     }
 
     if (els.sendState) {
-      let text = '发送后会继续运行最多 3 步';
+      let text = '发送后将自动执行，直到完成、需要你回复/审批、停止或预算用尽';
       if (!snapshot) text = '';
       else if (state.loadError) text = '会话尚未载入，暂不可发送';
       else if (state.snapshotLoading) text = '正在载入会话…';
@@ -1315,8 +1358,8 @@
       else if (hasPending()) {
         text = snapshot?.pending ? '请先处理待审阅事项' : '有角色在等待你的回复，请打开私聊处理';
       }
-      else if (isBusySnapshot()) text = snapshot?.job?.pause_requested ? '正在停止，完成后可发送' : '任务运行中，完成后可发送';
-      else if (budgetStats(snapshot).exhausted) text = '请求预算已用尽';
+      else if (isBusySnapshot()) text = snapshot?.job?.pause_requested ? '正在停止，完成后可发送' : '自动执行中，完成后可发送';
+      else if (budgetStats(snapshot).exhausted) text = '请求预算已用尽，可在团队详情中提高预算';
       else if (!state.config) text = '正在读取模型配置…';
       else if (!state.config.allow_live) text = '模型未启用，消息仅保存';
       else if (!providerConfigured(snapshot.provider)) text = '模型服务未配置，消息仅保存';
@@ -1339,8 +1382,8 @@
       els.continueBtn.textContent = state.runBusy ? '正在继续…' : '继续执行';
       if (els.continueText && canContinue) {
         els.continueText.textContent = state.runBusy
-          ? '正在开始后续步骤…'
-          : '回复已发送。需要你确认后才会继续执行。';
+          ? '正在开始自动执行…'
+          : '自动执行尚未开始；可在这里重新启动。';
       }
     }
   }
@@ -2053,15 +2096,22 @@
       state.pendingDraft = '';
       state.pendingDraftRequest = '';
       state.pendingSignature = '';
-      state.continueVisible = true;
+      state.continueVisible = false;
+      let autoStarted = false;
       if (state.sessionId === sessionId && state.sessionEpoch === sessionEpoch) {
         if (state.channelEpoch === channelEpoch) {
           applySnapshot(snapshot, { source: 'reply' });
         } else {
           schedulePoll(0);
         }
+        if (shouldAutoRun(snapshot)) {
+          autoStarted = await runSession(sessionId, { auto: true, source: 'reply' });
+        }
       }
-      announce('回复已发送。可以继续执行后续步骤。');
+      state.continueVisible = !autoStarted;
+      announce(autoStarted
+        ? '回复已发送，正在自动继续执行。'
+        : '回复已发送。当前没有可自动继续的工作。');
       loadSessions({ silent: true });
     } catch (error) {
       state.pendingDraft = text;
@@ -2157,7 +2207,7 @@
     budget.appendChild(meter);
     let budgetHelp = '预算信息暂未提供。';
     if (stats.exhausted) {
-      budgetHelp = '请求预算已用尽。';
+      budgetHelp = '请求预算已用尽；可在下方显式提高预算，已用次数不会重置。';
     } else if (stats.usedKnown && stats.remaining !== null) {
       budgetHelp = `剩余 ${stats.remaining} 次请求。`;
     } else if (stats.usedKnown) {
@@ -2166,7 +2216,16 @@
       budgetHelp = `预算上限 ${stats.max} 次，已用次数暂未提供。`;
     }
     budget.appendChild(makeNode('p', 'budget-help', budgetHelp));
+    appendBudgetIncrease(budget, snapshot, stats);
     card.appendChild(budget);
+
+    const policy = snapshot.execution_policy || null;
+    if (policy) {
+      const policyNote = policy.require_execution_approval
+        ? '本会话保留执行审批：角色运行 Python 前需要你的明确批准。已有审批不会被重置。'
+        : '日常 Python 在只读、无网络的 Docker 沙盒内自动执行；Git 推送等关键操作和真正的澄清仍会等待你的明确审批/回复。已有审批不会被重置。';
+      card.appendChild(makeNode('p', 'inspector-note', policyNote));
+    }
 
     if (!state.config?.allow_live) {
       card.appendChild(makeNode('p', 'inspector-note', '当前未启用模型，会话不会自动运行。'));
@@ -2174,6 +2233,106 @@
       card.appendChild(makeNode('p', 'inspector-note', '所选模型服务尚未配置，当前不会运行。'));
     }
     return card;
+  }
+
+  function appendBudgetIncrease(parent, snapshot, stats) {
+    if (!stats.maxKnown) return;
+    const limits = budgetLimits();
+    const sessionId = String(snapshot.id || '');
+    if (state.budgetSessionId !== sessionId) {
+      state.budgetSessionId = sessionId;
+      state.budgetDraft = String(stats.max);
+      state.budgetNotice = '';
+    }
+    const wrapper = makeNode('div', 'budget-increase');
+    wrapper.appendChild(makeNode('label', 'field-label', '显式提高预算'));
+    const row = makeNode('div', 'budget-increase-row');
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.className = 'budget-input';
+    input.id = 'budgetIncreaseInput';
+    input.min = String(Math.max(limits.min, stats.max + 1));
+    input.max = String(limits.max);
+    input.step = '1';
+    input.inputMode = 'numeric';
+    input.value = state.budgetDraft || String(stats.max);
+    input.setAttribute('aria-label', '新的请求预算上限');
+    const button = makeNode('button', 'btn subtle small', state.budgetBusy ? '正在提高…' : '提高预算并继续');
+    button.type = 'button';
+    button.id = 'budgetIncreaseBtn';
+    button.disabled = state.budgetBusy || !validBudgetTarget(input.value, stats, limits);
+    input.addEventListener('input', () => {
+      state.budgetDraft = input.value;
+      button.disabled = state.budgetBusy || !validBudgetTarget(input.value, stats, limits);
+    });
+    button.addEventListener('click', () => increaseBudget(sessionId, input.value));
+    row.appendChild(input);
+    row.appendChild(button);
+    wrapper.appendChild(row);
+    if (stats.max >= limits.max) {
+      wrapper.appendChild(makeNode('p', 'budget-help', `已达到本服务预算上限 ${limits.max} 次。`));
+    } else {
+      wrapper.appendChild(makeNode(
+        'p',
+        'budget-help',
+        `新上限必须大于当前 ${stats.max} 次且不超过 ${limits.max} 次。已用次数会保留，不会静默重置。`
+      ));
+    }
+    if (state.budgetNotice && state.budgetSessionId === sessionId) {
+      wrapper.appendChild(makeNode('p', 'budget-notice', state.budgetNotice));
+    }
+    parent.appendChild(wrapper);
+  }
+
+  function validBudgetTarget(value, stats, limits) {
+    const target = Number.parseInt(value, 10);
+    if (!Number.isFinite(target)) return false;
+    if (!stats.maxKnown) return false;
+    return target > stats.max && target >= limits.min && target <= limits.max;
+  }
+
+  async function increaseBudget(sessionId, rawValue) {
+    const snapshot = state.snapshot;
+    if (!snapshot || String(snapshot.id) !== String(sessionId)) return;
+    const stats = budgetStats(snapshot);
+    const limits = budgetLimits();
+    const target = Number.parseInt(rawValue, 10);
+    if (!validBudgetTarget(rawValue, stats, limits)) {
+      showError(`新预算必须大于当前 ${stats.max} 次且不超过 ${limits.max} 次。`);
+      return;
+    }
+    if (state.budgetBusy) return;
+    state.budgetBusy = true;
+    state.budgetNotice = '';
+    renderInspector();
+    try {
+      const response = await queueWrite(() => request(
+        `/sessions/${encodeURIComponent(sessionId)}/budget`,
+        { method: 'POST', body: { max_requests: target } }
+      ));
+      const notice = response?.budget_change?.message || response?.message || `预算上限已提高到 ${target} 次。`;
+      state.budgetNotice = String(notice);
+      state.budgetDraft = String(target);
+      if (state.sessionId === sessionId) {
+        if (state.channel === 'group') {
+          applySnapshot(response, { source: 'budget' });
+        } else {
+          schedulePoll(0);
+        }
+        if (shouldAutoRun(response)) {
+          await runSession(sessionId, { auto: true, source: 'budget' });
+        }
+      }
+      announce(String(notice));
+      loadSessions({ silent: true });
+    } catch (error) {
+      state.budgetNotice = '';
+      showError(friendlyError(error));
+      updateComposerAvailability();
+    } finally {
+      state.budgetBusy = false;
+      renderInspector();
+    }
   }
 
   function metaRow(term, value) {
@@ -2184,8 +2343,9 @@
   }
 
   function renderJobCard(snapshot) {
-    const card = inspectorCard('本批运行');
     const job = snapshot.job || {};
+    const auto = job.auto === true || job.mode === 'auto';
+    const card = inspectorCard(auto ? '自动运行' : '本批运行');
     const head = card.querySelector('.inspector-card-head');
     if (head) {
       head.appendChild(makeNode('span', `job-status tone-${statusTone(job.status)}`, jobStatusLabel(job)));
@@ -2193,7 +2353,7 @@
     const stepsCompleted = Number.isFinite(Number(job.steps_completed)) ? Number(job.steps_completed) : 0;
     const maxSteps = Number.isFinite(Number(job.max_steps)) ? Number(job.max_steps) : 0;
     const detail = makeNode('div', 'job-steps');
-    detail.appendChild(makeNode('span', '', '本批步骤'));
+    detail.appendChild(makeNode('span', '', auto ? '自动执行步骤' : '本批步骤'));
     detail.appendChild(makeNode('strong', '', maxSteps > 0 ? `${stepsCompleted} / ${maxSteps}` : `${stepsCompleted}`));
     card.appendChild(detail);
 
@@ -2204,6 +2364,16 @@
     meter.appendChild(fill);
     card.appendChild(meter);
 
+    if (job.status === 'running') {
+      const parallel = Number.isFinite(Number(job.max_parallel)) ? Number(job.max_parallel) : 1;
+      card.appendChild(makeNode(
+        'p',
+        'job-note',
+        auto
+          ? `正在自动执行：已完成 ${stepsCompleted} 步，本批最多 ${maxSteps} 步，并发上限 ${parallel}。将在完成、需要你回复/审批、停止或预算用尽时结束。`
+          : `正在执行本批 ${stepsCompleted}/${maxSteps} 步，并发上限 ${parallel}。`
+      ));
+    }
     if (job.pause_requested) {
       card.appendChild(makeNode('p', 'job-note', '停止请求已收到，将在当前步骤结束后生效。'));
     }
@@ -2215,7 +2385,7 @@
       card.appendChild(makeNode('p', 'job-error', `执行时出错：${errorText}`));
     }
     if (budgetStats(snapshot).exhausted) {
-      card.appendChild(makeNode('p', 'job-note is-warning', '请求预算已用尽，无法继续执行。'));
+      card.appendChild(makeNode('p', 'job-note is-warning', '请求预算已用尽，可在上方显式提高预算后继续；累计用量不会重置。'));
     }
     if (state.stopNotice && snapshot.id === state.sessionId) {
       card.appendChild(makeNode('p', 'job-note', state.stopNotice));
@@ -2410,6 +2580,9 @@
     state.snapshotLoading = true;
     state.loadError = '';
     state.continueVisible = false;
+    state.budgetDraft = '';
+    state.budgetNotice = '';
+    state.budgetSessionId = '';
     state.stopNotice = '';
     state.pendingSignature = '';
     state.pendingDraft = '';
@@ -2576,7 +2749,7 @@
       announce('消息已发送。');
       loadSessions({ silent: true });
       if (stillSameSession && shouldAutoRun(snapshot)) {
-        const started = await runSession(sessionId, AUTO_STEPS, { source: 'send' });
+        const started = await runSession(sessionId, { auto: true, source: 'send' });
         if (!started) state.continueVisible = true;
       }
     } catch (error) {
@@ -2595,8 +2768,11 @@
     }
   }
 
-  async function runSession(sessionId, steps, options) {
-    const opts = options || {};
+  async function runSession(sessionId, options) {
+    const opts = typeof options === 'number'
+      ? { steps: options, auto: false }
+      : (options || {});
+    const auto = opts.auto !== false;
     if (!sessionId || state.runBusy) return false;
     if (!state.config?.allow_live) {
       showError('模型未启用，当前无法运行。');
@@ -2606,13 +2782,15 @@
       showError('所选模型服务尚未配置，当前无法运行。');
       return false;
     }
-    const boundedSteps = clamp(Math.round(Number(steps) || AUTO_STEPS), 1, AUTO_STEPS);
+    const body = auto
+      ? { auto: true }
+      : { steps: clamp(Math.round(Number(opts.steps) || AUTO_STEPS), 1, AUTO_STEPS) };
     state.runBusy = true;
     updateComposerAvailability();
     try {
       const response = await queueWrite(() => request(
         `/sessions/${encodeURIComponent(sessionId)}/run`,
-        { method: 'POST', body: { steps: boundedSteps } }
+        { method: 'POST', body }
       ));
       if (state.sessionId === sessionId && state.snapshot) {
         const job = response?.job || state.snapshot.job;
@@ -2628,7 +2806,7 @@
         updateComposerAvailability();
         schedulePoll(POLL_BUSY_MS);
       }
-      announce('已开始执行。');
+      announce(auto ? '已开始自动执行。' : '已开始执行。');
       loadSessions({ silent: true });
       return true;
     } catch (error) {
@@ -2693,7 +2871,15 @@
     els.newSessionForm.reset();
     els.taskInput.value = '';
     els.sessionTitle.value = '';
-    els.budgetInput.value = String(DEFAULT_BUDGET);
+    const limits = budgetLimits();
+    if (els.budgetInput) {
+      els.budgetInput.min = String(limits.min);
+      els.budgetInput.max = String(limits.max);
+      els.budgetInput.value = String(limits.default);
+    }
+    if (els.budgetHelp) {
+      els.budgetHelp.textContent = `${limits.min}–${limits.max} 次，默认 ${limits.default} 次。用于限制本次会话的模型请求总量；会话内累计，刷新不会重置。`;
+    }
     els.profileCards.replaceChildren();
     els.providerCards.replaceChildren();
     els.profileEmpty.hidden = true;
@@ -2898,7 +3084,7 @@
       els.newSessionNotice.textContent = '';
     }
     if (canRun) {
-      els.newSessionCostNote.textContent = '开始任务会创建会话，并自动运行最多 3 步，可能产生模型调用费用。';
+      els.newSessionCostNote.textContent = '开始任务会创建会话并自动执行，直到任务结束、需要你回复/审批、你点击停止或预算用尽，可能产生模型调用费用。';
     } else if (live) {
       els.newSessionCostNote.textContent = '所选模型服务未配置，开始任务只会创建并保存会话。';
     } else {
@@ -2913,17 +3099,19 @@
   }
 
   function normalizeBudgetValue() {
+    const limits = budgetLimits();
     let value = Number.parseInt(els.budgetInput.value, 10);
-    if (!Number.isFinite(value)) value = DEFAULT_BUDGET;
-    value = clamp(value, MIN_BUDGET, MAX_BUDGET);
+    if (!Number.isFinite(value)) value = limits.default;
+    value = clamp(value, limits.min, limits.max);
     els.budgetInput.value = String(value);
     return value;
   }
 
   function stepBudget(delta) {
+    const limits = budgetLimits();
     let value = Number.parseInt(els.budgetInput.value, 10);
-    if (!Number.isFinite(value)) value = DEFAULT_BUDGET;
-    value = clamp(value + delta, MIN_BUDGET, MAX_BUDGET);
+    if (!Number.isFinite(value)) value = limits.default;
+    value = clamp(value + delta, limits.min, limits.max);
     els.budgetInput.value = String(value);
   }
 
@@ -2976,7 +3164,7 @@
       announce('会话已创建。');
       const activeSnapshot = state.snapshot;
       if (!state.loadError && shouldAutoRun(activeSnapshot)) {
-        const started = await runSession(activeSnapshot.id, AUTO_STEPS, { source: 'create' });
+        const started = await runSession(activeSnapshot.id, { auto: true, source: 'create' });
         if (!started) state.continueVisible = true;
       } else {
         announce(state.config?.allow_live
@@ -3007,6 +3195,9 @@
     state.snapshotLoading = false;
     state.loadError = '';
     state.continueVisible = false;
+    state.budgetDraft = '';
+    state.budgetNotice = '';
+    state.budgetSessionId = '';
     state.stopNotice = '';
     state.pendingSignature = '';
     state.pendingDraft = '';
@@ -3235,7 +3426,7 @@
     els.stopBtn?.addEventListener('click', stopSession);
     els.continueBtn?.addEventListener('click', async () => {
       if (!state.snapshot || !canRunExplicitly() || state.runBusy) return;
-      const started = await runSession(state.sessionId, AUTO_STEPS, { source: 'continue' });
+      const started = await runSession(state.sessionId, { auto: true, source: 'continue' });
       if (!started) {
         state.continueVisible = true;
         updateComposerAvailability();
