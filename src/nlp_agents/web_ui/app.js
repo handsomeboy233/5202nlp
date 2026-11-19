@@ -6,7 +6,7 @@
   const AUTO_STEPS = 3;
   const DEFAULT_BUDGET = 64;
   const MIN_BUDGET = 4;
-  const MAX_BUDGET = 160;
+  const MAX_BUDGET = 512;
   const POLL_BUSY_MS = 1000;
   const POLL_IDLE_MS = 3000;
   const SESSION_REFRESH_MS = 20000;

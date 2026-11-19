@@ -474,9 +474,13 @@ def test_auto_run_stops_at_budget_then_resumes_saved_work(server_factory):
     assert stopped["job"]["error"]["code"] == "budget_exhausted"
     assert book.calls == ["print(1)"]
     assert client.request("POST", route + "/budget", {"max_requests": 4})[0] == 409
-    status, _, raised = client.request("POST", route + "/budget", {"max_requests": 12})
+    status, _, raised = client.request("POST", route + "/budget", {"max_requests": 224})
     assert status == 200
+    assert raised["summary"]["budget"]["max_requests"] == 224
     assert raised["summary"]["budget"]["requests_used"] == 4
+    status, _, too_high = client.request("POST", route + "/budget", {"max_requests": 513})
+    assert status == 400
+    assert too_high["error"]["code"] == "invalid_max_requests"
     assert client.request("POST", route + "/run", {"auto": True})[0] == 200
     delivered = client.wait_job(session_id)["summary"]
     assert delivered["tasks"]["1"]["delivered"] is True

@@ -39,7 +39,7 @@ uv run nlp-chat \
 
 ## 预算与执行范围
 
-- 每个会话的 `max_requests` 为 4–160，创建时默认 64；请求预算在会话内累计，
+- 每个会话的 `max_requests` 为 4–512，创建时默认 64；请求预算在会话内累计，
   不会因为一次修订或重新加载而重置。
 - UI 创建会话时显式使用 `max_output_tokens=4096`、`timeout=30` 秒和
   `max_history_messages=128`，不依赖核心运行时的较小默认值。
@@ -106,6 +106,6 @@ cd /home/yhkail/5202/nlp-agent-platform
 uv run nlp-chat --scenario-dir /home/yhkail/5202/course-project-materials/mid-test --sessions-root runs/web-chat --port 7860 --allow-live --private-config .env.chat.local.json
 ```
 
-私有配置已准备，权限600且Git忽略。默认进入负责人的对话频道；Enter发送、Shift+Enter换行；提交后团队自动推进。新会话默认在无网络、工作区只读的 Docker 中执行常规 Python 测试，临时文件可写入 /tmp。课程要求保留阻塞性澄清和关键操作许可，处理后页面自动继续。已有会话的审批设置保留。默认预算为全团队 64 次，可在团队详情提高到最多 160 次。提高后仍从累计用量继续，有保留的待处理工作时页面会自动恢复。网页使用独立会话目录，不自动载入原中期测试组；“本批结束”“已交付”和人工验收分开。
+私有配置已准备，权限600且Git忽略。默认进入负责人的对话频道；Enter发送、Shift+Enter换行；提交后团队自动推进。新会话默认在无网络、工作区只读的 Docker 中执行常规 Python 测试，临时文件可写入 /tmp。课程要求保留阻塞性澄清和关键操作许可，处理后页面自动继续。已有会话的审批设置保留。默认预算为全团队 64 次，可在团队详情提高到最多 512 次。提高后仍从累计用量继续，有保留的待处理工作时页面会自动恢复。网页使用独立会话目录，不自动载入原中期测试组；“本批结束”“已交付”和人工验收分开。
 
 [验收和截图](evidence/chat_ui_acceptance.md)。

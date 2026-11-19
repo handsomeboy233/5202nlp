@@ -267,11 +267,11 @@
               <label class="field-label" for="budgetInput">请求预算</label>
               <div class="budget-stepper">
                 <button class="stepper-btn" type="button" id="budgetMinus" aria-label="减少请求预算">−</button>
-                <input class="budget-input" id="budgetInput" type="number" min="4" max="160" step="1" value="64" inputmode="numeric" aria-describedby="budgetHelp">
+                <input class="budget-input" id="budgetInput" type="number" min="4" max="512" step="1" value="64" inputmode="numeric" aria-describedby="budgetHelp">
                 <span class="budget-unit">次</span>
                 <button class="stepper-btn" type="button" id="budgetPlus" aria-label="增加请求预算">+</button>
               </div>
-              <p class="field-help" id="budgetHelp">4–160 次，默认 64 次。用于限制本次会话的模型请求总量；会话内累计，刷新不会重置。</p>
+              <p class="field-help" id="budgetHelp">4–512 次，默认 64 次。用于限制本次会话的模型请求总量；会话内累计，刷新不会重置。</p>
             </section>
           </div>
 
