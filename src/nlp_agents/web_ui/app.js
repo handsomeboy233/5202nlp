@@ -632,16 +632,6 @@
     return leadAgentId;
   }
 
-  function isLeadRole(agentId) {
-    if (!agentId || agentId === 'group') return false;
-    return leadAgentIdForProfile(state.snapshot?.profile) === String(agentId);
-  }
-
-  function privateChannelTitle(agentId) {
-    const role = channelRoleName(agentId);
-    return isLeadRole(agentId) ? 'Private chat with lead' : `Private chat with ${role}`;
-  }
-
   function readDeepLink() {
     try {
       const params = new URLSearchParams(window.location.search || '');
@@ -1324,23 +1314,14 @@
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
     tab.setAttribute('tabindex', active ? '0' : '-1');
     if (options.privateChannel) {
-      const privateTitle = isLeadRole(options.channel)
-        ? `Private chat with lead ${options.label}`
-        : `Private chat with ${options.label}`;
-      tab.title = `${privateTitle} · Private channel · ${statusLabel(options.status)}`;
-      tab.setAttribute(
-        'aria-label',
-        `${privateTitle} · Private channel · ${statusLabel(options.status)}`
-      );
+      const title = `${options.label} · Private channel · ${statusLabel(options.status)}`;
+      tab.title = title;
+      tab.setAttribute('aria-label', title);
       const avatar = makeNode('span', `channel-avatar avatar-tone-${options.toneIndex || 0}`);
       avatar.textContent = firstCharacter(options.label);
       avatar.setAttribute('aria-hidden', 'true');
       tab.appendChild(avatar);
-      tab.appendChild(makeNode(
-        'span',
-        'channel-label',
-        isLeadRole(options.channel) ? 'Private chat with lead' : `Private chat with ${options.label}`
-      ));
+      tab.appendChild(makeNode('span', 'channel-label', options.label));
       tab.appendChild(makeIcon('lock', 'channel-lock'));
       const dot = makeNode('span', `channel-state-dot tone-${options.tone}`);
       dot.setAttribute('aria-hidden', 'true');
@@ -1377,7 +1358,7 @@
       els.composerChannel.appendChild(makeIcon(state.channel === 'group' ? 'users' : 'lock'));
       const label = state.channel === 'group'
         ? 'Group channel · Public messages'
-        : privateChannelTitle(state.channel);
+        : channelRoleName(state.channel);
       els.composerChannel.appendChild(makeNode('span', 'composer-channel-text', label));
     }
 
@@ -1621,10 +1602,7 @@
       els.emptyTitle.textContent = 'No public messages in the group yet';
       els.emptyText.textContent = 'Send a public message below. Private role chats and output files do not appear in the group; switch to a role channel to view private chats with the lead and private output.';
     } else {
-      const role = channelRoleName(state.channel);
-      els.emptyTitle.textContent = isLeadRole(state.channel)
-        ? 'The private chat with the lead has not started yet'
-        : `Private chat with ${role} has not started yet`;
+      els.emptyTitle.textContent = `No messages with ${channelRoleName(state.channel)} yet`;
       els.emptyText.textContent = 'Messages entered below appear only in this private channel.';
     }
     if (els.emptyAction) els.emptyAction.hidden = true;
@@ -2037,7 +2015,7 @@
       const button = makeNode('button', 'btn primary small');
       button.type = 'button';
       button.textContent = 'Open private chat · 打开私聊';
-      button.setAttribute('aria-label', `Open private chat with ${name} to view the pending question`);
+      button.setAttribute('aria-label', `Open the pending question from ${name} in their private channel`);
       button.addEventListener('click', () => {
         switchChannel(role.agent_id);
       });
@@ -2490,12 +2468,7 @@
         channelButton.type = 'button';
         channelButton.dataset.openChannel = String(role.agent_id);
         channelButton.textContent = 'Chat · 私聊';
-        channelButton.setAttribute(
-          'aria-label',
-          isLeadRole(role.agent_id)
-            ? `Open private chat with lead ${roleLabel}`
-            : `Open private chat with ${roleLabel}`
-        );
+        channelButton.setAttribute('aria-label', `Open the private channel for ${roleLabel}`);
         row.appendChild(channelButton);
       } else {
         row.classList.add('is-current');
