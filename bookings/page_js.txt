@@ -1,0 +1,56 @@
+
+  function renderKpis(d){
+    var t = d.totals, cap = d.capacity_minutes || 0;
+    el("kpi-bookings").textContent = t.bookings;
+    el("kpi-cancelled").textContent = t.cancelled;
+    el("kpi-cancel-rate").textContent = pct(d.cancel_rate || 0);
+    el("kpi-minutes").textContent = hours(t.minutes) + " h";
+    el("kpi-utilisation").textContent = cap ? pct(t.minutes / cap) : "–";
+    el("range-note").textContent = "Range " + d.range.start + " to " + d.range.end +
+      " (" + d.range.days + " day" + (d.range.days === 1 ? "" : "s") +
+      "), Hong Kong time. Working hours assumed: 08:00-20:00.";
+  }
+
+  function renderRoomFilter(d){
+    state.rooms = d.rooms.map(function(r){ return {room_id: r.room_id, room: r.room}; });
+    if (!Object.keys(state.selected).length){
+      state.rooms.forEach(function(r){ state.selected[r.room_id] = false; });
+    }
+    var html = state.rooms.map(function(r){
+      return '<label><input type="checkbox" id="room-' + r.room_id + '"' +
+        (state.selected[r.room_id] ? " checked" : "") + '> ' + esc(r.room) + '</label>';
+    }).join("");
+    el("rooms").innerHTML = html || '<span class="sub">No rooms.</span>';
+    state.rooms.forEach(function(r){
+      var box = el("room-" + r.room_id);
+      if (box) box.addEventListener("change", function(){
+        state.selected[r.room_id] = box.checked; load();
+      });
+    });
+  }
+
+  function renderSummary(d){
+    var s = d.summary || {}, out = [];
+    if (s.busiest_room) out.push("<li><strong>Busiest room:</strong> " + esc(s.busiest_room) + "</li>");
+    if (s.quietest_room) out.push("<li><strong>Quietest room:</strong> " + esc(s.quietest_room) + "</li>");
+    if (s.busiest_day && s.busiest_day.weekday){
+      out.push("<li><strong>Busiest weekday:</strong> " + esc(s.busiest_day.weekday) +
+        " (" + hours(s.busiest_day.minutes || 0) + " h booked)</li>");
+    }
+    if (s.busiest_hour && s.busiest_hour.hour){
+      out.push("<li><strong>Busiest start time:</strong> " + esc(s.busiest_hour.hour) +
+        " (" + hours(s.busiest_hour.minutes || 0) + " h booked)</li>");
+    }
+    if (s.idle_rooms && s.idle_rooms.length){
+      out.push("<li><strong>Unused rooms:</strong> " + s.idle_rooms.map(esc).join(", ") + "</li>");
+    }
+    (s.notes || []).forEach(function(n){ out.push("<li>" + esc(n) + "</li>"); });
+    el("summary").innerHTML = out.length ?
+      "<ul>" + out.join("") + "</ul>" :
+      '<div class="sub">No bookings in this range, so there is nothing to rank yet.</div>';
+  }
+
+  function svgEl(w, h){
+    return '<svg viewBox="0 0 ' + w + ' ' + h + '" width="100%" height="' + h +
+      '" role="img" preserveAspectRatio="xMinYMin meet">';
+  }

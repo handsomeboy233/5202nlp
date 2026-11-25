@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Meeting room dashboard</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root{
+    --ink:#1b2430; --muted:#5b6b7c; --line:#dfe6ee; --bg:#f6f8fb; --card:#fff;
+    --accent:#3d5a80;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--ink);
+    font:14px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,sans-serif;}
+  .wrap{max-width:1200px;margin:0 auto;padding:20px}
+  h1{font-size:20px;margin:0 0 4px}
+  h2{font-size:15px;margin:0 0 10px}
+  .sub{color:var(--muted);font-size:12.5px}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
+    padding:14px 16px;margin-bottom:14px}
+  .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:end}
+  label{display:flex;flex-direction:column;font-size:12px;color:var(--muted);gap:4px}
+  input[type=date]{font:inherit;padding:5px 7px;border:1px solid var(--line);border-radius:6px}
+  button{font:inherit;padding:6px 12px;border:1px solid var(--line);background:#fff;
+    border-radius:6px;cursor:pointer}
+  button:hover{background:#eef2f7}
+  button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px}
+  .kpi{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:12px 14px}
+  .kpi .v{font-size:22px;font-weight:600;letter-spacing:-.3px}
+  .kpi .k{font-size:12px;color:var(--muted);margin-top:2px}
+  .rooms{display:flex;flex-wrap:wrap;gap:12px}
+  .rooms label{flex-direction:row;align-items:center;gap:6px;font-size:13px;color:var(--ink)}
+  .chart-row{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+  @media(max-width:900px){.chart-row{grid-template-columns:1fr}.kpis{grid-template-columns:repeat(2,1fr)}}
+  svg{display:block;max-width:100%;overflow:visible}
+  .barlabel{font-size:11.5px;fill:var(--ink)}
+  .axis{font-size:11px;fill:var(--muted)}
+  .grid{stroke:var(--line);stroke-width:1}
+  .legend{display:flex;gap:14px;font-size:12px;color:var(--muted);margin-top:8px}
+  .sw{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:5px}
+  table{border-collapse:collapse;width:100%;font-size:13px}
+  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line)}
+  th{font-size:12px;color:var(--muted);font-weight:600;cursor:pointer;user-select:none}
+  th:hover{color:var(--ink)}
+  th.num,td.num{text-align:right;font-variant-numeric:tabular-nums}
+  .pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11.5px;color:#fff}
+  #loading{color:var(--muted);font-size:13px;margin-bottom:10px}
+  #error{display:none;background:#fdecec;border:1px solid #f5b5b5;color:#a12b2b;
+    padding:10px 12px;border-radius:8px;margin-bottom:14px}
+  #summary ul{margin:0;padding-left:18px}
+  #definitions dl{display:grid;grid-template-columns:220px 1fr;gap:4px 14px;margin:0}
+  #definitions dt{font-weight:600}
+  #definitions dd{margin:0;color:var(--muted)}
+  .cap{font-size:11.5px;color:var(--muted);margin-top:6px}
+  .hidden{display:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Meeting room usage dashboard</h1>
+  <div class="sub" id="range-note">Choose a date range to analyse booked room time.</div>
+
+  <div class="card bar" style="margin-top:14px">
+    <label>From<input type="date" id="start"></label>
+    <label>To<input type="date" id="end"></label>
+    <button class="primary" id="apply">Apply</button>
+    <button id="preset7">Last 7 days</button>
+    <button id="preset28">Last 28 days</button>
+    <button id="preset90">Last 90 days</button>
+    <button id="all-rooms">All rooms</button>
+  </div>
+
+  <div class="card">
+    <div class="rooms" id="rooms"></div>
+  </div>
+
+  <div id="loading" class="hidden">Loading…</div>
+  <div id="error" role="alert"></div>
+
+  <div class="kpis">
+    <div class="kpi"><div class="v" id="kpi-bookings">–</div><div class="k">Bookings (confirmed)</div></div>
+    <div class="kpi"><div class="v" id="kpi-cancelled">–</div><div class="k">Cancelled</div></div>
+    <div class="kpi"><div class="v" id="kpi-cancel-rate">–</div><div class="k">Cancellation rate</div></div>
+    <div class="kpi"><div class="v" id="kpi-minutes">–</div><div class="k">Booked hours</div></div>
+    <div class="kpi"><div class="v" id="kpi-utilisation">–</div><div class="k">Room utilisation</div></div>
+  </div>
+
+  <div class="card">
+    <h2>Busiest day and busiest time</h2>
+    <div id="summary"></div>
+  </div>
+
+  <div class="card">
+    <h2>Booked hours per room</h2>
+    <div id="chart-rooms"></div>
+    <div class="legend">
+      <span><span class="sw" style="background:#2f80ed"></span>Underused (&lt;25%)</span>
+      <span><span class="sw" style="background:#27ae60"></span>Balanced (25–60%)</span>
+      <span><span class="sw" style="background:#eb5757"></span>Heavily used (&gt;60%)</span>
+    </div>
+    <div class="cap">Bar length = booked hours; the percentage after each bar is utilisation of that room's working hours in the selected range.</div>
+  </div>
+
+  <div class="card">
+    <h2>Booked hours per day</h2>
+    <div id="chart-daily"></div>
+    <div class="cap" id="daily-cap"></div>
+  </div>
+
+  <div class="chart-row">
+    <div class="card"><h2>Booked hours by weekday</h2><div id="chart-weekday"></div></div>
+    <div class="card"><h2>Booked hours by start time</h2><div id="chart-hour"></div></div>
+  </div>
+
+  <div class="card">
+    <h2>Room detail</h2>
+    <table id="room-table"><thead></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card">
+    <h2>Cancellations</h2>
+    <table id="cancelled-table"><thead></thead><tbody></tbody></table>
+    <div class="cap" id="cancel-cap"></div>
+  </div>
+
+  <div class="card">
+    <h2>What the numbers mean</h2>
+    <div id="definitions"></div>
+  </div>
+</div>
+
+<script>
+(function(){
+  "use strict";
+  var state = {rooms: [], selected: {}, data: null, sort: {key: "utilisation", dir: -1}};
+  var BAND_COLOUR = {underused: "#2f80ed", balanced: "#27ae60", "heavily used": "#eb5757"};
+
+  function el(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? "" : s).replace(/[&<>"']/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]; }); }
+  function pct(x){ return (x * 100).toFixed(1) + "%"; }
+  function hours(min){ return (min / 60).toFixed(1); }
+  function bandColour(b){ return BAND_COLOUR[String(b || "").toLowerCase()] || "#8a97a6"; }
+  function iso(d){ return d.toISOString().slice(0, 10); }
+  function todayHK(){ return iso(new Date(Date.now() + 8 * 3600 * 1000)); }
+  function daysAgo(n){ return iso(new Date(Date.now() + 8 * 3600 * 1000 - n * 86400000)); }
+
+  function query(){
+    var q = [];
+    if (el("start").value) q.push("start=" + encodeURIComponent(el("start").value));
+    if (el("end").value) q.push("end=" + encodeURIComponent(el("end").value));
+    state.rooms.forEach(function(r){
+      if (state.selected[r.room_id]) q.push("room=" + encodeURIComponent(r.room));
+    });
+    return q.join("&");
+  }
+
+  function showError(msg){
+    var box = el("error");
+    box.textContent = msg || "";
+    box.style.display = msg ? "block" : "none";
+  }
+  function setLoading(on){ el("loading").classList.toggle("hidden", !on); }
+
+  function load(){
+    setLoading(true); showError("");
+    fetch("/api/summary?" + query())
+      .then(function(res){
+        return res.json().then(function(body){ return {ok: res.ok, body: body}; });
+      })
+      .then(function(r){
+        if (!r.ok){ throw new Error(r.body && r.body.error ? r.body.error : "Request failed"); }
+        state.data = r.body;
+        render(r.body);
+      })
+      .catch(function(err){ showError(err.message || "Could not load the dashboard."); })
+      .finally(function(){ setLoading(false); });
+  }

@@ -1,0 +1,68 @@
+
+  function roomChart(d){
+    var rows = d.rooms.slice(), W = 760, rowH = 30, top = 8, padL = 130, padR = 150;
+    var max = Math.max.apply(null, rows.map(function(r){ return r.minutes; }).concat([1]));
+    var H = top * 2 + Math.max(rows.length, 1) * rowH;
+    var out = [svgEl(W, H)];
+    if (!rows.length){ out.push('<text class="axis" x="0" y="20">No rooms selected.</text>'); }
+    rows.forEach(function(r, i){
+      var y = top + i * rowH, w = (W - padL - padR) * (r.minutes / max) || 0;
+      var label = r.room + ": " + hours(r.minutes) + " h, " + pct(r.utilisation);
+      out.push('<text class="barlabel" x="0" y="' + (y + 15) + '">' + esc(r.room) + '</text>');
+      out.push('<rect x="' + padL + '" y="' + y + '" width="' + w.toFixed(1) +
+        '" height="18" rx="3" fill="' + bandColour(r.band) + '"><title>' + esc(label) +
+        '</title></rect>');
+      out.push('<text class="axis" x="' + (padL + w + 8) + '" y="' + (y + 14) + '">' +
+        hours(r.minutes) + ' h' + (r.minutes ? ' - ' + pct(r.utilisation) : '') + '</text>');
+    });
+    out.push("</svg>");
+    el("chart-rooms").innerHTML = out.join("");
+  }
+
+  function columnChart(target, entries, labelKey){
+    var W = 520, H = 220, padB = 34, padT = 14, padL = 34;
+    var max = Math.max.apply(null, entries.map(function(e){ return e.minutes; }).concat([1]));
+    var n = Math.max(entries.length, 1);
+    var slot = (W - padL - 10) / n, bw = Math.min(38, slot * 0.62);
+    var out = [svgEl(W, H)];
+    out.push('<line class="grid" x1="' + padL + '" y1="' + (H - padB) + '" x2="' + (W - 4) +
+      '" y2="' + (H - padB) + '"/>');
+    out.push('<text class="axis" x="0" y="' + (padT + 8) + '">' + hours(max) + ' h</text>');
+    entries.forEach(function(e, i){
+      var hgt = (H - padB - padT) * (e.minutes / max) || 0;
+      var x = padL + i * slot + (slot - bw) / 2, y = H - padB - hgt;
+      var label = e[labelKey] + ": " + hours(e.minutes) + " h booked";
+      out.push('<rect x="' + x.toFixed(1) + '" y="' + y.toFixed(1) + '" width="' +
+        bw.toFixed(1) + '" height="' + hgt.toFixed(1) + '" rx="3" fill="#3d5a80">' +
+        '<title>' + esc(label) + '</title></rect>');
+      out.push('<text class="axis" x="' + (x + bw / 2).toFixed(1) + '" y="' + (H - padB + 14) +
+        '" text-anchor="middle">' + esc(e[labelKey]) + '</text>');
+      if (e.minutes){
+        out.push('<text class="axis" x="' + (x + bw / 2).toFixed(1) + '" y="' + (y - 4) +
+          '" text-anchor="middle">' + hours(e.minutes) + '</text>');
+      }
+    });
+    out.push("</svg>");
+    el(target).innerHTML = out.join("");
+  }
+
+  function dailyChart(d){
+    var days = d.by_day || [], cap = el("daily-cap");
+    if (days.length > 62){
+      var weeks = {};
+      days.forEach(function(day){
+        var t = Date.parse(day.date + "T00:00:00Z");
+        var monday = new Date(t - ((new Date(t).getUTCDay() + 6) % 7) * 86400000);
+        var key = monday.toISOString().slice(0, 10);
+        var w = weeks[key] || (weeks[key] = {date: key, minutes: 0});
+        w.minutes += day.minutes;
+      });
+      columnChart("chart-daily", Object.keys(weeks).sort().map(function(k){ return weeks[k]; }),
+        "date");
+      cap.textContent = "Range is longer than 62 days, so daily bars are aggregated by ISO " +
+        "week (bar label = week starting date).";
+      return;
+    }
+    columnChart("chart-daily", days, "date");
+    cap.textContent = "Booked hours per calendar day across the selected range.";
+  }

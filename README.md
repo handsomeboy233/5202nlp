@@ -125,10 +125,24 @@ non-cancelled rows, cancelling frees the slot while history stays intact.
 | `book --room R --start "D HH:MM" --minutes N --who NAME [--title T]` | book a slot |
 | `cancel --id N [--who NAME]` | cancel a booking, keep it in history |
 | `history [--limit N] [--live-only]` | recent bookings, cancellations included |
+| `dashboard [--port N] [--no-browser]` | serve the read-only usage dashboard locally |
 
 Add `--db PATH` to any command to choose the database file. Errors go to stderr
 with exit code 1 and never print a traceback, so the tool is safe to run from a
 shortcut or a small script.
+
+## Dashboard
+
+```bash
+python3 -m bookings dashboard              # prints http://127.0.0.1:8000/ and opens it
+python3 -m bookings dashboard --port 8123  # pick the port; Ctrl-C stops it
+```
+
+A local, read-only page over the same database: bookings and cancellations per
+day, booked time, utilisation per room, busiest weekday and busiest hour, plus
+the metric definitions and a sortable room table. It binds to `127.0.0.1` only,
+needs no network access, and never writes to the database. See
+`dashboard_guide.md` for filters, options and the exact metric definitions.
 
 ## Files
 
@@ -137,6 +151,9 @@ bookings/__init__.py    public API (init_db, book, cancel, availability, history
 bookings/core.py        SQLite schema, atomic booking/cancel logic
 bookings/cli.py         command-line interface
 bookings/__main__.py    enables `python3 -m bookings`
+bookings/dashboard.py   analytics behind the dashboard (metrics only)
+bookings/server.py      local dashboard server (stdlib http.server)
+bookings/page*.txt      the dashboard page: HTML/CSS and JS parts
 ```
 
 The database file (`bookings.sqlite3` plus `-wal`/`-shm` side files) is created

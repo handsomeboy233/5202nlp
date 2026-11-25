@@ -1,0 +1,96 @@
+
+  function renderRoomTable(d){
+    var cols = [["room","Room",0],["capacity","Capacity",1],["bookings","Bookings",1],
+      ["cancelled","Cancelled",1],["minutes","Booked hours",1],["utilisation","Utilisation %",1],
+      ["band","Band",0],["active_day_count","Active days",1]];
+    var key = state.sort.key, dir = state.sort.dir;
+    var rows = d.rooms.slice().sort(function(a, b){
+      var x = a[key], y = b[key];
+      if (typeof x === "string" || typeof y === "string"){
+        return String(x).localeCompare(String(y)) * dir;
+      }
+      return ((x || 0) - (y || 0)) * dir;
+    });
+    el("room-table").tHead.innerHTML = "<tr>" + cols.map(function(c){
+      var mark = c[0] === key ? (dir > 0 ? " +" : " -") : "";
+      return '<th class="' + (c[2] ? "num" : "") + '" data-key="' + c[0] + '">' +
+        c[1] + '<span class="arrow">' + mark + '</span></th>';
+    }).join("") + "</tr>";
+    el("room-table").tBodies[0].innerHTML = rows.map(function(r){
+      return "<tr><td>" + esc(r.room) + '</td><td class="num">' + r.capacity +
+        '</td><td class="num">' + r.bookings + '</td><td class="num">' + r.cancelled +
+        '</td><td class="num">' + hours(r.minutes) + '</td><td class="num">' + pct(r.utilisation) +
+        '</td><td><span class="pill" style="background:' + bandColour(r.band) + '">' +
+        esc(r.band) + '</span></td><td class="num">' + r.active_day_count + "</td></tr>";
+    }).join("") || '<tr><td colspan="8" class="sub">No rooms.</td></tr>';
+    Array.prototype.forEach.call(el("room-table").querySelectorAll("th"), function(th){
+      th.addEventListener("click", function(){
+        var k = th.getAttribute("data-key");
+        var same = (k === state.sort.key);
+        state.sort = {key: k, dir: same ? -state.sort.dir : -1};
+        renderRoomTable(d);
+      });
+    });
+  }
+
+  function renderCancelled(d){
+    var rows = (d.cancelled || []).slice(0, 25);
+    var max = (d.cancelled || []).length;
+    el("cancelled-table").tHead.innerHTML =
+      "<tr><th>ID</th><th>Room</th><th>Start</th><th>Booker</th><th>Title</th>" +
+      "<th>Cancelled at</th><th>Cancelled by</th></tr>";
+    el("cancelled-table").tBodies[0].innerHTML = rows.map(function(c){
+      return "<tr><td>" + c.id + "</td><td>" + esc(c.room) + "</td><td>" + esc(c.start) +
+        "</td><td>" + esc(c.booker) + "</td><td>" + esc(c.title) + "</td><td>" +
+        esc(c.cancelled_at) + "</td><td>" + esc(c.cancelled_by) + "</td></tr>";
+    }).join("") || '<tr><td colspan="7" class="sub">No cancellations in this range.</td></tr>';
+    el("cancel-cap").textContent = max > 25 ?
+      "Showing the 25 most recent of " + max + " cancellations." :
+      (max ? max + " cancellation(s) in this range." : "");
+  }
+
+  function renderDefinitions(d){
+    var defs = d.definitions || [];
+    el("definitions").innerHTML = defs.length ?
+      "<dl>" + defs.map(function(p){
+        return "<dt>" + esc(p[0]) + "</dt><dd>" + esc(p[1]) + "</dd>";
+      }).join("") + "</dl>" : '<div class="sub">No definitions available.</div>';
+  }
+
+  function render(d){
+    renderKpis(d);
+    renderRoomFilter(d);
+    renderSummary(d);
+    roomChart(d);
+    columnChart("chart-weekday", d.by_weekday || [], "weekday");
+    columnChart("chart-hour", d.by_hour || [], "hour");
+    dailyChart(d);
+    renderRoomTable(d);
+    renderCancelled(d);
+    renderDefinitions(d);
+  }
+
+  function preset(days){
+    el("start").value = daysAgo(days - 1);
+    el("end").value = todayHK();
+    load();
+  }
+
+  document.addEventListener("DOMContentLoaded", function(){
+    el("apply").addEventListener("click", load);
+    el("preset7").addEventListener("click", function(){ preset(7); });
+    el("preset28").addEventListener("click", function(){ preset(28); });
+    el("preset90").addEventListener("click", function(){ preset(90); });
+    el("all-rooms").addEventListener("click", function(){
+      Object.keys(state.selected).forEach(function(k){ state.selected[k] = false; });
+      load();
+    });
+    ["start", "end"].forEach(function(id){ el(id).addEventListener("change", load); });
+    el("start").value = daysAgo(27);
+    el("end").value = todayHK();
+    load();
+  });
+})();
+</script>
+</body>
+</html>

@@ -158,6 +158,12 @@ def cmd_history(args) -> int:
     return 0
 
 
+def cmd_dashboard(args) -> int:
+    """Start the local read-only dashboard server (imported lazily)."""
+    from . import server
+    return server._serve(db_arg(args), args.port, not args.no_browser)
+
+
 # ------------------------------------------------------------------- parsing
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
@@ -198,6 +204,12 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--limit", type=int, default=50, help="max rows (default 50)")
     sp.add_argument("--live-only", action="store_true",
                     help="hide cancelled bookings")
+
+    sp = add("dashboard", cmd_dashboard, "serve the room-usage dashboard locally")
+    sp.add_argument("--port", type=int, default=8000,
+                    help="port (default 8000; tries 8001-8010 if busy)")
+    sp.add_argument("--no-browser", action="store_true",
+                    help="do not open a browser window")
     return p
 
 
