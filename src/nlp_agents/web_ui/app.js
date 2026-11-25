@@ -246,7 +246,7 @@
 
   function cacheElements() {
     const names = [
-      'appShell', 'drawerScrim', 'sessionRail', 'railCloseBtn', 'newSessionBtn',
+      'appShell', 'workspace', 'drawerScrim', 'sessionRail', 'railCloseBtn', 'newSessionBtn',
       'sessionCount', 'sessionList', 'railToggle', 'workspaceTitle', 'topbarStatus',
       'workspaceSubtitle', 'topbarBudget', 'budgetUsed', 'budgetFill', 'providerChip',
       'newSessionTopBtn', 'inspectorToggle', 'errorBanner', 'errorText', 'errorDismiss',
@@ -466,18 +466,30 @@
     const used = usedKnown ? Number(usedRaw) : null;
     const max = maxKnown ? Number(maxRaw) : null;
     const remaining = usedKnown && maxKnown ? Math.max(0, max - used) : null;
-    const percent = usedKnown && maxKnown ? clamp((used / max) * 100, 0, 100) : null;
     const exhausted = budget?.exhausted === true ||
       (usedKnown && maxKnown && used >= max);
     return {
       used,
       max,
       remaining,
-      percent,
       usedKnown,
       maxKnown,
       exhausted
     };
+  }
+
+  function setProgressMeter(element, value, max) {
+    if (!element) return;
+    if (Number.isFinite(max) && max > 0) {
+      element.max = max;
+    } else {
+      element.removeAttribute('max');
+    }
+    if (Number.isFinite(value) && value >= 0 && Number.isFinite(max) && max > 0) {
+      element.value = value;
+    } else {
+      element.removeAttribute('value');
+    }
   }
 
   function budgetLimits() {
@@ -994,14 +1006,6 @@
     if (els.messageInput && els.messageInput.value !== draft) {
       els.messageInput.value = draft;
     }
-    resizeComposer();
-  }
-
-  function resizeComposer() {
-    if (!els.messageInput) return;
-    els.messageInput.style.height = 'auto';
-    const height = Math.min(180, Math.max(28, els.messageInput.scrollHeight));
-    els.messageInput.style.height = `${height}px`;
   }
 
   function renderSessions() {
@@ -1024,9 +1028,7 @@
     if (!state.sessions.length) {
       const empty = makeNode('p', 'rail-empty');
       empty.textContent = state.sessionsError ? '会话列表暂时没有载入。' : '还没有会话。';
-      const hint = makeNode('p', 'rail-empty-hint');
-      hint.textContent = state.sessionsError ? '稍后会自动重试。' : '点击上方“新建团队”开始。';
-      els.sessionList.replaceChildren(empty, hint);
+      els.sessionList.replaceChildren(empty);
       return;
     }
     const fragment = document.createDocumentFragment();
@@ -1080,7 +1082,7 @@
     const snapshot = state.snapshot;
     if (!snapshot) {
       if (els.workspaceTitle) els.workspaceTitle.textContent = '团队工作台';
-      if (els.workspaceSubtitle) els.workspaceSubtitle.textContent = '把团队请进同一间工作间';
+      if (els.workspaceSubtitle) els.workspaceSubtitle.textContent = '选择团队并开始任务';
       if (els.topbarStatus) els.topbarStatus.hidden = true;
       if (els.providerChip) els.providerChip.hidden = true;
       if (els.topbarBudget) els.topbarBudget.hidden = true;
@@ -1170,14 +1172,20 @@
       const maxText = stats.maxKnown ? String(stats.max) : '—';
       els.budgetUsed.textContent = `${usedText}/${maxText}`;
     }
-    if (els.budgetFill) {
-      els.budgetFill.style.width = stats.percent === null ? '0%' : `${stats.percent}%`;
-    }
     const ariaParts = [];
     ariaParts.push(stats.usedKnown ? `已用 ${stats.used} 次` : '已用次数暂未提供');
     if (stats.maxKnown) ariaParts.push(`共 ${stats.max} 次`);
     if (stats.remaining !== null) ariaParts.push(`剩余 ${stats.remaining} 次`);
-    els.topbarBudget.setAttribute('aria-label', `请求预算：${ariaParts.join('，')}`);
+    const budgetLabel = `请求预算：${ariaParts.join('，')}`;
+    els.topbarBudget.setAttribute('aria-label', budgetLabel);
+    if (els.budgetFill) {
+      setProgressMeter(
+        els.budgetFill,
+        stats.usedKnown && stats.maxKnown ? stats.used : null,
+        stats.maxKnown ? stats.max : null
+      );
+      els.budgetFill.setAttribute('aria-label', budgetLabel);
+    }
   }
 
   function renderConfigNotice() {
@@ -1257,6 +1265,7 @@
       ? 'channel-tab-group'
       : `channel-tab-${String(options.channel).replace(/[^a-zA-Z0-9_-]/g, '-')}`;
     tab.setAttribute('role', 'tab');
+    tab.setAttribute('aria-controls', 'conversationScroll');
     tab.setAttribute('aria-selected', active ? 'true' : 'false');
     tab.setAttribute('tabindex', active ? '0' : '-1');
     if (options.privateChannel) {
@@ -1327,7 +1336,6 @@
     }
     updateComposerAvailability();
     renderContinueBar();
-    resizeComposer();
   }
 
   function updateComposerAvailability() {
@@ -1439,13 +1447,18 @@
     const items = [];
     const channel = state.channel;
     const messageIds = new Set();
-    safeArray(snapshot.messages).forEach((message, index) => {
+    const messages = safeArray(snapshot.messages);
+    messages.forEach((message, index) => {
       if (!message) return;
       if (channel === 'group' && message.private === true) return;
       const content = asText(message.content);
       const recipients = safeArray(message.recipients).join(',');
       const id = message.id !== undefined && message.id !== null ? String(message.id) : `index-${index}`;
       messageIds.add(id);
+      const next = messages[index + 1];
+      // A text delivery can also be recorded as the next finish event.
+      if (message.type === 'assistant_response' && next?.type === 'finish_task' &&
+          message.sender === next.sender && content === asText(next.content)) return;
       items.push({
         kind: 'message',
         key: `m:${id}`,
@@ -1511,8 +1524,6 @@
     if (els.jumpLatest) els.jumpLatest.hidden = true;
     els.emptyState.hidden = false;
     els.emptyState.classList.remove('is-compact');
-    const illustration = els.emptyState.querySelector('.empty-illustration');
-    if (illustration) illustration.hidden = false;
 
     if (state.sessionId && state.loadError) {
       els.emptyTitle.textContent = '这个会话暂时没有载入';
@@ -1532,8 +1543,8 @@
       setEmptyAction('new', '新建团队');
       return;
     }
-    els.emptyTitle.textContent = '把团队请进同一间工作间';
-    els.emptyText.textContent = '描述任务、设定预算，让角色们在同一个会话里协作。所有进展都会真实地出现在这里。';
+    els.emptyTitle.textContent = '开始一个团队任务';
+    els.emptyText.textContent = '选择一个团队模板，粘贴任务简报，团队就会开始协作。';
     setEmptyAction('new', '新建团队');
   }
 
@@ -1551,8 +1562,6 @@
     if (els.activityHint) els.activityHint.hidden = true;
     els.emptyState.hidden = false;
     els.emptyState.classList.add('is-compact');
-    const illustration = els.emptyState.querySelector('.empty-illustration');
-    if (illustration) illustration.hidden = false;
     if (state.channel === 'group') {
       els.emptyTitle.textContent = '群组里还没有公开消息';
       els.emptyText.textContent = '从下方发送公开消息；角色的私密对话与产出文件不会显示在群组。切换到对应角色频道即可查看与负责人的私聊和私有产出。';
@@ -2179,10 +2188,6 @@
     dl.appendChild(metaRow('模型', snapshot.model || providerModel(snapshot.provider) || '—'));
     card.appendChild(dl);
 
-    if (profile?.description) {
-      card.appendChild(makeNode('p', 'profile-description', profile.description));
-    }
-
     const stats = budgetStats(snapshot);
     const budget = makeNode('div', 'budget-block');
     const budgetHead = makeNode('div', 'budget-head');
@@ -2191,19 +2196,17 @@
     const maxText = stats.maxKnown ? String(stats.max) : '—';
     budgetHead.appendChild(makeNode('strong', 'budget-count', `${usedText} / ${maxText}`));
     budget.appendChild(budgetHead);
-    const meter = makeNode('div', 'budget-meter' + (stats.exhausted ? ' is-exhausted' : ''));
-    meter.setAttribute('role', 'progressbar');
-    meter.setAttribute('aria-valuemin', '0');
-    if (stats.maxKnown) meter.setAttribute('aria-valuemax', String(stats.max));
-    if (stats.usedKnown) meter.setAttribute('aria-valuenow', String(stats.used));
+    const meter = makeNode('progress', 'budget-meter' + (stats.exhausted ? ' is-exhausted' : ''));
+    setProgressMeter(
+      meter,
+      stats.usedKnown && stats.maxKnown ? stats.used : null,
+      stats.maxKnown ? stats.max : null
+    );
     const ariaParts = [];
     ariaParts.push(stats.usedKnown ? `已用 ${stats.used} 次` : '已用次数暂未提供');
     if (stats.maxKnown) ariaParts.push(`共 ${stats.max} 次`);
     if (stats.remaining !== null) ariaParts.push(`剩余 ${stats.remaining} 次`);
     meter.setAttribute('aria-label', `请求预算：${ariaParts.join('，')}`);
-    const fill = makeNode('span', 'budget-meter-fill');
-    fill.style.width = stats.percent === null ? '0%' : `${stats.percent}%`;
-    meter.appendChild(fill);
     budget.appendChild(meter);
     let budgetHelp = '预算信息暂未提供。';
     if (stats.exhausted) {
@@ -2222,8 +2225,8 @@
     const policy = snapshot.execution_policy || null;
     if (policy) {
       const policyNote = policy.require_execution_approval
-        ? '本会话保留执行审批：角色运行 Python 前需要你的明确批准。已有审批不会被重置。'
-        : '日常 Python 在只读、无网络的 Docker 沙盒内自动执行；Git 推送等关键操作和真正的澄清仍会等待你的明确审批/回复。已有审批不会被重置。';
+        ? '运行 Python 前需要你的审批。'
+        : '日常 Python 在只读、离线沙盒中运行。关键操作和澄清问题会暂停等待。';
       card.appendChild(makeNode('p', 'inspector-note', policyNote));
     }
 
@@ -2245,7 +2248,9 @@
       state.budgetNotice = '';
     }
     const wrapper = makeNode('div', 'budget-increase');
-    wrapper.appendChild(makeNode('label', 'field-label', '显式提高预算'));
+    const label = makeNode('label', 'field-label', '提高请求预算');
+    label.htmlFor = 'budgetIncreaseInput';
+    wrapper.appendChild(label);
     const row = makeNode('div', 'budget-increase-row');
     const input = document.createElement('input');
     input.type = 'number';
@@ -2256,7 +2261,6 @@
     input.step = '1';
     input.inputMode = 'numeric';
     input.value = state.budgetDraft || String(stats.max);
-    input.setAttribute('aria-label', '新的请求预算上限');
     const button = makeNode('button', 'btn subtle small', state.budgetBusy ? '正在提高…' : '提高预算并继续');
     button.type = 'button';
     button.id = 'budgetIncreaseBtn';
@@ -2275,7 +2279,7 @@
       wrapper.appendChild(makeNode(
         'p',
         'budget-help',
-        `新上限必须大于当前 ${stats.max} 次且不超过 ${limits.max} 次。已用次数会保留，不会静默重置。`
+        `可改为 ${stats.max + 1}–${limits.max} 次，保留已用次数。`
       ));
     }
     if (state.budgetNotice && state.budgetSessionId === sessionId) {
@@ -2357,11 +2361,14 @@
     detail.appendChild(makeNode('strong', '', maxSteps > 0 ? `${stepsCompleted} / ${maxSteps}` : `${stepsCompleted}`));
     card.appendChild(detail);
 
-    const percent = maxSteps > 0 ? clamp((stepsCompleted / maxSteps) * 100, 0, 100) : 0;
-    const meter = makeNode('div', 'job-meter');
-    const fill = makeNode('span', 'job-meter-fill');
-    fill.style.width = `${percent}%`;
-    meter.appendChild(fill);
+    const meter = makeNode('progress', 'job-meter');
+    setProgressMeter(meter, maxSteps > 0 ? stepsCompleted : null, maxSteps > 0 ? maxSteps : null);
+    meter.setAttribute(
+      'aria-label',
+      maxSteps > 0
+        ? `${auto ? '自动执行' : '本批执行'}进度：已完成 ${stepsCompleted} 步，共 ${maxSteps} 步`
+        : `${auto ? '自动执行' : '本批执行'}进度：已完成 ${stepsCompleted} 步`
+    );
     card.appendChild(meter);
 
     if (job.status === 'running') {
@@ -2561,7 +2568,7 @@
       ? String(opts.channel)
       : '';
     if (state.sessionId === sessionKey && state.snapshot && !opts.force) {
-      closeDrawers();
+      closeDrawers({ restoreFocus: true });
       if (requestedChannel && requestedChannel !== state.channel &&
           channelExistsInRoles(requestedChannel, state.snapshot.roles)) {
         await switchChannel(requestedChannel, { explicit: true });
@@ -2572,7 +2579,7 @@
       ? String(state.channel)
       : '';
     const desiredChannel = requestedChannel || preservedChannel;
-    closeDrawers();
+    closeDrawers({ restoreFocus: true });
     saveCurrentDraft();
     state.sessionId = sessionKey;
     saveSelectedSession(state.sessionId);
@@ -2740,7 +2747,6 @@
       if (currentDraftKey() === key) {
         els.messageInput.value = '';
         state.draftKeyRendered = key;
-        resizeComposer();
       }
       const stillSameSession = state.sessionId === sessionId && state.sessionEpoch === sessionEpoch;
       if (stillSameSession) {
@@ -2760,7 +2766,6 @@
       state.drafts.set(key, raw);
       if (currentDraftKey() === key && els.messageInput) {
         els.messageInput.value = raw;
-        resizeComposer();
       }
       showError(friendlyError(error));
       announce('消息发送失败。');
@@ -2862,7 +2867,7 @@
 
   function openNewSession() {
     if (state.newSessionBusy) return;
-    closeDrawers();
+    closeDrawers({ restoreFocus: true });
     state.newSessionTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     state.newSessionOpen = true;
     state.newSessionBusy = false;
@@ -3292,72 +3297,105 @@
     document.body.classList.toggle('drawer-open', open);
   }
 
-  function setRailOpen(open, focus) {
-    const canOpen = mqRailDrawer.matches;
-    state.mobileRailOpen = Boolean(open) && canOpen;
+  function applyDrawerState() {
+    const railDrawer = mqRailDrawer.matches;
+    const inspectorDrawer = mqInspectorDrawer.matches;
+    const railOpen = railDrawer && state.mobileRailOpen;
+    const inspectorOpen = inspectorDrawer && state.inspectorOpen;
+    state.mobileRailOpen = railOpen;
+    state.inspectorOpen = inspectorOpen;
+    const anyOpen = railOpen || inspectorOpen;
+
     if (els.sessionRail) {
-      els.sessionRail.classList.toggle('is-open', state.mobileRailOpen);
-      if (canOpen) {
-        els.sessionRail.toggleAttribute('inert', !state.mobileRailOpen);
-        els.sessionRail.setAttribute('aria-hidden', state.mobileRailOpen ? 'false' : 'true');
+      els.sessionRail.classList.toggle('is-open', railOpen);
+      if (railDrawer) {
+        els.sessionRail.setAttribute('role', 'dialog');
+        if (railOpen) els.sessionRail.setAttribute('aria-modal', 'true');
+        else els.sessionRail.removeAttribute('aria-modal');
+        els.sessionRail.setAttribute('aria-hidden', railOpen ? 'false' : 'true');
+        els.sessionRail.toggleAttribute('inert', !railOpen);
       } else {
-        els.sessionRail.removeAttribute('inert');
+        els.sessionRail.removeAttribute('role');
+        els.sessionRail.removeAttribute('aria-modal');
         els.sessionRail.removeAttribute('aria-hidden');
-        state.mobileRailOpen = false;
+        els.sessionRail.toggleAttribute('inert', anyOpen);
       }
     }
-    if (els.railToggle) els.railToggle.setAttribute('aria-expanded', state.mobileRailOpen ? 'true' : 'false');
+
+    if (els.inspector) {
+      els.inspector.classList.toggle('is-open', inspectorOpen);
+      if (inspectorDrawer) {
+        els.inspector.setAttribute('role', 'dialog');
+        if (inspectorOpen) els.inspector.setAttribute('aria-modal', 'true');
+        else els.inspector.removeAttribute('aria-modal');
+        els.inspector.setAttribute('aria-hidden', inspectorOpen ? 'false' : 'true');
+        els.inspector.toggleAttribute('inert', !inspectorOpen);
+      } else {
+        els.inspector.removeAttribute('role');
+        els.inspector.removeAttribute('aria-modal');
+        els.inspector.removeAttribute('aria-hidden');
+        els.inspector.toggleAttribute('inert', anyOpen);
+      }
+    }
+
+    if (els.workspace) els.workspace.toggleAttribute('inert', anyOpen);
+    document.querySelector('.skip-link')?.toggleAttribute('inert', anyOpen);
+    if (els.railToggle) els.railToggle.setAttribute('aria-expanded', railOpen ? 'true' : 'false');
+    if (els.inspectorToggle) {
+      els.inspectorToggle.setAttribute('aria-expanded', inspectorOpen ? 'true' : 'false');
+    }
     updateDrawerScrim();
-    if (state.mobileRailOpen && focus !== false) {
+  }
+
+  function setRailOpen(open, focus) {
+    const next = Boolean(open) && mqRailDrawer.matches;
+    if (next) state.inspectorOpen = false;
+    state.mobileRailOpen = next;
+    applyDrawerState();
+    if (next && focus !== false) {
       window.setTimeout(() => els.railCloseBtn?.focus(), 20);
     }
   }
 
   function setInspectorOpen(open, focus) {
-    const canOpen = mqInspectorDrawer.matches;
-    state.inspectorOpen = Boolean(open) && canOpen;
-    if (els.inspector) {
-      els.inspector.classList.toggle('is-open', state.inspectorOpen);
-      if (canOpen) {
-        els.inspector.toggleAttribute('inert', !state.inspectorOpen);
-        els.inspector.setAttribute('aria-hidden', state.inspectorOpen ? 'false' : 'true');
-      } else {
-        els.inspector.removeAttribute('inert');
-        els.inspector.removeAttribute('aria-hidden');
-        state.inspectorOpen = false;
-      }
-    }
-    if (els.inspectorToggle) els.inspectorToggle.setAttribute('aria-expanded', state.inspectorOpen ? 'true' : 'false');
-    updateDrawerScrim();
-    if (state.inspectorOpen && focus !== false) {
+    const next = Boolean(open) && mqInspectorDrawer.matches;
+    if (next) state.mobileRailOpen = false;
+    state.inspectorOpen = next;
+    applyDrawerState();
+    if (next && focus !== false) {
       window.setTimeout(() => els.inspectorClose?.focus(), 20);
     }
   }
 
-  function closeDrawers() {
-    if (state.mobileRailOpen) setRailOpen(false);
-    if (state.inspectorOpen) setInspectorOpen(false);
-    updateDrawerScrim();
+  function closeDrawers(options) {
+    const opts = options || {};
+    const railWasOpen = state.mobileRailOpen;
+    const inspectorWasOpen = state.inspectorOpen;
+    state.mobileRailOpen = false;
+    state.inspectorOpen = false;
+    applyDrawerState();
+    if (opts.restoreFocus) {
+      if (inspectorWasOpen) restoreFocus(els.inspectorToggle);
+      else if (railWasOpen) restoreFocus(els.railToggle);
+    }
   }
 
   function syncDrawersOnResize() {
-    if (!mqRailDrawer.matches && state.mobileRailOpen) setRailOpen(false);
-    if (!mqInspectorDrawer.matches && state.inspectorOpen) setInspectorOpen(false);
-    if (mqRailDrawer.matches) {
-      setRailOpen(state.mobileRailOpen, false);
-    } else if (els.sessionRail) {
-      els.sessionRail.removeAttribute('inert');
-      els.sessionRail.removeAttribute('aria-hidden');
-      els.railToggle?.setAttribute('aria-expanded', 'false');
+    let focusTarget = null;
+    if (!mqRailDrawer.matches && state.mobileRailOpen) {
+      if (els.sessionRail?.contains(document.activeElement)) focusTarget = els.railToggle;
+      state.mobileRailOpen = false;
     }
-    if (mqInspectorDrawer.matches) {
-      setInspectorOpen(state.inspectorOpen, false);
-    } else if (els.inspector) {
-      els.inspector.removeAttribute('inert');
-      els.inspector.removeAttribute('aria-hidden');
-      els.inspectorToggle?.setAttribute('aria-expanded', 'false');
+    if (!mqInspectorDrawer.matches && state.inspectorOpen) {
+      if (els.inspector?.contains(document.activeElement)) focusTarget = els.inspectorToggle;
+      state.inspectorOpen = false;
     }
-    updateDrawerScrim();
+    if (state.mobileRailOpen && state.inspectorOpen) {
+      if (els.inspector?.contains(document.activeElement)) focusTarget = els.inspectorToggle;
+      state.inspectorOpen = false;
+    }
+    applyDrawerState();
+    if (focusTarget) restoreFocus(focusTarget);
   }
 
   function handleChannelKeyboard(event) {
@@ -3394,16 +3432,14 @@
 
     els.railToggle?.addEventListener('click', () => setRailOpen(!state.mobileRailOpen));
     els.railCloseBtn?.addEventListener('click', () => {
-      setRailOpen(false);
-      restoreFocus(els.railToggle);
+      closeDrawers({ restoreFocus: true });
     });
     els.inspectorToggle?.addEventListener('click', () => setInspectorOpen(!state.inspectorOpen));
     els.inspectorClose?.addEventListener('click', () => {
-      setInspectorOpen(false);
-      restoreFocus(els.inspectorToggle);
+      closeDrawers({ restoreFocus: true });
     });
     els.drawerScrim?.addEventListener('click', () => {
-      closeDrawers();
+      closeDrawers({ restoreFocus: true });
     });
 
     els.errorDismiss?.addEventListener('click', clearError);
@@ -3412,7 +3448,6 @@
       const key = currentDraftKey();
       if (key) state.drafts.set(key, els.messageInput.value);
       updateComposerAvailability();
-      resizeComposer();
     });
     els.messageInput?.addEventListener('compositionstart', () => {
       state.composing = true;
@@ -3509,13 +3544,8 @@
     document.addEventListener('keydown', (event) => {
       if (event.key !== 'Escape') return;
       if (document.querySelector('dialog[open]')) return;
-      if (state.mobileRailOpen) {
-        setRailOpen(false);
-        restoreFocus(els.railToggle);
-      }
-      if (state.inspectorOpen) {
-        setInspectorOpen(false);
-        restoreFocus(els.inspectorToggle);
+      if (state.mobileRailOpen || state.inspectorOpen) {
+        closeDrawers({ restoreFocus: true });
       }
     });
 
@@ -3529,7 +3559,6 @@
 
     mqRailDrawer.addEventListener?.('change', syncDrawersOnResize);
     mqInspectorDrawer.addEventListener?.('change', syncDrawersOnResize);
-    window.addEventListener('resize', syncDrawersOnResize);
     window.addEventListener('beforeunload', () => {
       if (state.pollTimer) window.clearTimeout(state.pollTimer);
       if (state.sessionRefreshTimer) window.clearTimeout(state.sessionRefreshTimer);
