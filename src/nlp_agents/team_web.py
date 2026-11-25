@@ -107,6 +107,15 @@ MIDTEST_ARCHIVE_FILES = {
     "rerun-slides.md": None,
     "rerun-semiconductor.html": None,
     "rerun-dashboard.png": None,
+    "paired-booking.md": None,
+    "paired-campus.md": None,
+    "paired-comparison.md": None,
+    "paired-dashboard.md": None,
+    "paired-dashboard.png": None,
+    "paired-detectors.md": None,
+    "paired-proposal.md": None,
+    "paired-semiconductor.html": None,
+    "paired-slides.md": None,
 }
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
@@ -137,8 +146,13 @@ PUBLIC_MESSAGE_TYPES = frozenset(
 NONTERMINAL_STEP_STATUSES = frozenset({"continue", "queued", "subtask_completed"})
 _FINISHED_STEP_STATUSES = frozenset({"delivered", "idle", "no_task"})
 _FAILED_STEP_STATUSES = frozenset({"failed", "budget_exhausted"})
+# Keep prose such as “risk-buffer” intact while masking embedded long token strings.
 _SECRET_PATTERN = re.compile(
-    r"(?:sk-[A-Za-z0-9_-]{6,}|Bearer\s+[A-Za-z0-9._~+/-]{8,})",
+    r"(?:"
+    r"(?<![A-Za-z0-9_])sk-[A-Za-z0-9_-]{6,}"
+    r"|sk-[A-Za-z0-9_-]{24,}"
+    r"|Bearer\s+[A-Za-z0-9._~+/-]{8,}"
+    r")",
     re.IGNORECASE,
 )
 _ENV_LOCK = threading.Lock()

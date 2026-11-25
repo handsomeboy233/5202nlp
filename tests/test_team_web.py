@@ -1236,6 +1236,41 @@ def test_file_bounds_symlinks_origin_host_and_private_config(server_factory):
     assert status == 400
 
 
+def test_file_preview_keeps_risk_words_and_masks_short_and_long_tokens(server_factory):
+    short_token = "sk-SHORTTOKEN123456"
+    known_token = "sk-KNOWNEMBEDDED123456"
+    long_token = "sk-UNKNOWNPAYLOAD0123456789ABCDEF"
+    bearer_payload = "MiXeDBearerToken123456"
+    content = (
+        f"{short_token} risk-buffer risk-buffer risk-adjusted\n"
+        f"known: known-prefix{known_token}known-suffix\n"
+        f"long: long-prefix{long_token} long-suffix\n"
+        f"bearer: bEaReR {bearer_payload}\n"
+    )
+    client, _ = server_factory(
+        allow_live=False, private_config={"DEEPSEEK_API_KEY": known_token}
+    )
+    session_id = create_session(client)["id"]
+    runtime = team_web.TeamRuntime.load(
+        client.sessions_root / session_id / "session.json"
+    )
+    runtime.workspaces["lead"].write_text("redaction.md", content)
+    query = urlencode({"agent_id": "lead", "path": "redaction.md"})
+    status, _, preview = client.request(
+        "GET", f"/api/sessions/{session_id}/file?{query}"
+    )
+    assert status == 200
+    text = preview["content"]
+    assert text.count("risk-buffer") == 2
+    assert "risk-adjusted" in text
+    assert short_token not in text
+    assert known_token not in text
+    assert long_token not in text
+    assert bearer_payload not in text
+    assert "known-prefix[redacted]known-suffix" in text
+    assert "long-prefix[redacted] long-suffix" in text
+
+
 def test_registered_html_download_is_complete_but_preview_stays_bounded(server_factory):
     client, _ = server_factory(allow_live=False)
     session_id = create_session(client, enable_html_slides=True)["id"]
