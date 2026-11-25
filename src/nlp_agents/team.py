@@ -1800,6 +1800,66 @@ class TeamRuntime:
             depth=item.get("depth", 0),
         )
 
+    def _artifact_reply_finishes_task(
+        self, agent_id: str, task_id: str, item: dict, content: object
+    ) -> bool:
+        """Whether a final root text reply proves a fresh artifact delivery.
+
+        Only a workbench root agent may use this path, and only after the latest
+        same-task session revision.  Artifact ids are matched literally against
+        published entries; no natural-language completion words are interpreted.
+        """
+        if not self.collaborative_mode:
+            return False
+        if not isinstance(content, str) or not content.strip():
+            return False
+        if self.state.get("pending_human") is not None or self.state.get("queue"):
+            return False
+        if not isinstance(item, dict) or item.get("depth", 0) != 0:
+            return False
+        if item.get("kind") == "delegation":
+            return False
+        task = self.state["tasks"].get(task_id)
+        if task is None or task.get("status") != "running":
+            return False
+        roles = self.state.get("scenario", {}).get("roles") or []
+        if not roles or agent_id != roles[0].get("agent_id"):
+            return False
+        events = self.state["event_log"]
+        revision_index = None
+        for index, event in enumerate(events):
+            if event.get("type") == "session_revision" and event.get("task_id") == task_id:
+                revision_index = index
+        if revision_index is None:
+            return False
+        artifacts = self.state.get("artifacts") or {}
+        matched = False
+        for event in events[revision_index + 1 :]:
+            if event.get("task_id") != task_id:
+                continue
+            event_type = event.get("type")
+            if event_type in {"finish_task", "task_started"}:
+                matched = False
+                break
+            if event_type != "artifact_published":
+                continue
+            artifact_id = event.get("artifact_id")
+            if not isinstance(artifact_id, str):
+                continue
+            entry = artifacts.get(artifact_id)
+            if not isinstance(entry, dict):
+                continue
+            if (
+                event.get("sender") != agent_id
+                or entry.get("artifact_id") != artifact_id
+                or entry.get("owner") != agent_id
+                or entry.get("task_id") != task_id
+            ):
+                continue
+            if artifact_id in content:
+                matched = True
+        return matched
+
     def _apply_step_response(self, item: dict, reply: dict) -> str:
         """Apply one validated model response serially, returning the step outcome."""
         agent_id = item["recipient"]
@@ -1822,6 +1882,8 @@ class TeamRuntime:
             content = reply.get("content")
             if item.get("kind") == "delegation" and isinstance(content, str) and content.strip():
                 self._return_child_text(agent_id, task_id, item, content)
+            elif self._artifact_reply_finishes_task(agent_id, task_id, item, content):
+                self._handle_finish(agent_id, task_id, {"summary": content})
             self.state["active_item"] = None
             self.state["agents"][agent_id]["status"] = "available"
             self._event(

@@ -101,6 +101,40 @@ class OutputLimitThenFinishFactory:
             return OutputLimitThenFinishProvider(agent_id, state, self.attempts)
 
 
+class ArtifactReplyProvider(ScriptedTeamProvider):
+    """Scripted root that can quote an artifact id observed in tool results."""
+
+    def respond(self, messages, tools):
+        reply = super().respond(messages, tools)
+        marker = reply.get("content")
+        if marker not in {"@LATEST_ARTIFACT@", "@FIRST_ARTIFACT@"}:
+            return reply
+        artifact_id = self.state.get("first_artifact") if marker == "@FIRST_ARTIFACT@" else None
+        if not isinstance(artifact_id, str):
+            for message in reversed(messages):
+                if not isinstance(message, dict) or message.get("role") != "tool":
+                    continue
+                try:
+                    payload = json.loads(message.get("content"))
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                candidate = payload.get("artifact_id") if isinstance(payload, dict) else None
+                if isinstance(candidate, str):
+                    artifact_id = candidate
+                    break
+        assert isinstance(artifact_id, str)
+        self.state.setdefault("first_artifact", artifact_id)
+        reply["content"] = f"Revision artifact: {artifact_id}"
+        return reply
+
+
+class ArtifactReplyFactory(Factory):
+    def __call__(self, agent_id, state, budget):
+        with self.lock:
+            self.calls.append(agent_id)
+        return ArtifactReplyProvider(agent_id, self.scripts.get(agent_id, []), state)
+
+
 class BlockingFactory(Factory):
     def __init__(self, scripts, block_agent="lead"):
         super().__init__(scripts)
@@ -333,6 +367,105 @@ def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_facto
 
 def _state(client, session_id):
     return json.loads((client.sessions_root / session_id / "session.json").read_text())
+
+
+def test_auto_revision_artifact_reply_finishes_only_for_fresh_root_publication(server_factory):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("f0", "finish_task", summary="Initial delivery.")]),
+            assistant(
+                calls=[
+                    call("w1", "write_text", path="revision-one.md", content="revision one"),
+                    call("p1", "publish_artifact", path="revision-one.md", recipients=["qa"]),
+                ]
+            ),
+            assistant(content="@LATEST_ARTIFACT@"),
+            assistant(
+                calls=[
+                    call("w2", "write_text", path="revision-two.md", content="revision two"),
+                    call("p2", "publish_artifact", path="revision-two.md", recipients=["qa"]),
+                ]
+            ),
+            assistant(content="Finished without naming the artifact."),
+            assistant(content="@FIRST_ARTIFACT@"),
+        ]
+    }
+    client, _ = server_factory(factory=ArtifactReplyFactory(scripts))
+    session_id = create_session(client)["id"]
+    route = f"/api/sessions/{session_id}"
+
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    first = client.wait_job(session_id)
+    assert first["job"]["status"] == "done"
+    assert first["summary"]["tasks"]["1"]["delivered"] is True
+
+    assert (
+        client.request(
+            "POST",
+            route + "/message",
+            {"recipient": "group", "text": "Revise with a new artifact."},
+        )[0]
+        == 200
+    )
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    delivered = client.wait_job(session_id)
+    state = _state(client, session_id)
+    artifacts = state["artifacts"]
+    assert len(artifacts) == 1
+    artifact_id = next(iter(artifacts))
+    assert delivered["job"]["status"] == "done"
+    assert delivered["job"]["mode"] == "auto"
+    assert delivered["summary"]["tasks"]["1"]["delivered"] is True
+    assert delivered["summary"]["tasks"]["1"]["human_acceptance"] == "unverified"
+    assert delivered["summary"]["tasks"]["1"]["verdict"] == "unreviewed"
+    assert delivered["summary"]["tasks"]["1"]["summary"] == f"Revision artifact: {artifact_id}"
+    finish_events = [event for event in state["event_log"] if event["type"] == "finish_task"]
+    assert len(finish_events) == 2
+    assert finish_events[-1]["sender"] == "lead"
+    assert finish_events[-1]["content"] == f"Revision artifact: {artifact_id}"
+    assert artifact_id in json.dumps(
+        client.request("GET", f"{route}?channel=group")[2], ensure_ascii=False
+    )
+
+    assert (
+        client.request(
+            "POST",
+            route + "/message",
+            {"recipient": "group", "text": "Revise again, but reply plainly."},
+        )[0]
+        == 200
+    )
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    plain = client.wait_job(session_id)
+    state = _state(client, session_id)
+    assert len(state["artifacts"]) == 2
+    assert plain["job"]["status"] == "done"
+    assert plain["summary"]["tasks"]["1"]["delivered"] is False
+    assert plain["summary"]["tasks"]["1"]["status"] == "running"
+    assert state["active_item"] is None
+    assert state["queue"] == []
+
+    assert (
+        client.request(
+            "POST",
+            route + "/message",
+            {"recipient": "group", "text": "Please resend the old artifact id."},
+        )[0]
+        == 200
+    )
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    aged = client.wait_job(session_id)
+    state = _state(client, session_id)
+    revisions = [event for event in state["event_log"] if event["type"] == "session_revision"]
+    finish_events = [event for event in state["event_log"] if event["type"] == "finish_task"]
+    assert len(revisions) == 2
+    assert len(finish_events) == 2
+    assert aged["job"]["status"] == "done"
+    assert aged["summary"]["tasks"]["1"]["delivered"] is False
+    assert aged["summary"]["tasks"]["1"]["status"] == "running"
+    assert aged["summary"]["tasks"]["1"]["summary"] is None
+    assert state["active_item"] is None
+    assert state["queue"] == []
 
 
 def test_async_job_reentry_polling_and_step_limit(server_factory):
