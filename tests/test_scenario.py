@@ -1,15 +1,22 @@
+import json
 import os
 
 import pytest
 
 from nlp_agents.scenario import (
+    EVALUATION_SUITE_FILENAME,
     ScenarioError,
     discover_scenarios,
+    discover_suite,
     inspect_scenario,
     list_scenarios,
     load_scenario,
     normalize_scenario_id,
 )
+
+
+def write_manifest(root, payload):
+    (root / EVALUATION_SUITE_FILENAME).write_text(json.dumps(payload), encoding="utf-8")
 
 
 def test_actual_format_loads_four_exact_roles_and_two_ordered_tasks(scenario_root):
@@ -101,3 +108,166 @@ def test_missing_expected_files_are_not_silently_accepted(scenario_root):
     with pytest.raises(ScenarioError) as missing:
         load_scenario(scenario_root, "scenario_1_software_engineering")
     assert missing.value.code == "source_unavailable"
+
+
+def test_manifest_declares_variable_scenarios_and_ordered_tasks(scenario_root):
+    second = scenario_root / "scenario_2_newsroom 2"
+    (second / "04_task_3.md").write_text(
+        "# Scenario 2, Task 3: Synthetic third task\n\n"
+        "```text\nSynthetic task 3 for scenario_2_newsroom.\n```\n",
+        encoding="utf-8",
+    )
+    write_manifest(
+        scenario_root,
+        {
+            "name": "Final Evaluation",
+            "scenarios": {
+                "scenario_1_software_engineering": ["02_task_1.md"],
+                "scenario_2_newsroom": [
+                    "02_task_1.md",
+                    "03_task_2.md",
+                    "04_task_3.md",
+                ],
+            },
+        },
+    )
+
+    suite = discover_suite(scenario_root)
+    assert suite.name == "Final Evaluation"
+    assert suite.from_manifest is True
+    assert [item.scenario_id for item in suite.scenarios] == [
+        "scenario_1_software_engineering",
+        "scenario_2_newsroom",
+    ]
+    assert [len(item.tasks) for item in suite.scenarios] == [1, 3]
+    assert [task.task_id for task in suite.scenarios[1].tasks] == ["1", "2", "3"]
+    assert [task.filename for task in suite.scenarios[1].tasks] == [
+        "02_task_1.md",
+        "03_task_2.md",
+        "04_task_3.md",
+    ]
+    assert [item["scenario_id"] for item in list_scenarios(scenario_root)] == [
+        "scenario_1_software_engineering",
+        "scenario_2_newsroom",
+    ]
+    with pytest.raises(ScenarioError) as undeclared:
+        load_scenario(scenario_root, "scenario_3_securities_fund")
+    assert undeclared.value.code == "unknown_scenario"
+
+
+@pytest.mark.parametrize(
+    ("payload", "code"),
+    [
+        ({"name": "Empty", "scenarios": {}}, "empty_suite"),
+        (
+            {
+                "name": "Empty tasks",
+                "scenarios": {"scenario_1_software_engineering": []},
+            },
+            "empty_suite",
+        ),
+        (
+            {
+                "name": "Unknown",
+                "scenarios": {"scenario_9_missing": ["02_task_1.md"]},
+            },
+            "unknown_scenario",
+        ),
+        (
+            {
+                "name": "Repeated scenario",
+                "scenarios": {
+                    "scenario_1_software_engineering": ["02_task_1.md"],
+                    "scenario_1_software_engineering 2": ["02_task_1.md"],
+                },
+            },
+            "duplicate_scenario",
+        ),
+        (
+            {
+                "name": "Repeated file",
+                "scenarios": {
+                    "scenario_1_software_engineering": [
+                        "02_task_1.md",
+                        "02_task_1.md",
+                    ]
+                },
+            },
+            "duplicate_task",
+        ),
+        (
+            {
+                "name": "Escape",
+                "scenarios": {"scenario_1_software_engineering": ["../02_task_1.md"]},
+            },
+            "path_escape",
+        ),
+        (
+            {
+                "name": "Other escape",
+                "scenarios": {"../scenario_1_software_engineering": ["02_task_1.md"]},
+            },
+            "invalid_scenario_id",
+        ),
+        (
+            {
+                "name": "Missing",
+                "scenarios": {"scenario_1_software_engineering": ["99_missing.md"]},
+            },
+            "source_unavailable",
+        ),
+        (
+            {
+                "name": "Wrong id",
+                "scenarios": {"scenario_1_software_engineering": ["03_task_2.md"]},
+            },
+            "source_format",
+        ),
+        (
+            {
+                "name": "Unordered",
+                "scenarios": {
+                    "scenario_1_software_engineering": [
+                        "03_task_2.md",
+                        "02_task_1.md",
+                    ]
+                },
+            },
+            "source_format",
+        ),
+    ],
+)
+def test_manifest_rejects_invalid_inventory(scenario_root, payload, code):
+    write_manifest(scenario_root, payload)
+    with pytest.raises(ScenarioError) as error:
+        discover_scenarios(scenario_root)
+    assert error.value.code == code
+
+
+def test_manifest_rejects_unknown_keys_and_invalid_json(scenario_root):
+    write_manifest(
+        scenario_root,
+        {
+            "name": "Extra",
+            "scenarios": {"scenario_1_software_engineering": ["02_task_1.md"]},
+            "tasks": [],
+        },
+    )
+    with pytest.raises(ScenarioError) as extra:
+        discover_scenarios(scenario_root)
+    assert extra.value.code == "invalid_suite"
+
+    (scenario_root / EVALUATION_SUITE_FILENAME).write_text("{not json", encoding="utf-8")
+    with pytest.raises(ScenarioError) as malformed:
+        discover_scenarios(scenario_root)
+    assert malformed.value.code == "invalid_suite"
+
+    (scenario_root / EVALUATION_SUITE_FILENAME).write_text(
+        '{"name":"Repeated key","scenarios":{'
+        '"scenario_1_software_engineering":["02_task_1.md"],'
+        '"scenario_1_software_engineering":["03_task_2.md"]}}',
+        encoding="utf-8",
+    )
+    with pytest.raises(ScenarioError) as repeated:
+        discover_scenarios(scenario_root)
+    assert repeated.value.code == "duplicate_scenario"

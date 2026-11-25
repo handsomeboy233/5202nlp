@@ -1,9 +1,12 @@
-"""Reusable six-task mid-test report over external scenarios and saved sessions.
+"""Reusable evaluation report over external scenarios and saved sessions.
 
-The report is deliberately a small local evaluation view, not an official
-benchmark scorer.  It reads persisted session JSON and artifact metadata only;
-it never constructs a provider, reads credentials or copies private transcript
-content into the report.
+The default remains the six-task mid-test report. An optional root
+``evaluation_suite.json`` makes the declared scenario/task inventory
+authoritative for a larger or smaller course evaluation. The report is
+deliberately a small local evaluation view, not an official benchmark scorer.
+It reads persisted session JSON and artifact metadata only; it never constructs
+a provider, reads credentials or copies private transcript content into the
+report.
 """
 
 from __future__ import annotations
@@ -18,7 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
+from nlp_agents.scenario import Scenario, ScenarioError, discover_suite
+from nlp_agents.subtasks import summarize_subtask_reviews
 from nlp_agents.team import (
     TeamError,
     _atomic_write_text,
@@ -560,11 +564,27 @@ def _snapshot_matches(scenario: Scenario, state: dict) -> bool:
     return _scenario_payload(scenario) == _session_payload(state)
 
 
+def _report_title(suite_name: str | None) -> str:
+    if not suite_name:
+        return REPORT_TITLE
+    name = suite_name.strip()
+    return name if name.casefold().endswith("report") else f"{name} Report"
+
+
 def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = None) -> dict:
     """Evaluate saved sessions against the external scenario definitions."""
-    scenarios = discover_scenarios(scenario_dir)
-    if len(scenarios) != EXPECTED_SCENARIOS or sum(len(item.tasks) for item in scenarios) != (
-        EXPECTED_TASKS
+    try:
+        suite = discover_suite(scenario_dir)
+    except ScenarioError as exc:
+        if exc.code == "empty_suite":
+            raise EvaluationError(str(exc), "empty_inventory") from exc
+        raise
+    scenarios = suite.scenarios
+    if not scenarios or not any(scenario.tasks for scenario in scenarios):
+        raise EvaluationError("Evaluation suite has no scenarios or tasks", "empty_inventory")
+    if not suite.from_manifest and (
+        len(scenarios) != EXPECTED_SCENARIOS
+        or sum(len(item.tasks) for item in scenarios) != EXPECTED_TASKS
     ):
         raise EvaluationError(
             "Expected exactly three scenarios with two tasks each", "unexpected_scenarios"
@@ -599,10 +619,11 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
     counts = {status: sum(item["status"] == status for item in metrics) for status in STATUSES}
     accepted = counts["ACCEPTED"]
     evaluated = sum(item["status"] != "NOT_RUN" for item in metrics)
+    denominator = len(metrics)
     rates = {
         "accepted": accepted,
-        "denominator": EXPECTED_TASKS,
-        "completion": accepted / EXPECTED_TASKS,
+        "denominator": denominator,
+        "completion": accepted / denominator,
         "evaluated_denominator": evaluated,
         "evaluated_only": (accepted / evaluated) if evaluated else None,
     }
@@ -659,7 +680,9 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
             }
         )
     return {
-        "title": REPORT_TITLE,
+        "title": _report_title(suite.name),
+        "suite_name": suite.name,
+        "suite_manifest": suite.from_manifest,
         "generated_at": generated.isoformat(),
         "scenario_dir": str(Path(scenario_dir).expanduser().resolve(strict=False)),
         "report_code": {"commit": report_commit, "source": report_commit_source},
@@ -670,10 +693,9 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         "usage": aggregate_usage,
         "aggregate": aggregate,
         "subtask_delivery": _subtask_delivery(sessions),
-        "subtask_acceptance_rate": {
-            "status": "unavailable",
-            "reason": "Only delegation events exist; no subtask acceptance definition.",
-        },
+        "subtask_acceptance_rate": summarize_subtask_reviews(
+            session["state"] for session in sessions.values()
+        ),
         "official_quality_benchmark": False,
     }
 
@@ -697,6 +719,40 @@ def _artifact_lines(session: dict | None) -> list[str]:
     return lines
 
 
+def _rate_fraction(numerator: int, denominator: int, rate: float | None) -> str:
+    if rate is not None:
+        return f"**{numerator} / {denominator}** ({rate * 100:.1f}%)"
+    return f"**{numerator} / {denominator}** (rate unavailable)"
+
+
+def _subtask_acceptance_lines(summary: dict) -> list[str]:
+    if summary["status"] != "available":
+        return [
+            f"- Subtask acceptance rate: **unavailable** ({_md(summary['reason'])})",
+            f"  Assigned={summary['delegations']}, unreviewed={summary['unreviewed']}.",
+        ]
+    accepted = summary["accepted"]
+    rejected = summary["rejected"]
+    delegated = summary["delegations"]
+    reviewed_denominator = accepted + rejected
+    return [
+        (
+            "- Subtask acceptance rate (full assigned denominator): "
+            f"{_rate_fraction(accepted, delegated, summary.get('rate'))}"
+        ),
+        (
+            "- Subtask acceptance reviewed-only rate (accepted / reviewed; excludes "
+            "unreviewed): "
+            f"{_rate_fraction(accepted, reviewed_denominator, summary.get('reviewed_rate'))}"
+        ),
+        (
+            f"  Accepted={accepted}, rejected={rejected}, unreviewed={summary['unreviewed']}, "
+            f"failed={summary['failed']}, delegated/assigned={delegated}, "
+            f"parent_reviews={summary['parent_reviews']}, human_reviews={summary['human_reviews']}."
+        ),
+    ]
+
+
 def render_markdown(report: dict) -> str:
     """Render the report as Markdown without private dialogue content."""
     rates = report["rates"]
@@ -710,7 +766,7 @@ def render_markdown(report: dict) -> str:
         else "**n/a** (no unique delegation events)"
     )
     lines = [
-        f"# {REPORT_TITLE}",
+        f"# {_md(report.get('title') or REPORT_TITLE)}",
         "",
         f"Generated: `{report['generated_at']}`",
         f"External scenario directory: `{_md(report['scenario_dir'])}` (read-only).",
@@ -748,15 +804,17 @@ def render_markdown(report: dict) -> str:
         [
             (
                 "  Evaluated tasks are tasks with a session and a recorded run status other "
-                "than NOT_RUN. Missing tasks are never removed from the accepted/6 rate."
-            ),
-            (
-                f"- Subtask acceptance rate: **unavailable** — "
-                f"{_md(report['subtask_acceptance_rate']['reason'])}"
-            ),
+                f"than NOT_RUN. Missing tasks are never removed from the accepted/"
+                f"{rates['denominator']} rate."
+            )
+        ]
+    )
+    lines.extend(_subtask_acceptance_lines(report["subtask_acceptance_rate"]))
+    lines.extend(
+        [
             (
                 "- Subtask delivery proxy (automatic event-log match; not human-verified "
-                f"success): {delivery_text}; unmatched delegations="
+                f"success or acceptance quality): {delivery_text}; unmatched delegations="
                 f"{delivery['unmatched_delegations']}, ignored completions="
                 f"{delivery['ignored_completions']}."
             ),
@@ -891,7 +949,7 @@ def render_markdown(report: dict) -> str:
                 f"- Unique-session human wait: "
                 f"{float(aggregate['human_wait_seconds']):.6f} s; ongoing: "
                 f"{float(aggregate['ongoing_human_wait_seconds']):.6f} s "
-                "(each session is counted once even when it ran two tasks)"
+                "(each session is counted once even when it ran multiple tasks)"
             ),
             (
                 f"- Usage across unique sessions: "
@@ -907,9 +965,14 @@ def render_markdown(report: dict) -> str:
             "- Accepted status comes only from an explicit human `accept-task` verdict.",
             "- Delivered but not reviewed is UNREVIEWED; `finish_task` never becomes success.",
             (
+                "- Subtask acceptance uses explicit delegating-role or human verdicts. A human "
+                "verdict takes precedence. The full denominator includes every assigned subtask. "
+                "The reviewed-only denominator contains only accepted and rejected subtasks."
+            ),
+            (
                 "- Subtask delivery proxy matches deduplicated delegation events to later "
                 "`subtask_completed` events by root task, parent, and child; it is not "
-                "human-verified subtask success."
+                "human-verified success, acceptance, or a quality score."
             ),
             "- Missing sessions or never-started tasks are NOT_RUN, not failures.",
             "- Per-task active time is unavailable because only a session-level timer exists.",
@@ -932,7 +995,7 @@ def _usage(value: object) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="nlp-evaluate",
-        description="Build a six-task mid-test Markdown report from external scenarios",
+        description="Build a Markdown evaluation report from external scenarios",
     )
     parser.add_argument("--scenario-dir", required=True)
     parser.add_argument(

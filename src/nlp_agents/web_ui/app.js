@@ -257,7 +257,7 @@
       'composerChannelText', 'composerHint', 'messageInput', 'sendState', 'stopBtn',
       'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
-      'profileCards', 'profileEmpty', 'taskInput', 'providerCards', 'providerEmpty',
+      'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
       'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
       'newSessionNotice',
       'newSessionError', 'newSessionCostNote', 'newSessionCancel', 'createSessionBtn',
@@ -902,6 +902,7 @@
     } finally {
       state.sessionsLoading = false;
       renderSessions();
+      if (state.newSessionOpen) renderMemorySourceOptions();
       scheduleSessionRefresh();
     }
   }
@@ -2880,6 +2881,7 @@
     els.newSessionForm.reset();
     els.taskInput.value = '';
     els.sessionTitle.value = '';
+    if (els.memorySourceSelect) els.memorySourceSelect.value = '';
     const limits = budgetLimits();
     if (els.budgetInput) {
       els.budgetInput.min = String(limits.min);
@@ -2949,6 +2951,7 @@
     state.newSessionProvider = configured?.id || config.providers[0]?.id || '';
     renderProfileCards();
     renderProviderCards();
+    renderMemorySourceOptions();
     updateNewSessionNotice();
     els.createSessionBtn.disabled = !(state.newSessionProfile && state.newSessionProvider) || state.newSessionBusy;
     window.setTimeout(() => {
@@ -2977,6 +2980,7 @@
       input.addEventListener('change', () => {
         state.newSessionProfile = profile.id;
         updateProfileSelection();
+        renderMemorySourceOptions();
         updateNewSessionNotice();
       });
       label.appendChild(input);
@@ -3021,6 +3025,39 @@
       const input = card.querySelector('input[type="radio"]');
       card.classList.toggle('is-selected', Boolean(input?.checked));
     }
+  }
+
+  function compatibleMemorySessions() {
+    const profile = state.newSessionProfile;
+    if (!profile) return [];
+    return safeArray(state.sessions)
+      .filter((session) => session && session.id && session.profile === profile)
+      .sort((left, right) => String(right.updated_at || right.created_at || '')
+        .localeCompare(String(left.updated_at || left.created_at || '')));
+  }
+
+  function renderMemorySourceOptions() {
+    if (!els.memorySourceSelect) return;
+    const previous = els.memorySourceSelect.value;
+    const sessions = compatibleMemorySessions();
+    const fragment = document.createDocumentFragment();
+    const none = makeNode('option', '', '不复用记忆');
+    none.value = '';
+    fragment.appendChild(none);
+    for (const session of sessions) {
+      const option = makeNode(
+        'option',
+        '',
+        `${session.title ? String(session.title) : '未命名会话'} · ${formatRelative(session.updated_at || session.created_at) || '已有会话'}`
+      );
+      option.value = String(session.id);
+      fragment.appendChild(option);
+    }
+    els.memorySourceSelect.replaceChildren(fragment);
+    els.memorySourceSelect.value = sessions.some((session) => String(session.id) === previous)
+      ? previous
+      : '';
+    els.memorySourceSelect.disabled = sessions.length === 0;
   }
 
   function renderProviderCards() {
@@ -3156,6 +3193,8 @@
       max_requests: maxRequests
     };
     if (title) body.title = title;
+    const memorySource = els.memorySourceSelect?.value;
+    if (memorySource) body.memory_source_session_id = memorySource;
 
     state.newSessionBusy = true;
     els.createSessionBtn.disabled = true;

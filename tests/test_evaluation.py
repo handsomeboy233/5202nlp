@@ -387,9 +387,7 @@ def test_subtask_delivery_proxy_handles_nested_repeated_partial_orphan_and_dedup
 
 
 def test_subtask_delivery_does_not_match_across_sessions(tmp_path, scenario_root):
-    first = make_runtime(
-        tmp_path, scenario_root, "scenario_1_software_engineering", name="a.json"
-    )
+    first = make_runtime(tmp_path, scenario_root, "scenario_1_software_engineering", name="a.json")
     second = make_runtime(tmp_path, scenario_root, "scenario_2_newsroom", name="b.json")
     first.start_task("1")
     second.start_task("1")
@@ -562,3 +560,202 @@ def test_report_marks_waiting_human_as_ongoing_without_terminal_time(tmp_path, s
     assert task["human_wait_ongoing_seconds"] is not None
     assert report["aggregate"]["ongoing_human_wait_seconds"] >= 0
     assert "ongoing" in evaluation.render_markdown(report)
+
+
+def write_manifest(root, payload):
+    (root / "evaluation_suite.json").write_text(json.dumps(payload), encoding="utf-8")
+
+
+def test_manifest_variable_suite_uses_declared_denominator_and_title(tmp_path, scenario_root):
+    second_dir = scenario_root / "scenario_2_newsroom 2"
+    (second_dir / "04_task_3.md").write_text(
+        "# Scenario 2, Task 3: Synthetic third task\n\n"
+        "```text\nSynthetic task 3 for scenario_2_newsroom.\n```\n",
+        encoding="utf-8",
+    )
+    write_manifest(
+        scenario_root,
+        {
+            "name": "Final Evaluation",
+            "scenarios": {
+                "scenario_1_software_engineering": ["02_task_1.md"],
+                "scenario_2_newsroom": [
+                    "02_task_1.md",
+                    "03_task_2.md",
+                    "04_task_3.md",
+                ],
+            },
+        },
+    )
+
+    first = make_runtime(
+        tmp_path, scenario_root, "scenario_1_software_engineering", name="suite1.json"
+    )
+    first.start_task("1")
+    assert first.step()["status"] == "delivered"
+    first.accept_task("1", "Accepted the only declared task.")
+    first_path = tmp_path / "runs" / "suite1.json"
+
+    missing_report = evaluation.evaluate(scenario_root, [first_path])
+    assert missing_report["title"] == "Final Evaluation Report"
+    assert missing_report["suite_name"] == "Final Evaluation"
+    assert missing_report["rates"]["accepted"] == 1
+    assert missing_report["rates"]["denominator"] == 4
+    assert missing_report["rates"]["evaluated_denominator"] == 1
+    assert missing_report["counts"]["NOT_RUN"] == 3
+    assert [task["task_id"] for task in missing_report["tasks"]] == ["1", "1", "2", "3"]
+    missing_text = evaluation.render_markdown(missing_report)
+    assert "# Final Evaluation Report" in missing_text
+    assert "1 / 4" in missing_text
+    assert missing_text.count("| **NOT_RUN** |") == 3
+
+    second = make_runtime(tmp_path, scenario_root, "scenario_2_newsroom", name="suite2.json")
+    second.start_task("1")
+    assert second.step()["status"] == "delivered"
+    second_path = tmp_path / "runs" / "suite2.json"
+
+    report = evaluation.evaluate(scenario_root, [first_path, second_path])
+    assert report["rates"]["denominator"] == 4
+    assert report["counts"]["ACCEPTED"] == 1
+    assert report["counts"]["UNREVIEWED"] == 1
+    assert report["counts"]["NOT_RUN"] == 2
+    statuses = {(item["scenario_id"], item["task_id"]): item["status"] for item in report["tasks"]}
+    assert statuses[("scenario_2_newsroom", "1")] == "UNREVIEWED"
+    assert statuses[("scenario_2_newsroom", "2")] == "NOT_RUN"
+    assert statuses[("scenario_2_newsroom", "3")] == "NOT_RUN"
+
+
+def test_manifest_preserves_source_fingerprint_rejection(tmp_path, scenario_root):
+    runtime = make_runtime(
+        tmp_path, scenario_root, "scenario_1_software_engineering", name="before.json"
+    )
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "delivered"
+    session = tmp_path / "runs" / "before.json"
+
+    write_manifest(
+        scenario_root,
+        {
+            "name": "Final Evaluation",
+            "scenarios": {"scenario_1_software_engineering": ["02_task_1.md"]},
+        },
+    )
+    with pytest.raises(evaluation.EvaluationError) as mismatch:
+        evaluation.evaluate(scenario_root, [session])
+    assert mismatch.value.code == "scenario_mismatch"
+
+
+def test_empty_suite_inventory_is_rejected(scenario_root):
+    write_manifest(scenario_root, {"name": "Empty", "scenarios": {}})
+    with pytest.raises(evaluation.EvaluationError) as empty:
+        evaluation.evaluate(scenario_root, [])
+    assert empty.value.code == "empty_inventory"
+
+
+def test_subtask_acceptance_summary_is_surfaced_with_two_denominators(tmp_path, scenario_root):
+    runtime = make_runtime(tmp_path, scenario_root, "scenario_1_software_engineering")
+    runtime.start_task("1")
+    session = tmp_path / "runs" / "session.json"
+    state = json.loads(session.read_text(encoding="utf-8"))
+    events = [
+        _event("d1", "delegation", "lead", ["dev"], content="PRIVATE_ASSIGNMENT"),
+        _event("c1", "subtask_completed", "dev", ["lead"], parent="lead", root_task_id="1"),
+        _event(
+            "r1",
+            "subtask_reviewed",
+            "human",
+            ["lead"],
+            root_task_id="1",
+            delegation_id="d1",
+            status="accepted",
+            evidence="PRIVATE_ACCEPTANCE",
+        ),
+        _event("d2", "delegation", "lead", ["qa"], content="PRIVATE_ASSIGNMENT"),
+        _event("c2", "subtask_completed", "qa", ["lead"], parent="lead", root_task_id="1"),
+        _event(
+            "r2",
+            "subtask_reviewed",
+            "lead",
+            ["qa"],
+            root_task_id="1",
+            delegation_id="d2",
+            status="rejected",
+            evidence="PRIVATE_REJECTION",
+        ),
+        _event("d3", "delegation", "lead", ["release"], content="PRIVATE_ASSIGNMENT"),
+        _event(
+            "c3",
+            "subtask_completed",
+            "release",
+            ["lead"],
+            parent="lead",
+            root_task_id="1",
+        ),
+        _event("d4", "delegation", "lead", ["qa"], content="PRIVATE_ASSIGNMENT"),
+        _event(
+            "f4",
+            "subtask_failed",
+            "qa",
+            ["lead"],
+            root_task_id="1",
+            delegation_id="d4",
+        ),
+    ]
+    state["event_log"] = events
+    state["counters"]["events"] = len(events)
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    report = evaluation.evaluate(scenario_root, [session])
+    acceptance = report["subtask_acceptance_rate"]
+    assert acceptance["status"] == "available"
+    assert acceptance["accepted"] == 1
+    assert acceptance["rejected"] == 1
+    assert acceptance["unreviewed"] == 1
+    assert acceptance["failed"] == 1
+    assert acceptance["delegations"] == 4
+    assert acceptance["rate"] == 0.25
+    assert acceptance["reviewed_rate"] == 0.5
+    assert acceptance["human_reviews"] == 1
+    assert acceptance["parent_reviews"] == 1
+
+    delivery = report["subtask_delivery"]
+    assert delivery["delegations"] == 4
+    assert delivery["matched_completions"] == 3
+    assert delivery["rate"] == 0.75
+
+    text = evaluation.render_markdown(report)
+    assert "Subtask acceptance rate (full assigned denominator): **1 / 4**" in text
+    assert "reviewed-only rate" in text
+    assert "**1 / 2**" in text
+    assert "Accepted=1, rejected=1, unreviewed=1, failed=1" in text
+    assert "PRIVATE_ASSIGNMENT" not in text
+    assert "PRIVATE_ACCEPTANCE" not in text
+    assert "PRIVATE_REJECTION" not in text
+
+
+def test_historical_verdictless_subtasks_stay_unavailable(tmp_path, scenario_root):
+    runtime = make_runtime(tmp_path, scenario_root, "scenario_1_software_engineering")
+    runtime.start_task("1")
+    session = tmp_path / "runs" / "session.json"
+    state = json.loads(session.read_text(encoding="utf-8"))
+    events = [
+        _event("d1", "delegation", "lead", ["dev"], content="PRIVATE_ASSIGNMENT"),
+        _event("c1", "subtask_completed", "dev", ["lead"], parent="lead", root_task_id="1"),
+    ]
+    state["event_log"] = events
+    state["counters"]["events"] = len(events)
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    report = evaluation.evaluate(scenario_root, [session])
+    acceptance = report["subtask_acceptance_rate"]
+    assert acceptance["status"] == "unavailable"
+    assert (
+        acceptance["reason"] == "No parent or human review was recorded for the assigned subtasks."
+    )
+    assert acceptance["accepted"] == 0
+    assert acceptance["delegations"] == 1
+    assert acceptance["rate"] is None
+    assert acceptance["reviewed_rate"] is None
+    text = evaluation.render_markdown(report)
+    assert "Subtask acceptance rate: **unavailable**" in text
+    assert "PRIVATE_ASSIGNMENT" not in text

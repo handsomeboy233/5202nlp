@@ -17,6 +17,7 @@ from urllib.request import Request, urlopen
 import pytest
 
 from nlp_agents import team_web
+from nlp_agents.experience import ExperienceStore
 from nlp_agents.providers import ProviderError, ProviderOutputLimitError
 from nlp_agents.team import ScriptedTeamProvider
 
@@ -316,6 +317,129 @@ def test_config_create_freeform_and_zero_provider_calls(server_factory):
     assert state["scenario"]["roles"][0]["prompt"].startswith("Synthetic role prompt")
     assert state["tasks"]["1"]["delivered"] is False
     assert state["event_log"][0]["type"] == "task_started"
+
+
+def test_create_session_reuses_only_validated_same_role_memory(server_factory):
+    client, _ = server_factory(allow_live=False)
+    source = create_session(client, title="Memory source")
+    source_id = source["id"]
+    memory_root = client.sessions_root / source_id / "memory"
+    lead = ExperienceStore(memory_root, "lead")
+    accepted = lead.add_candidate(
+        source_task_id="1",
+        lesson="Reusable lead lesson.",
+        keywords=["checklist"],
+        evidence=["human observed the lead artifact"],
+    )
+    lead.validate(accepted["id"], "Human accepted the lead artifact.")
+    lead.add_candidate(
+        source_task_id="1",
+        lesson="Unapproved candidate must not move.",
+        keywords=["candidate"],
+        evidence=["model proposal"],
+    )
+    dev = ExperienceStore(memory_root, "dev")
+    developer = dev.add_candidate(
+        source_task_id="1",
+        lesson="Developer lesson stays with the developer.",
+        keywords=["implementation"],
+        evidence=["human observed the developer artifact"],
+    )
+    dev.validate(developer["id"], "Human accepted the developer artifact.")
+    source_before = json.loads(json.dumps(lead.records()))
+
+    target = create_session(
+        client,
+        title="Memory target",
+        memory_source_session_id=source_id,
+    )
+    target_id = target["id"]
+    target_root = client.sessions_root / target_id / "memory"
+    copied = ExperienceStore(target_root, "lead").records()
+    assert [record["id"] for record in copied] == [accepted["id"]]
+    assert copied[0]["lesson"] == "Reusable lead lesson."
+    assert copied[0]["source_session_id"] == _state(client, source_id)["session_id"]
+    assert copied[0]["status"] == "validated"
+    target_dev = ExperienceStore(target_root, "dev").records()
+    assert [record["id"] for record in target_dev] == [developer["id"]]
+    assert ExperienceStore(target_root, "qa").records() == []
+    assert lead.records() == source_before
+
+    before = {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+    status, _, payload = client.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_2_newsroom",
+            "provider": "deepseek",
+            "task": "Different profile.",
+            "memory_source_session_id": source_id,
+        },
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "memory_source_profile_mismatch"
+    assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+
+
+def test_create_session_rejects_busy_or_incompatible_memory_source_without_mutation(
+    server_factory,
+):
+    client, _ = server_factory(allow_live=False)
+    source = create_session(client, title="Memory source")
+    source_id = source["id"]
+    before = {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+    record = client.server.app.records[source_id]
+
+    assert record.lock.acquire(blocking=False)
+    try:
+        status, _, payload = client.request(
+            "POST",
+            "/api/sessions",
+            {
+                "profile": "scenario_1_software_engineering",
+                "provider": "deepseek",
+                "task": "Wait for the source lock.",
+                "memory_source_session_id": source_id,
+            },
+        )
+    finally:
+        record.lock.release()
+    assert status == 409
+    assert payload["error"]["code"] == "job_busy"
+    assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+
+    state_path = client.sessions_root / source_id / "session.json"
+    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state["scenario"]["roles"][0]["prompt"] = "An incompatible source prompt."
+    state["agents"]["lead"]["prompt"] = "An incompatible source prompt."
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+    status, _, payload = client.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "deepseek",
+            "task": "Reject the incompatible role.",
+            "memory_source_session_id": source_id,
+        },
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "memory_role_mismatch"
+    assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+
+    status, _, payload = client.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "deepseek",
+            "task": "Missing source.",
+            "memory_source_session_id": "0" * 32,
+        },
+    )
+    assert status == 404
+    assert payload["error"]["code"] == "memory_source_missing"
+    assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
 
 
 def test_delivered_followup_reopens_root1_archives_and_keeps_budget(server_factory):
@@ -827,6 +951,39 @@ def test_static_routes_only_known_files(server_factory, tmp_path):
 
     assert client.raw("GET", "/private.txt")[0] == 404
     assert client.raw("GET", "/../session.json")[0] == 404
+
+
+def test_midtest_gallery_links_and_archived_deliverables(server_factory):
+    client, factory = server_factory()
+    status, _, home = client.raw("GET", "/")
+    assert status == 200
+    assert b'href="/midtest"' in home
+    status, _, gallery = client.raw("GET", "/midtest")
+    assert status == 200
+    assert gallery.count(b'class="task-card"') == 6
+    for name in team_web.MIDTEST_ARCHIVE_FILES:
+        path = f"/midtest/artifacts/{name}"
+        assert path.encode() in gallery
+        status, headers, body = client.raw("GET", path)
+        assert status == 200
+        if name.endswith(".md"):
+            assert headers["Content-Type"].startswith("text/html")
+            assert b"<article>" in body
+        elif name.endswith(".png"):
+            assert headers["Content-Type"] == "image/png"
+            assert body.startswith(b"\x89PNG")
+        else:
+            assert "sha256-" in headers["Content-Security-Policy"]
+            assert body.count(b'class="slide"') == 10
+
+    status, headers, raw = client.raw("GET", "/midtest/artifacts/campus-ai.md?raw=1")
+    assert status == 200
+    assert headers["Content-Type"].startswith("text/plain")
+    assert 'filename="campus-ai.md"' in headers["Content-Disposition"]
+    assert raw.startswith(b"# HKUST")
+    assert client.raw("GET", "/midtest/artifacts/%2e%2e/session.json")[0] == 404
+    assert client.raw("GET", "/midtest/artifacts/session.json")[0] == 404
+    assert not factory.calls
 
 
 def test_fenced_multiline_task_survives_create_and_reload_exactly(server_factory, tmp_path):

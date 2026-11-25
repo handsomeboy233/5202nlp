@@ -5,6 +5,7 @@ import pytest
 
 from nlp_agents import team_cli
 from nlp_agents.experience import ExperienceError, ExperienceStore
+from nlp_agents.memory_transfer import MemoryTransferError, reuse_validated_memory
 from nlp_agents.providers import ProviderError
 from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime
 
@@ -141,6 +142,108 @@ def test_memory_promotion_reload_retrieval_and_revocation(tmp_path, scenario_roo
     assert resumed.memory_store("lead").search("synthetic task") == []
     reloaded, _ = load_runtime(tmp_path, scenario_root, SCRIPTS)
     assert reloaded.list_memories("lead")["counts"]["revoked"] == 1
+
+
+def test_reuse_validated_memory_is_role_scoped_idempotent_and_private(tmp_path, scenario_root):
+    def create(path):
+        return TeamRuntime.create(
+            path / "session.json",
+            scenario_root,
+            "scenario_1_software_engineering",
+            provider_name="scripted",
+            sandbox_factory=FakeSandbox,
+        )
+
+    source = create(tmp_path / "source")
+    target = create(tmp_path / "target")
+    lead = source.memory_store("lead")
+    first = lead.add_candidate(
+        source_task_id="1",
+        lesson="Lead-only validated lesson.",
+        keywords=["checklist"],
+        evidence=["human observed the artifact"],
+    )
+    lead.validate(first["id"], "Human accepted task 1.")
+    second = lead.add_candidate(
+        source_task_id="1",
+        lesson="Another lead lesson without explicit origin.",
+        keywords=["review"],
+        evidence=["human observed the review"],
+    )
+    lead.validate(second["id"], "Human accepted task 1 again.")
+    lead.add_candidate(
+        source_task_id="1",
+        lesson="Unapproved candidate must not move.",
+        keywords=["candidate"],
+        evidence=["model proposal"],
+    )
+    dev = source.memory_store("dev")
+    dev_record = dev.add_candidate(
+        source_task_id="1",
+        lesson="Developer lesson stays with the developer.",
+        keywords=["implementation"],
+        evidence=["human observed the code"],
+    )
+    dev.validate(dev_record["id"], "Human accepted the developer artifact.")
+
+    data = lead.load()
+    stored = next(record for record in data["records"] if record["id"] == first["id"])
+    stored["source_session_id"] = "ultimate-origin"
+    stored["dialogue"] = [{"role": "user", "content": "private dialogue"}]
+    stored["files"] = [{"path": "private.txt"}]
+    lead.save(data)
+    source_records = copy.deepcopy(lead.records())
+    target_state = copy.deepcopy(target.state)
+
+    counts = reuse_validated_memory(source, target, agent_id="lead")
+    assert counts == {"lead": 2}
+    copied = target.memory_store("lead").records()
+    assert len(copied) == 2
+    assert {record["id"] for record in copied} == {first["id"], second["id"]}
+    assert (
+        next(record for record in copied if record["id"] == first["id"])["source_session_id"]
+        == "ultimate-origin"
+    )
+    assert (
+        next(record for record in copied if record["id"] == second["id"])["source_session_id"]
+        == source.state["session_id"]
+    )
+    assert all(record["status"] == "validated" for record in copied)
+    assert all("dialogue" not in record and "files" not in record for record in copied)
+    assert target.memory_store("dev").records() == []
+    assert target.state == target_state
+    assert lead.records() == source_records
+
+    assert reuse_validated_memory(source, target, agent_id="lead") == {"lead": 0}
+    assert len(target.memory_store("lead").records()) == 2
+
+
+def test_reuse_validated_memory_requires_exact_scenario_role_and_prompt(tmp_path, scenario_root):
+    def create(path, scenario_id):
+        return TeamRuntime.create(
+            path / "session.json",
+            scenario_root,
+            scenario_id,
+            provider_name="scripted",
+            sandbox_factory=FakeSandbox,
+        )
+
+    source = create(tmp_path / "source", "scenario_1_software_engineering")
+    other_scenario = create(tmp_path / "other", "scenario_2_newsroom")
+    with pytest.raises(MemoryTransferError) as wrong_scenario:
+        reuse_validated_memory(source, other_scenario)
+    assert wrong_scenario.value.code == "memory_scenario_mismatch"
+
+    target = create(tmp_path / "target", "scenario_1_software_engineering")
+    target.state["scenario"]["roles"][0]["prompt"] = "A different role prompt."
+    with pytest.raises(MemoryTransferError) as wrong_role:
+        reuse_validated_memory(source, target, agent_id="lead")
+    assert wrong_role.value.code == "memory_role_mismatch"
+    assert target.memory_store("lead").records() == []
+
+    with pytest.raises(MemoryTransferError) as same_directory:
+        reuse_validated_memory(source, source)
+    assert same_directory.value.code == "memory_directory_conflict"
 
 
 def test_acceptance_requires_delivery_and_evidence_without_rewriting_status(

@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#15352a">
+  <title>中期测试结果 · 6 项 | NLP Studio</title>
+  <link rel="stylesheet" href="/midtest.css">
+</head>
+<body>
+  <a class="skip-link" href="#results">跳到六项结果</a>
+  <header class="archive-topbar">
+    <div class="shell topbar-inner">
+      <a href="/">← NLP Studio 工作台</a>
+      <p>ARIN5202 · Go8Team · 17 Nov 2026</p>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero" aria-labelledby="page-title">
+      <div class="shell hero-inner">
+        <div>
+          <p class="eyebrow" lang="en">Mid-test results · 3 scenarios</p>
+          <h1 id="page-title">中期测试结果</h1>
+          <p class="hero-description">六项结果均经过人工审读、必要修订及本地验收，可打开原始交付物和核验记录。</p>
+        </div>
+        <p class="hero-score">
+          <strong>6<span>/</span>6</strong>
+          <span lang="en">Locally accepted<br>after human review</span>
+        </p>
+      </div>
+    </section>
+
+    <div class="shell results" id="results">
+      <div class="scenario-grid">
+        <section class="scenario" aria-labelledby="scenario-software">
+          <h2 id="scenario-software" lang="en">Software Engineering</h2>
+          <div class="scenario-tasks">
+            <article class="task-card" aria-labelledby="task-booking">
+              <h3 id="task-booking">会议室预订系统 <span lang="en">Meeting Room Booking</span></h3>
+              <p lang="en">Python and SQLite booking CLI with conflict rejection, adjacent slots and cancellation history.</p>
+              <p class="card-evidence" lang="en"><strong>9/9 Docker checks</strong>, including concurrent double-booking prevention.</p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/booking-readme.md" target="_blank" rel="noopener" lang="en">Open CLI guide ↗</a>
+                <a href="/midtest/artifacts/booking-acceptance.md" target="_blank" rel="noopener" lang="en">Test evidence ↗</a>
+              </div>
+            </article>
+            <article class="task-card" aria-labelledby="task-dashboard">
+              <h3 id="task-dashboard">房间使用仪表盘 <span lang="en">Room Usage Dashboard</span></h3>
+              <p lang="en">Date filters, room occupancy, peak hours and cancellation rate from the booking database.</p>
+              <p class="card-evidence" lang="en"><strong>9/9 Docker check groups after repair.</strong> The screenshot uses seeded demo data.</p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/dashboard.png" target="_blank" rel="noopener" lang="en">View dashboard ↗</a>
+                <a href="/midtest/artifacts/dashboard-acceptance.md" target="_blank" rel="noopener" lang="en">Test evidence ↗</a>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="scenario" aria-labelledby="scenario-newsroom">
+          <h2 id="scenario-newsroom" lang="en">Newsroom</h2>
+          <div class="scenario-tasks">
+            <article class="task-card" aria-labelledby="task-campus">
+              <h3 id="task-campus">校园 AI 学分改革 <span lang="en">Campus AI Credits Change</span></h3>
+              <p lang="en">A campus story and two channel drafts on HKUST’s AI and data literacy requirement.</p>
+              <p class="card-evidence" lang="en"><strong>6 credits, split 3 + 3</strong>, for undergraduates admitted from 2026/27.</p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/campus-ai.md" target="_blank" rel="noopener" lang="en">Read the article ↗</a>
+                <a href="/midtest/artifacts/channel-drafts.md" target="_blank" rel="noopener" lang="en">Channel drafts ↗</a>
+              </div>
+            </article>
+            <article class="task-card" aria-labelledby="task-detectors">
+              <h3 id="task-detectors">AI 检测事实核查 <span lang="en">AI Writing Detector Fact Check</span></h3>
+              <p lang="en">A review of detection studies and the limits of using a detector for student assignments.</p>
+              <p class="card-evidence" lang="en"><strong>A flag calls for review.</strong> The article explains false positives and the limits of evidence without ground truth.</p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/ai-detectors.md" target="_blank" rel="noopener" lang="en">Read the fact check ↗</a>
+              </div>
+            </article>
+          </div>
+        </section>
+
+        <section class="scenario" aria-labelledby="scenario-fund">
+          <h2 id="scenario-fund" lang="en">Securities Fund</h2>
+          <div class="scenario-tasks">
+            <article class="task-card" aria-labelledby="task-investment">
+              <h3 id="task-investment">模拟投资方案 <span lang="en">Simulated Investment Proposal</span></h3>
+              <p lang="en">A HKD 1 million course simulation with a 5+ year horizon, fees, FX assumptions and stress tests.</p>
+              <p class="card-evidence" lang="en"><strong>SPTM 50%, SPDW 10%, BIL 10%, HKD cash 30%.</strong></p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/investment-proposal.md" target="_blank" rel="noopener" lang="en">Read the proposal ↗</a>
+              </div>
+            </article>
+            <article class="task-card" aria-labelledby="task-slides">
+              <h3 id="task-slides">半导体行业展望 <span lang="en">Semiconductor Outlook</span></h3>
+              <p lang="en">Company evidence, published guidance and scenarios for the semiconductor industry.</p>
+              <p class="card-evidence" lang="en"><strong>10 HTML slides.</strong> Use the arrow keys or the Previous and Next buttons.</p>
+              <div class="card-actions">
+                <a class="button-primary" href="/midtest/artifacts/semiconductor-slides.html" target="_blank" rel="noopener" lang="en">Open the slide deck ↗</a>
+              </div>
+            </article>
+          </div>
+        </section>
+      </div>
+      <footer class="archive-footer">
+        <a href="/midtest/artifacts/report.md" target="_blank" rel="noopener">查看完整验收报告 <span lang="en">· Full evaluation report ↗</span></a>
+        <p>中期测试历史归档</p>
+      </footer>
+    </div>
+  </main>
+</body>
+</html>

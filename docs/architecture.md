@@ -35,12 +35,36 @@ CLI 提供离线 demo/replay 以及允许的 live 适配器 DeepSeek、HKGAI（�
 
 ## 5. 评测、Git 与边界
 
-评测固定外部 3 场景 × 2 任务 = 6 个任务。没有 session/任务为 `NOT_RUN`，并区分 `UNREVIEWED`、`ACCEPTED`、`REJECTED`、`FAILED`、`TIMEOUT`、`BUDGET_EXHAUSTED`；主完成率始终是 accepted/6，缺失任务不从分母移除，另有 accepted/已运行任务作为显式分母的辅助率。报告记录场景/任务源指纹、历史运行 commit 与当前报告代码 commit、每任务时间和实际人工等待、去重后的 session 级 usage、artifact 路径/哈希/存在性；没有可靠来源的 per-task active time 与 subtask acceptance rate 标为 unavailable（后者因尚无子任务验收定义）。`finish_task` 从不产生 accepted。见 [evaluation.py](../src/nlp_agents/evaluation.py)。
+中期评测默认 3 个场景、每场景 2 道任务。新测试包可以用 `evaluation_suite.json` 声明各场景的必测任务，主完成率按清单的总任务数计算。缺失的运行记为 `NOT_RUN` 并保留在分母。报告区分已交付、已验收及失败等状态，并记录来源指纹、运行及评测版本、端到端耗时、人工等待、按会话去重的用量与产物校验。有效人工 verdict 形成根任务的验收结论。 [评测实现](../src/nlp_agents/evaluation.py)
 
-Git 服务在 session 服务目录维护独立 bare 仓库，位于所有 Docker mount 之外；用 plumbing 生成受控 commit，不执行 agent 内容中的 hooks/配置。push 固定一个已配置 GitHub remote 和分支，审批冻结 commit/remote/branch，只允许推送已记录的不可变 commit，不支持 force/delete/任意 refspec。Git服务已在隔离分支完成真实单文件推送，远端commit/tree/blob与冻结预览一致（见[传输验收](evidence/git_transport_check.md)）；此次是协调者批准helper调用同一服务，并非新一轮模型驱动全链路演示。主仓库同步是单独步骤。见 [git_service.py](../src/nlp_agents/git_service.py)。
+每个子任务持有委派事件 ID。该 ID 跟随队列、嵌套返回和失败重试，使验收可定位到一次具体委派。父 Agent 使用 `review_subtasks` 附证据批量验收自己的直接子任务。评测人员可以在 CLI 查看记录并附证据复核。子任务成功率的分母为全部委派，未复核的已交付项记为 `UNREVIEWED`。历史报告保留事件匹配交付率，旧会话的验收率取决于实际保存的 verdict。 [子任务统计](../src/nlp_agents/subtasks.py)
 
-课程明确接受简单 CLI，因此无需额外 UI。整体限制是：离线/scripted/mock 测试证明的是 harness、隔离与持久化管线，不证明通用模型质量、安全性、自主协作效果或官方成绩；六任务真实多角色行为已有辅助集成记录；小型记忆对照两条件均3/3，尚未证明收益（见performance_report.md）。需求与命令见 [midtest_requirements.md](midtest_requirements.md)。
+Git 服务在 session 服务目录维护独立 bare 仓库，位置在所有 Docker 挂载目录之外。服务构建受控 commit，审批时冻结 commit、remote 和分支，批准后推送该 commit。11 月 25 日，DeepSeek 实际调用工作区写入、Git 快照提交和推送工具。审批后核对了隔离分支的远端 commit、tree 和 blob。 [Git 服务](../src/nlp_agents/git_service.py) · [首轮传输验收](evidence/git_transport_check.md) · [模型调用推送提交](https://github.com/handsomeboy233/5202nlp/commit/d9e011cefb991d43faa366678c57b11656158534)
 
-## 本地网页入口（2026-11-18）
+实验范围和结果见 [性能报告](performance_report.md)。课程提交与展示要求见 [课程要求汇总](course_requirements.md)。
 
-按用户要求新增nlp-chat，team_web.py以标准库HTTP/后台线程包装同一TeamRuntime，见[使用说明](chat_ui.md)。网页仅管理独立runs/web-chat会话；每次显式运行最多3步、同会话互斥、轮询与刷新不调用模型。原文任务包括代码围栏写入自有快照，教师角色prompt不改。群组/私聊按事件与UI轮次投影；工作项只公开元数据，私聊完成摘要不串入其他频道。修订先归档，累计预算保留。凭据只由宿主私有配置读取，监听loopback、经SSH转发。HTML/CSS/JS随包提供，无新增依赖/CDN；文件按文本预览、HTML作附件下载。此入口不改变课程验收口径或此前稳定性/记忆收益结论。
+## 6. 工作台和评测入口
+
+`nlp-chat` 将同一个 `TeamRuntime` 封装为 HTTP 服务和后台执行线程。网页提交后自动推进，遇到真正的澄清、关键操作审批、交付或预算耗尽时暂停或结束。工作台管理 `runs/web-chat` 内独立会话，按频道显示群组事件与对应角色的私聊，修订前归档上一版输出。监听 loopback，可经 SSH 转发。 [使用说明](chat_ui.md)
+
+新建会话时可选同一团队模板的旧会话。角色 ID、名称和提示词必须匹配，仅复制人工验证的记录并保留来源。候选和已撤销记录留在原会话。工作台的「中期测试结果 · 6 项」入口在 `/midtest` 展示已验收的交付物快照，无需运行模型。 [记忆复用实现](../src/nlp_agents/memory_transfer.py)
+
+`evaluation_suite.json` 放在测试包根目录，使用 `scenarios` 映射列出场景目录和按顺序编号的任务文件。下例声明一个有三道任务的场景。
+
+```json
+{
+  "name": "Final Evaluation",
+  "scenarios": {
+    "scenario_1_example": ["02_task_1.md", "03_task_2.md", "04_task_3.md"]
+  }
+}
+```
+
+```bash
+uv run nlp-team subtasks list --session <session.json> --task-id 1
+uv run nlp-team subtasks review --session <session.json> --delegation-id <event-id> \
+  --verdict accepted --evidence "<observed evidence>"
+uv run nlp-team memory reuse --session <new-session.json> \
+  --source-session <old-session.json> --agent-id reporter
+uv run nlp-evaluate --scenario-dir <test-bundle> --session <session.json> --output <report.md>
+```

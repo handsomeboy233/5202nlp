@@ -19,10 +19,15 @@ import uuid
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path, PurePosixPath
 from urllib.parse import parse_qs, urlsplit
 
+from markdown_it import MarkdownIt
+
+from nlp_agents.experience import ExperienceError
+from nlp_agents.memory_transfer import reuse_validated_memory
 from nlp_agents.providers import ProviderError
 from nlp_agents.sandbox import DockerSandbox
 from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
@@ -56,6 +61,39 @@ MAX_TITLE_CHARS = 120
 MAX_TASK_CHARS = 32_000
 MAX_MESSAGE_CHARS = 16_000
 MAX_STATIC_BYTES = 4 * 1024 * 1024
+STATIC_PAGES = {
+    "/": "index.html",
+    "/index.html": "index.html",
+    "/app.js": "app.js",
+    "/styles.css": "styles.css",
+    "/midtest": "midtest.html",
+    "/midtest/": "midtest.html",
+    "/midtest.css": "midtest.css",
+}
+# Only the reviewed, tracked artifacts are available here. Historical sessions,
+# course source files, credentials and private agent messages stay outside this archive.
+MIDTEST_ARCHIVE_FILES = {
+    "booking-readme.md": "deliverables/meeting-room-booking/README.md",
+    "booking-acceptance.md": "deliverables/meeting-room-booking/ACCEPTANCE.md",
+    "dashboard.png": None,
+    "dashboard-acceptance.md": "deliverables/meeting-room-booking/DASHBOARD_ACCEPTANCE.md",
+    "campus-ai.md": "deliverables/newsroom/campus-ai/final_article.md",
+    "channel-drafts.md": "deliverables/newsroom/campus-ai/channel_drafts.md",
+    "ai-detectors.md": "deliverables/newsroom/ai-writing-detectors/fact_check.md",
+    "investment-proposal.md": "deliverables/fund/simulated-proposal/proposal.md",
+    "semiconductor-slides.html": "deliverables/fund/semiconductor-outlook/slides.html",
+    "report.md": "docs/evidence/midtest_report.md",
+}
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
+)
+# The hashes permit the archived deck's original navigation and styling only.
+MIDTEST_DECK_POLICY = (
+    "default-src 'none'; script-src 'sha256-xumh6+lgQxnY2dWhwZh4YLHoXmecgWmC8PzOrVc/uwI='; "
+    "style-src 'sha256-Qd5xBlieL+DBzz5TQ5wJhukK759ht6M9FUMpACCIuTI='; "
+    "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
+)
 SESSION_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 PROVIDER_IDS = ("deepseek", "school")
@@ -576,6 +614,26 @@ class ChatApplication:
             ),
         }
 
+    def _memory_source_record(self, value: object, profile: str) -> _SessionRecord | None:
+        if value is None:
+            return None
+        if not isinstance(value, str) or not SESSION_ID_RE.fullmatch(value):
+            raise APIError(
+                400,
+                "invalid_memory_source_session_id",
+                "memory_source_session_id 必须是已有会话 id",
+            )
+        record = self.records.get(value)
+        if record is None:
+            raise APIError(404, "memory_source_missing", "记忆来源会话不存在")
+        if record.meta.get("profile") != profile:
+            raise APIError(
+                400,
+                "memory_source_profile_mismatch",
+                "只能复用同一团队模板会话中的已验证记忆",
+            )
+        return record
+
     def create_session(self, body: object) -> dict:
         if not isinstance(body, dict):
             raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
@@ -611,57 +669,77 @@ class ChatApplication:
             )
         if self.allow_live and not self._provider_configured(provider):
             raise APIError(400, "provider_not_configured", "该模型提供方尚未配置凭据")
-        scenario = self.scenarios[profile]
-        session_id = uuid.uuid4().hex
-        session_dir = self.sessions_root / session_id
+        memory_source = self._memory_source_record(
+            body.get("memory_source_session_id"), profile
+        )
+        source_locked = False
+        if memory_source is not None:
+            if not memory_source.lock.acquire(blocking=False):
+                raise APIError(409, "job_busy", "记忆来源会话正在写入，请稍后重试")
+            source_locked = True
         try:
-            session_dir.mkdir(mode=0o700)
-        except OSError as exc:
-            raise APIError(500, "storage_error", "无法创建会话目录") from exc
-        try:
-            scenario_root = session_dir / "scenario"
-            scenario_dir = scenario_root / scenario.scenario_id
-            scenario_dir.mkdir(parents=True, mode=0o700)
-            for filename, text in self._custom_scenario_text(scenario, raw_task, title).items():
-                _atomic_write(scenario_dir / filename, text.encode("utf-8"))
-            runtime = TeamRuntime.create(
-                session_dir / "session.json",
-                scenario_root,
-                scenario.scenario_id,
-                provider_name=provider,
-                allow_live=self.allow_live,
-                sandbox_factory=self._sandbox_factory_for(
-                    require_execution_approval=require_approval
-                ),
-                require_execution_approval=require_approval,
-                max_requests=max_requests,
-                max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
-                max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,
-                timeout=30,
-                max_history_messages=128,
-            )
-            runtime.state["scenario"]["tasks"][0]["text"] = raw_task
-            runtime.start_task("1")
-            created_at = str(runtime.state.get("created_at") or _now())
-            meta = {
-                "id": session_id,
-                "title": title,
-                "profile": profile,
-                "provider": provider,
-                "created_at": created_at,
-                "revisions": 0,
-            }
-            record = _SessionRecord(session_dir, meta)
-            self._write_meta(record)
-            self.records[session_id] = record
-        except Exception:
-            self.records.pop(session_id, None)
+            scenario = self.scenarios[profile]
+            session_id = uuid.uuid4().hex
+            session_dir = self.sessions_root / session_id
             try:
-                if session_dir.is_dir() and not session_dir.is_symlink():
-                    shutil.rmtree(session_dir)
-            except OSError:
-                pass
-            raise
+                session_dir.mkdir(mode=0o700)
+            except OSError as exc:
+                raise APIError(500, "storage_error", "无法创建会话目录") from exc
+            try:
+                scenario_root = session_dir / "scenario"
+                scenario_dir = scenario_root / scenario.scenario_id
+                scenario_dir.mkdir(parents=True, mode=0o700)
+                for filename, text in self._custom_scenario_text(
+                    scenario, raw_task, title
+                ).items():
+                    _atomic_write(scenario_dir / filename, text.encode("utf-8"))
+                runtime = TeamRuntime.create(
+                    session_dir / "session.json",
+                    scenario_root,
+                    scenario.scenario_id,
+                    provider_name=provider,
+                    allow_live=self.allow_live,
+                    sandbox_factory=self._sandbox_factory_for(
+                        require_execution_approval=require_approval
+                    ),
+                    require_execution_approval=require_approval,
+                    max_requests=max_requests,
+                    max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
+                    max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,
+                    timeout=30,
+                    max_history_messages=128,
+                )
+                runtime.state["scenario"]["tasks"][0]["text"] = raw_task
+                runtime.start_task("1")
+                if memory_source is not None:
+                    source_runtime = self._load_runtime(memory_source, with_factory=False)
+                    try:
+                        reuse_validated_memory(source_runtime, runtime)
+                    except ExperienceError as exc:
+                        raise APIError(400, exc.code, str(exc)) from exc
+                created_at = str(runtime.state.get("created_at") or _now())
+                meta = {
+                    "id": session_id,
+                    "title": title,
+                    "profile": profile,
+                    "provider": provider,
+                    "created_at": created_at,
+                    "revisions": 0,
+                }
+                record = _SessionRecord(session_dir, meta)
+                self._write_meta(record)
+                self.records[session_id] = record
+            except Exception:
+                self.records.pop(session_id, None)
+                try:
+                    if session_dir.is_dir() and not session_dir.is_symlink():
+                        shutil.rmtree(session_dir)
+                except OSError:
+                    pass
+                raise
+        finally:
+            if source_locked and memory_source is not None:
+                memory_source.lock.release()
         return self.snapshot(record, "group")
 
     def list_sessions(self) -> dict:
@@ -1833,18 +1911,22 @@ class _ChatHandler(BaseHTTPRequestHandler):
     # ------------------------------------------------------------------
     # Response helpers
     # ------------------------------------------------------------------
-    def _headers(self, status: int, content_type: str, length: int, **extra: str) -> None:
+    def _headers(
+        self,
+        status: int,
+        content_type: str,
+        length: int,
+        *,
+        policy: str = CONTENT_SECURITY_POLICY,
+        **extra: str,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(length))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
-        self.send_header(
-            "Content-Security-Policy",
-            "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
-            "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'",
-        )
+        self.send_header("Content-Security-Policy", policy)
         for key, value in extra.items():
             self.send_header(key.replace("_", "-"), value)
         self.end_headers()
@@ -1889,10 +1971,12 @@ class _ChatHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _content_type(name: str) -> str:
         return {
-            "index.html": "text/html; charset=utf-8",
-            "app.js": "text/javascript; charset=utf-8",
-            "styles.css": "text/css; charset=utf-8",
-        }.get(name, "application/octet-stream")
+            ".html": "text/html; charset=utf-8",
+            ".js": "text/javascript; charset=utf-8",
+            ".css": "text/css; charset=utf-8",
+            ".md": "text/plain; charset=utf-8",
+            ".png": "image/png",
+        }.get(PurePosixPath(name).suffix, "application/octet-stream")
 
     # ------------------------------------------------------------------
     # HTTP methods
@@ -1935,8 +2019,15 @@ class _ChatHandler(BaseHTTPRequestHandler):
                     return
                 self._json(200, result)
                 return
-            if path in {"/", "/index.html", "/app.js", "/styles.css"}:
-                self._serve_static(path)
+            if path in STATIC_PAGES:
+                name = STATIC_PAGES[path]
+                data = self._read_static_file(self.server.app.web_ui_dir, name)
+                self._asset(data, self._content_type(name))
+                return
+            if path.startswith("/midtest/artifacts/"):
+                name = path.removeprefix("/midtest/artifacts/")
+                raw = parse_qs(parsed.query).get("raw") == ["1"]
+                self._serve_midtest_artifact(name, raw=raw)
                 return
             self._error(404, "not_found", "接口或文件不存在")
         except APIError as exc:
@@ -1954,32 +2045,77 @@ class _ChatHandler(BaseHTTPRequestHandler):
         except Exception:  # noqa: BLE001 - HTTP boundary never leaks exception text
             self._error(500, "internal_error", "服务器内部错误")
 
-    def _serve_static(self, path: str) -> None:
-        name = "index.html" if path in {"/", "/index.html"} else path.lstrip("/")
-        root = self.server.app.web_ui_dir
+    @staticmethod
+    def _read_static_file(root: Path, name: str) -> bytes:
+        missing = APIError(404, "not_found", "静态文件不存在")
         if root.is_symlink():
-            self._error(404, "not_found", "静态文件不存在")
-            return
+            raise missing
         target = root / name
         try:
             if target.is_symlink() or not target.is_file():
-                self._error(404, "not_found", "静态文件不存在")
-                return
+                raise missing
             resolved = target.resolve(strict=False)
             if not resolved.is_relative_to(root.resolve(strict=False)):
-                self._error(404, "not_found", "静态文件不存在")
-                return
-            size = resolved.stat().st_size
-            if size > MAX_STATIC_BYTES:
-                self._error(404, "not_found", "静态文件不存在")
-                return
-            data = resolved.read_bytes()
-        except OSError:
-            self._error(404, "not_found", "静态文件不存在")
-            return
-        self._headers(200, self._content_type(name), len(data))
+                raise missing
+            if resolved.stat().st_size > MAX_STATIC_BYTES:
+                raise missing
+            return resolved.read_bytes()
+        except OSError as exc:
+            raise missing from exc
+
+    def _asset(self, data: bytes, content_type: str, **headers: str) -> None:
+        self._headers(200, content_type, len(data), **headers)
         if self.command != "HEAD":
             self.wfile.write(data)
+
+    def _serve_midtest_artifact(self, name: str, *, raw: bool) -> None:
+        if name not in MIDTEST_ARCHIVE_FILES:
+            raise APIError(404, "not_found", "中期测试产物不存在")
+        archive = self.server.app.web_ui_dir / "midtest_artifacts"
+        source_path = MIDTEST_ARCHIVE_FILES[name]
+        if source_path is not None and not (archive / name).is_file():
+            # An editable checkout uses the original files. The wheel bundles
+            # the same files under their archive names.
+            data = self._read_static_file(Path(__file__).resolve().parents[2], source_path)
+        else:
+            data = self._read_static_file(archive, name)
+        if name.endswith(".md"):
+            if raw:
+                self._asset(
+                    data,
+                    self._content_type(name),
+                    Content_Disposition=f'attachment; filename="{name}"',
+                )
+                return
+            self._asset(self._midtest_markdown_page(name, data), self._content_type("page.html"))
+            return
+        policy = MIDTEST_DECK_POLICY if name.endswith(".html") else CONTENT_SECURITY_POLICY
+        self._asset(data, self._content_type(name), policy=policy)
+
+    @staticmethod
+    def _midtest_markdown_page(name: str, data: bytes) -> bytes:
+        markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
+        body = markdown.render(data.decode("utf-8"))
+        filename = escape(name)
+        return f"""<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{filename} · 中期测试结果</title>
+  <link rel="stylesheet" href="/midtest.css">
+</head>
+<body>
+  <main class="archive-document">
+    <nav aria-label="产物导航">
+      <a href="/midtest">返回中期测试结果</a>
+      <a href="{filename}?raw=1" download>下载原始 Markdown</a>
+    </nav>
+    <article>{body}</article>
+  </main>
+</body>
+</html>
+""".encode()
 
     def do_POST(self) -> None:
         try:

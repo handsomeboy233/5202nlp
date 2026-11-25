@@ -1,6 +1,8 @@
 # NLP Agent Platform
 
-[网页对话工作台](docs/chat_ui.md)已提供：[桌面预览](docs/evidence/chat-ui-desktop.png) · [手机预览](docs/evidence/chat-ui-mobile.png)。支持新建团队、群聊/私聊、运行控制、澄清与审批、文件预览下载及预算查看。通过SSH使用kail时，在自己电脑运行 `ssh -N -L 7860:127.0.0.1:7860 kail`，再打开 http://127.0.0.1:7860 。
+在工作台顶部点击 **中期测试结果 · 6 项**，可以查看三组中期任务的交付物和验收证据。课堂展示流程与项目交付要求集中记录在 [课程要求汇总](docs/course_requirements.md)。
+
+网页工作台支持新建团队、群聊与私聊、运行控制、澄清与审批、文件预览下载及预算查看。kail 的 SSH 转发目标端口为 `7861`。 [连接说明](docs/chat_ui.md) · [桌面预览](docs/evidence/chat-ui-desktop.png) · [手机预览](docs/evidence/chat-ui-mobile.png)
 
 课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)和[半导体HTML演示](deliverables/fund/semiconductor-outlook/README.md)已通过辅助技术/编辑验收（6/6），这是迭代开发后的集成验收，不是官方成绩或无人工介入成功率。课程必交的[系统架构说明](docs/architecture.md)、[性能报告](docs/performance_report.md)及[展示提纲](docs/presentation_outline.md)已补齐；[记忆对照](docs/evidence/memory_probe.md)未观察到收益，结果如实保留。
 

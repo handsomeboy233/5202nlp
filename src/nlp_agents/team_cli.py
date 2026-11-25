@@ -260,14 +260,29 @@ def _retry_task(args: argparse.Namespace) -> int:
     return 0
 
 
+def _subtasks(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    if args.action == "list":
+        result = {"subtasks": runtime.list_subtasks(args.task_id)}
+    else:
+        result = runtime.review_subtask(args.delegation_id, args.verdict, args.evidence)
+    _print_json(result)
+    return 0
+
+
 def _memory(args: argparse.Namespace) -> int:
     runtime = _load_runtime(args, needs_provider=False)
     if args.action == "list":
         result = runtime.list_memories(args.agent_id, args.status)
     elif args.action == "validate":
         result = runtime.validate_memory(args.agent_id, args.memory_id, args.evidence)
-    else:
+    elif args.action == "revoke":
         result = runtime.revoke_memory(args.agent_id, args.memory_id, args.reason)
+    else:
+        from nlp_agents.memory_transfer import reuse_validated_memory
+
+        source = TeamRuntime.load(args.source_session, provider_factory=None)
+        result = {"imported": reuse_validated_memory(source, runtime, agent_id=args.agent_id)}
     _print_json(result)
     return 0
 
@@ -335,7 +350,7 @@ def _add_service_flags(parser: argparse.ArgumentParser) -> None:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="nlp-team",
-        description="Persisted four-role team runtime loaded from external mid-test Markdown",
+        description="Persisted four-role team runtime loaded from external task Markdown",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
@@ -411,9 +426,9 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--force", action="store_true", help="Replace an existing session")
     init.set_defaults(handler=_init)
 
-    start = sub.add_parser("start-task", help="Post task 1 or 2 to the same group")
+    start = sub.add_parser("start-task", help="Post a task from the scenario to the same group")
     _add_common(start, allow_live=True)
-    start.add_argument("--task", choices=["1", "2"], required=True)
+    start.add_argument("--task", required=True)
     start.set_defaults(handler=_start_task)
 
     step = sub.add_parser("step", help="Run one bounded model/tool step")
@@ -485,14 +500,31 @@ def build_parser() -> argparse.ArgumentParser:
     )
     retry.set_defaults(handler=_retry_task)
 
-    memory = sub.add_parser("memory", help="List or review private per-agent memory")
+    subtasks = sub.add_parser("subtasks", help="List or independently review delegated work")
+    subtask_actions = subtasks.add_subparsers(dest="action", required=True)
+    list_subtasks = subtask_actions.add_parser("list", help="List assignments, returns and reviews")
+    _add_common(list_subtasks)
+    list_subtasks.add_argument("--task-id", default=None)
+    list_subtasks.set_defaults(handler=_subtasks)
+    review_subtask = subtask_actions.add_parser(
+        "review", help="Record a human verdict and evidence"
+    )
+    _add_common(review_subtask)
+    review_subtask.add_argument("--delegation-id", required=True)
+    review_subtask.add_argument("--verdict", choices=["accepted", "rejected"], required=True)
+    review_subtask.add_argument("--evidence", required=True)
+    review_subtask.set_defaults(handler=_subtasks)
+
+    memory = sub.add_parser("memory", help="List, review or reuse private per-agent memory")
     memory_sub = memory.add_subparsers(dest="action", required=True)
-    for action in ("list", "validate", "revoke"):
+    for action in ("list", "validate", "revoke", "reuse"):
         mem = memory_sub.add_parser(action, help=f"{action} one agent's memory records")
         _add_common(mem)
         mem.add_argument("--agent-id", required=True)
-        if action != "list":
+        if action in {"validate", "revoke"}:
             mem.add_argument("--memory-id", required=True)
+        if action == "reuse":
+            mem.add_argument("--source-session", required=True, help="Read validated lessons here")
         if action == "validate":
             mem.add_argument("--evidence", required=True)
         if action == "revoke":

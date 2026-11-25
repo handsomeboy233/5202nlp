@@ -69,6 +69,17 @@
         </div>
 
         <div class="topbar-tools">
+          <a class="midtest-entry" href="/midtest" title="中期测试结果 · 6 项（归档）" aria-label="中期测试结果 · 6 项（归档，前往六项结果）">
+            <span class="midtest-entry-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="none">
+                <path d="M4.5 8.5h15v9.7a2.3 2.3 0 0 1-2.3 2.3H6.8a2.3 2.3 0 0 1-2.3-2.3V8.5Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                <path d="M3.5 5.2h17v3.3h-17V5.2Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
+                <path d="M9.6 12.2h4.8" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+              </svg>
+            </span>
+            <span class="midtest-entry-label">中期测试结果 · 6 项</span>
+            <span class="midtest-entry-short" aria-hidden="true">中期 · 6 项</span>
+          </a>
           <div class="budget-chip" id="topbarBudget" hidden aria-label="请求预算">
             <span class="budget-chip-label">预算</span>
             <span class="budget-chip-value" id="budgetUsed">0/64</span>
@@ -205,6 +216,14 @@
             <div class="profile-grid" id="profileCards"></div>
             <p class="inline-empty" id="profileEmpty" hidden>暂无可用团队模板。</p>
           </fieldset>
+
+          <section class="form-section compact">
+            <label class="field-label" for="memorySourceSelect">复用已验证记忆 <span class="optional-mark">可选</span></label>
+            <select class="field-input" id="memorySourceSelect">
+              <option value="">不复用记忆</option>
+            </select>
+            <p class="field-help">仅导入同一团队模板中人工验证过的私密经验，不会导入候选、已撤销记录、对话或文件。</p>
+          </section>
 
           <section class="form-section">
             <label class="field-label" for="taskInput">任务描述 <span class="required-mark">必填</span></label>

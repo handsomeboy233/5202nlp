@@ -1,7 +1,6 @@
 # 团队工作台：使用与启动
 
-`nlp-chat` 是 `TeamRuntime` 的本地 HTTP 包装层，只使用 Python 标准库
-（`ThreadingHTTPServer` + 后台线程）。网页使用同一运行时的自动协作调度，课程评测会话仍在独立目录中。所有本应用创建的会话都位于 `--sessions-root` 下（默认 `runs/web-chat`），
+`nlp-chat` 使用 Python 的 `ThreadingHTTPServer` 和后台线程封装 `TeamRuntime`。网页使用同一运行时的自动协作调度，课程评测会话仍在独立目录中。所有本应用创建的会话都位于 `--sessions-root` 下（默认 `runs/web-chat`），
 每个会话包含自己的私有场景快照、状态 JSON、工作区与修订归档。
 
 ## 启动
@@ -17,6 +16,8 @@ uv run nlp-chat \
 浏览器打开 `http://127.0.0.1:7860`。前端静态文件从包内的
 `nlp_agents/web_ui/` 读取（`/`、`/app.js`、`/styles.css`），无 CDN、无外部依赖。
 页面随服务一起打包，提供新建团队、群组/角色私聊、运行控制、澄清/审批、成果预览下载。
+
+顶部的「中期测试结果 · 6 项」打开 `/midtest`，展示六项已验收的交付物和证据。页面直接读取归档，查看时无需调用模型。新建团队可从同一模板的旧会话复用已验证的私有记忆。
 
 离线启动只需要场景目录。若要显式允许模型执行：
 
@@ -91,19 +92,18 @@ ssh -N -L 7860:127.0.0.1:7860 user@server
 
 ## 当前 kail 的使用方式
 
-服务已独立后台运行在服务器127.0.0.1:7860。你在自己电脑终端运行并保持连接：
+工作台由用户级 `nlp-workbench.service` 运行，监听 kail 上的 `127.0.0.1:7861`。在本机终端建立端口转发并保持连接。将 `kail` 替换为本机常用的 SSH 目标，并沿用该目标的端口设置。
 
 ```bash
-ssh -N -L 7860:127.0.0.1:7860 kail
+ssh -N -o ExitOnForwardFailure=yes -L 127.0.0.1:17860:127.0.0.1:7861 kail
 ```
 
-再打开 http://127.0.0.1:7860 。若平时的SSH目标为user@地址，命令末尾使用原目标即可。
+随后打开 [工作台](http://127.0.0.1:17860/) 或 [中期测试结果](http://127.0.0.1:17860/midtest)。
 
-服务停止后的启动命令，在服务器运行：
+服务停止后，在 kail 运行以下命令恢复。
 
 ```bash
-cd /home/yhkail/5202/nlp-agent-platform
-uv run nlp-chat --scenario-dir /home/yhkail/5202/course-project-materials/mid-test --sessions-root runs/web-chat --port 7860 --allow-live --private-config .env.chat.local.json
+systemctl --user start nlp-workbench.service
 ```
 
 私有配置已准备，权限600且Git忽略。默认进入负责人的对话频道；Enter发送、Shift+Enter换行；提交后团队自动推进。新会话默认在无网络、工作区只读的 Docker 中执行常规 Python 测试，临时文件可写入 /tmp。课程要求保留阻塞性澄清和关键操作许可，处理后页面自动继续。已有会话的审批设置保留。默认预算为全团队 64 次，可在团队详情提高到最多 512 次。提高后仍从累计用量继续，有保留的待处理工作时页面会自动恢复。网页使用独立会话目录，不自动载入原中期测试组；“本批结束”“已交付”和人工验收分开。

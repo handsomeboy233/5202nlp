@@ -1,11 +1,14 @@
-"""Read-only loader for the instructor mid-test scenario Markdown files.
+"""Read-only loader for external course scenario Markdown files.
 
 The loader understands the concrete format used by the course materials:
 
 * ``01_role_initialization.md`` contains a Markdown role table followed by one
   ``## Role name (agent_id)`` section with a fenced ``text`` prompt;
-* ``02_task_1.md`` / ``03_task_2.md`` contain a title and one fenced ``text``
-  task statement.
+* task files contain a title and one fenced ``text`` task statement.
+
+An optional root ``evaluation_suite.json`` declares the authoritative scenario
+ids and their ordered task files. Without it, the legacy directory layout uses
+``02_task_1.md`` / ``03_task_2.md``. Automatic task ids are always ordered 1..N.
 
 It deliberately does not execute, import or evaluate any source content. The
 input directory is external to the repository, and paths/symlinks are confined
@@ -14,6 +17,7 @@ to that directory before any file is read.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -21,7 +25,9 @@ from typing import Any
 
 ROLE_FILENAME = "01_role_initialization.md"
 TASK_FILENAMES = ("02_task_1.md", "03_task_2.md")
+EVALUATION_SUITE_FILENAME = "evaluation_suite.json"
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
+_SUITE_KEYS = frozenset({"name", "scenarios"})
 _AGENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _SCENARIO_DIR_RE = re.compile(r"(scenario_\d+_[a-z0-9_]+?)(?:\s+\d+)?\Z", re.IGNORECASE)
 _SECTION_RE = re.compile(
@@ -84,6 +90,24 @@ class Scenario:
             "roles": [role.to_dict() for role in self.roles],
             "tasks": [task.to_dict() for task in self.tasks],
         }
+
+
+@dataclass(frozen=True)
+class SuiteManifest:
+    """Validated contents of ``evaluation_suite.json``."""
+
+    name: str
+    scenario_ids: tuple[str, ...]
+    task_files: dict[str, tuple[str, ...]]
+
+
+@dataclass(frozen=True)
+class ScenarioSuite:
+    """A manifest-declared suite or the legacy directory default."""
+
+    name: str | None
+    scenarios: tuple[Scenario, ...]
+    from_manifest: bool
 
 
 def _resolved_root(source_dir: str | Path) -> Path:
@@ -182,6 +206,98 @@ def _read_text(root: Path, scenario_dir: Path, filename: str) -> str:
         raise ScenarioError(
             f"Source file {filename!r} is not UTF-8 Markdown", "source_invalid"
         ) from exc
+
+
+def _suite_task_filenames(value: object, scenario_id: str) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        raise ScenarioError(
+            f"Suite scenario {scenario_id!r} task files must be a list", "invalid_suite"
+        )
+    if not value:
+        raise ScenarioError(
+            f"Suite scenario {scenario_id!r} must declare at least one task file",
+            "empty_suite",
+        )
+    filenames: list[str] = []
+    seen: set[str] = set()
+    for raw_filename in value:
+        if not isinstance(raw_filename, str) or not raw_filename.strip():
+            raise ScenarioError("Suite task filenames must be non-empty strings", "invalid_suite")
+        filename = raw_filename.strip()
+        if filename != raw_filename:
+            raise ScenarioError(
+                "Suite task filenames must not have surrounding spaces", "invalid_suite"
+            )
+        if filename in {".", ".."} or "/" in filename or "\\" in filename or "\x00" in filename:
+            raise ScenarioError(
+                f"Suite task filename {filename!r} escapes its scenario", "path_escape"
+            )
+        if filename in seen:
+            raise ScenarioError(
+                f"Suite scenario {scenario_id!r} repeats task file {filename!r}",
+                "duplicate_task",
+            )
+        seen.add(filename)
+        filenames.append(filename)
+    return tuple(filenames)
+
+
+def _manifest_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            code = "duplicate_scenario" if key.startswith("scenario_") else "invalid_suite"
+            raise ScenarioError(f"{EVALUATION_SUITE_FILENAME} repeats key {key!r}", code)
+        result[key] = value
+    return result
+
+
+def _load_suite_manifest(root: Path) -> SuiteManifest | None:
+    """Read the optional root manifest and validate its declared inventory."""
+    manifest_path = root / EVALUATION_SUITE_FILENAME
+    if not manifest_path.exists() and not manifest_path.is_symlink():
+        return None
+    text = _read_text(root, root, EVALUATION_SUITE_FILENAME)
+    try:
+        payload = json.loads(text, object_pairs_hook=_manifest_object)
+    except json.JSONDecodeError as exc:
+        raise ScenarioError(
+            f"{EVALUATION_SUITE_FILENAME} is not valid JSON", "invalid_suite"
+        ) from exc
+    if not isinstance(payload, dict):
+        raise ScenarioError(f"{EVALUATION_SUITE_FILENAME} must be an object", "invalid_suite")
+    unknown_keys = set(payload) - _SUITE_KEYS
+    if unknown_keys:
+        raise ScenarioError(
+            f"{EVALUATION_SUITE_FILENAME} has unknown keys: {', '.join(sorted(unknown_keys))}",
+            "invalid_suite",
+        )
+    name = payload.get("name")
+    if not isinstance(name, str) or not name.strip():
+        raise ScenarioError("Evaluation suite name must be a non-empty string", "invalid_suite")
+    declared = payload.get("scenarios")
+    if not isinstance(declared, dict):
+        raise ScenarioError("Evaluation suite scenarios must be an object", "invalid_suite")
+    if not declared:
+        raise ScenarioError("Evaluation suite must declare at least one scenario", "empty_suite")
+
+    scenario_ids: list[str] = []
+    task_files: dict[str, tuple[str, ...]] = {}
+    for raw_scenario_id, raw_filenames in declared.items():
+        if not isinstance(raw_scenario_id, str):
+            raise ScenarioError("Suite scenario ids must be strings", "invalid_suite")
+        scenario_id = normalize_scenario_id(raw_scenario_id)
+        if scenario_id in task_files:
+            raise ScenarioError(
+                f"Duplicate suite scenario id {scenario_id!r}", "duplicate_scenario"
+            )
+        task_files[scenario_id] = _suite_task_filenames(raw_filenames, scenario_id)
+        scenario_ids.append(scenario_id)
+    return SuiteManifest(
+        name=name.strip(),
+        scenario_ids=tuple(scenario_ids),
+        task_files=task_files,
+    )
 
 
 def _fenced_text(text: str, *, filename: str) -> str:
@@ -294,23 +410,21 @@ def _scenario_title(text: str) -> str:
     raise ScenarioError("Role file has no scenario title", "source_format")
 
 
-def load_scenario(source_dir: str | Path, scenario_id: str) -> Scenario:
-    """Load one scenario by stable id from an external Markdown directory."""
-    root = _resolved_root(source_dir)
-    normalized = normalize_scenario_id(scenario_id)
-    match = next((entry for entry in _scenario_entries(root) if entry[0] == normalized), None)
-    if match is None:
-        raise ScenarioError(f"Unknown scenario: {scenario_id}", "unknown_scenario")
-    _, scenario_dir = match
+def _load_scenario_entry(
+    root: Path,
+    scenario_id: str,
+    scenario_dir: Path,
+    task_filenames: tuple[str, ...],
+) -> Scenario:
     role_text = _read_text(root, scenario_dir, ROLE_FILENAME)
     title = _scenario_title(role_text)
     roles = _parse_roles(root, scenario_dir, title)
     tasks = tuple(
         _parse_task(root, scenario_dir, filename, str(index))
-        for index, filename in enumerate(TASK_FILENAMES, start=1)
+        for index, filename in enumerate(task_filenames, start=1)
     )
     return Scenario(
-        scenario_id=normalized,
+        scenario_id=scenario_id,
         title=title,
         source_name=scenario_dir.name,
         roles=roles,
@@ -318,10 +432,65 @@ def load_scenario(source_dir: str | Path, scenario_id: str) -> Scenario:
     )
 
 
-def discover_scenarios(source_dir: str | Path) -> tuple[Scenario, ...]:
-    """Load every stable scenario folder, ignoring ``__MACOSX`` and hidden files."""
+def load_scenario(source_dir: str | Path, scenario_id: str) -> Scenario:
+    """Load one declared or default scenario by stable id."""
     root = _resolved_root(source_dir)
-    return tuple(load_scenario(root, scenario_id) for scenario_id, _ in _scenario_entries(root))
+    manifest = _load_suite_manifest(root)
+    normalized = normalize_scenario_id(scenario_id)
+    if manifest is not None and normalized not in manifest.task_files:
+        raise ScenarioError(f"Unknown scenario: {scenario_id}", "unknown_scenario")
+    match = next((entry for entry in _scenario_entries(root) if entry[0] == normalized), None)
+    if match is None:
+        raise ScenarioError(f"Unknown scenario: {scenario_id}", "unknown_scenario")
+    _, scenario_dir = match
+    task_filenames = manifest.task_files[normalized] if manifest is not None else TASK_FILENAMES
+    return _load_scenario_entry(root, normalized, scenario_dir, task_filenames)
+
+
+def discover_suite(source_dir: str | Path) -> ScenarioSuite:
+    """Load the optional manifest suite, otherwise every stable scenario folder."""
+    root = _resolved_root(source_dir)
+    manifest = _load_suite_manifest(root)
+    entries = _scenario_entries(root)
+    if manifest is None:
+        return ScenarioSuite(
+            name=None,
+            scenarios=tuple(
+                _load_scenario_entry(root, scenario_id, scenario_dir, TASK_FILENAMES)
+                for scenario_id, scenario_dir in entries
+            ),
+            from_manifest=False,
+        )
+
+    by_id = {scenario_id: scenario_dir for scenario_id, scenario_dir in entries}
+    scenarios: list[Scenario] = []
+    for scenario_id in manifest.scenario_ids:
+        scenario_dir = by_id.get(scenario_id)
+        if scenario_dir is None:
+            raise ScenarioError(
+                f"Unknown scenario in {EVALUATION_SUITE_FILENAME}: {scenario_id}",
+                "unknown_scenario",
+            )
+        scenarios.append(
+            _load_scenario_entry(
+                root,
+                scenario_id,
+                scenario_dir,
+                manifest.task_files[scenario_id],
+            )
+        )
+    if not scenarios or not any(scenario.tasks for scenario in scenarios):
+        raise ScenarioError("Evaluation suite has no tasks", "empty_suite")
+    return ScenarioSuite(
+        name=manifest.name,
+        scenarios=tuple(scenarios),
+        from_manifest=True,
+    )
+
+
+def discover_scenarios(source_dir: str | Path) -> tuple[Scenario, ...]:
+    """Load the declared suite, or every stable folder in the legacy layout."""
+    return discover_suite(source_dir).scenarios
 
 
 def list_scenarios(source_dir: str | Path) -> list[dict[str, Any]]:
