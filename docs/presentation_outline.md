@@ -1,3 +1,5 @@
+> **11 月 25 日更新**　课堂展示按 5 分钟执行。请使用[最新逐页框架](presentation/Go8Team-Slide-Framework.md)、[英文讲稿](presentation/Go8Team-5min-Script.md)和[核心数据](presentation/Go8Team-Core-Data.md)。下方保留早期内部排练草案。
+
 # 展示提纲：四角色运行时与六任务集成验收
 
 建议 10–12 分钟，纯 Markdown，不新增 HTML/PPT/前端。演示只读本地文件与已保存 session，不发起 live 模型、网络、GitHub 或提交操作。
