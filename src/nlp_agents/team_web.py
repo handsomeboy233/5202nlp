@@ -90,6 +90,15 @@ MIDTEST_ARCHIVE_FILES = {
     "investment-proposal.md": "deliverables/fund/simulated-proposal/proposal.md",
     "semiconductor-slides.html": "deliverables/fund/semiconductor-outlook/slides.html",
     "report.md": "docs/evidence/midtest_report.md",
+    "rerun-report.md": None,
+    "rerun-booking.md": None,
+    "rerun-dashboard.md": None,
+    "rerun-campus.md": None,
+    "rerun-detectors.md": None,
+    "rerun-proposal.md": None,
+    "rerun-slides.md": None,
+    "rerun-semiconductor.html": None,
+    "rerun-dashboard.png": None,
 }
 CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "

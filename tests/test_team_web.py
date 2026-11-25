@@ -1307,7 +1307,12 @@ def test_midtest_gallery_links_and_archived_deliverables(server_factory):
             assert body.startswith(b"\x89PNG")
         else:
             assert "sha256-" in headers["Content-Security-Policy"]
-            assert body.count(b'class="slide"') == 10
+            slides = body.count(b'class="slide"')
+            if name == "semiconductor-slides.html":
+                assert slides == 10
+            else:
+                assert slides >= 2
+                assert b'id="prev"' in body and b'id="next"' in body
 
     status, headers, raw = client.raw("GET", "/midtest/artifacts/campus-ai.md?raw=1")
     assert status == 200
