@@ -1739,6 +1739,12 @@ class TeamRuntime:
                 "Do not output long analysis or your entire plan."
             ),
             (
+                "For a word limit, verify the saved file's word_count or use count_words "
+                "on the required section. Revise before delivery if outside the range. "
+                "For source-only work, check each factual claim against the supplied text. "
+                "Omit unsupported details, especially inferred rules or consequences."
+            ),
+            (
                 "Coding: start with the smallest usable program, then add Python in small "
                 "chunks with write_python/append_python (at most about 40 lines or 4096 "
                 "bytes per call). Test with the existing Docker execution tool and never "
@@ -3330,7 +3336,12 @@ class TeamRuntime:
                     except TeamError as exc:
                         payload = {"error": str(exc), "code": exc.code}
             else:
-                payload = execute_tool(call, self.workspaces[agent_id], self.sandboxes[agent_id])
+                payload = execute_tool(
+                    call,
+                    self.workspaces[agent_id],
+                    self.sandboxes[agent_id],
+                    include_word_count=True,
+                )
 
             self._append_observation(agent_id, call, payload)
             self._event(

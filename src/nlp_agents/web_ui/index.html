@@ -226,6 +226,17 @@
             <p class="field-help">Imports only human-verified private experience from the same team template. Candidates, revoked records, conversations, and files are excluded. <span class="ui-translation ui-translation-block" lang="zh-CN">仅导入同一团队模板中人工验证过的私密经验，不会导入候选、已撤销记录、对话或文件。</span></p>
           </section>
 
+          <section class="form-section compact git-option" id="gitOption" data-git-option hidden>
+            <label class="checkbox-row" for="enableGitInput">
+              <input class="checkbox-input git-enable-checkbox" id="enableGitInput" type="checkbox" name="enable_git" data-api-field="enable_git" data-git-checkbox="true">
+              <span class="checkbox-copy">
+                <span class="checkbox-title">Enable runtime Git for this team <span class="ui-translation ui-translation-inline" lang="zh-CN">为此团队启用 Git</span> <span class="optional-mark">Optional</span></span>
+                <span class="field-help">When enabled, this team can create local snapshots and ask to push them to the host-configured repository. Every push still needs your approval. <span class="ui-translation ui-translation-block" lang="zh-CN">启用后，团队可以创建本地快照并申请推送到宿主配置的仓库；每次推送仍需要你的审批。</span></span>
+                <span class="git-destination">Destination <span class="ui-translation ui-translation-inline" lang="zh-CN">目标仓库</span>: <span id="gitOptionTarget" data-git-destination></span></span>
+              </span>
+            </label>
+          </section>
+
           <section class="form-section">
             <label class="field-label" for="taskInput">Task description <span class="required-mark">Required</span> <span class="ui-translation ui-translation-block" lang="zh-CN">任务描述（必填）</span></label>
             <textarea class="field-textarea" id="taskInput" rows="4" maxlength="4000" placeholder="e.g. Review this quarter's user feedback, group the issues, suggest priorities, and draft an action list." aria-describedby="taskHelp" required></textarea>

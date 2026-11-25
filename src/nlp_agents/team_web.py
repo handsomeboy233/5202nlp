@@ -27,6 +27,13 @@ from urllib.parse import parse_qs, urlsplit
 from markdown_it import MarkdownIt
 
 from nlp_agents.experience import ExperienceError
+from nlp_agents.git_service import (
+    TOKEN_ENV,
+    GitServiceError,
+    GitWorkspaceService,
+    validate_branch,
+    validate_remote_url,
+)
 from nlp_agents.memory_transfer import reuse_validated_memory
 from nlp_agents.providers import ProviderError
 from nlp_agents.sandbox import DockerSandbox
@@ -172,26 +179,29 @@ def _atomic_write(path: Path, data: bytes) -> None:
             pass
 
 
+def _read_private_json(source: object, label: str) -> object:
+    if isinstance(source, dict):
+        return source
+    path = Path(str(source)).expanduser()
+    if path.is_symlink():
+        raise ValueError(f"{label} must not be a symbolic link")
+    try:
+        raw_bytes = path.read_bytes()
+    except OSError as exc:
+        raise ValueError(f"{label} could not be read") from exc
+    if len(raw_bytes) > MAX_BODY_BYTES:
+        raise ValueError(f"{label} is too large")
+    try:
+        return json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError(f"{label} is not valid JSON") from exc
+
+
 def _load_private_config(source: object) -> dict[str, str]:
     """Read only the allowlisted private file keys, never echoing values."""
     if source is None:
         return {}
-    if isinstance(source, dict):
-        raw: object = source
-    else:
-        path = Path(str(source)).expanduser()
-        if path.is_symlink():
-            raise ValueError("Private config must not be a symbolic link")
-        try:
-            raw_bytes = path.read_bytes()
-        except OSError as exc:
-            raise ValueError("Private config could not be read") from exc
-        if len(raw_bytes) > MAX_BODY_BYTES:
-            raise ValueError("Private config is too large")
-        try:
-            raw = json.loads(raw_bytes.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            raise ValueError("Private config is not valid JSON") from exc
+    raw = _read_private_json(source, "Private config")
     if not isinstance(raw, dict):
         raise TypeError("Private config must be a JSON object")
     result: dict[str, str] = {}
@@ -203,6 +213,29 @@ def _load_private_config(source: object) -> dict[str, str]:
             raise TypeError(f"Private config value for {key} must be text")
         result[key] = value
     return result
+
+
+def _valid_git_token(value: object) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        raise TypeError("Git token must be non-empty text")
+    token = value.strip()
+    if len(token) > 4096 or any(marker in token for marker in ("\x00", "\n", "\r")):
+        raise ValueError("Git token is invalid")
+    return token
+
+
+def _load_git_token(source: object) -> str | None:
+    """Read only NLP_GITHUB_TOKEN from a host private JSON file."""
+    if source is None:
+        return None
+    raw = _read_private_json(source, "Git token file")
+    if not isinstance(raw, dict):
+        raise TypeError("Git token file must be a JSON object")
+    if TOKEN_ENV not in raw:
+        raise ValueError(f"Git token file must contain {TOKEN_ENV}")
+    return _valid_git_token(raw.get(TOKEN_ENV))
 
 
 @contextmanager
@@ -320,6 +353,8 @@ class ChatApplication:
         provider_factory: ProviderFactory | None = None,
         sandbox_factory: Callable[[object], object] | None = None,
         web_ui_dir: str | Path | None = None,
+        git_remote_url: str | None = None,
+        git_token_file: object = None,
     ):
         self.scenario_dir = Path(scenario_dir).expanduser().resolve(strict=True)
         if not self.scenario_dir.is_dir():
@@ -332,6 +367,12 @@ class ChatApplication:
             raise ValueError("Sessions root is not a directory")
         self.allow_live = bool(allow_live)
         self.private_config = _load_private_config(private_config)
+        try:
+            self.git_remote_url = validate_remote_url(git_remote_url)
+        except GitServiceError as exc:
+            raise ValueError(str(exc)) from exc
+        self._git_token = _load_git_token(git_token_file)
+        self.git_available = bool(self.allow_live and self.git_remote_url and self._git_token)
         self.provider_factory = provider_factory
         self.sandbox_factory = sandbox_factory
         self.web_ui_dir = (
@@ -427,6 +468,7 @@ class ChatApplication:
             for key in PRIVATE_CONFIG_KEYS
             if key.endswith(("_KEY", "_TOKEN"))
         )
+        values.add(self._git_token or "")
         return sorted((value for value in values if len(value) >= 4), key=len, reverse=True)
 
     def redact_text(self, text: str) -> str:
@@ -470,6 +512,8 @@ class ChatApplication:
         ]
         return {
             "allow_live": self.allow_live,
+            "git_available": self.git_available,
+            "git_remote_url": self.git_remote_url,
             "providers": providers,
             "profiles": profiles,
             "max_batch_steps": MAX_BATCH_STEPS,
@@ -525,15 +569,58 @@ class ChatApplication:
         text = json.dumps(record.meta, ensure_ascii=False, sort_keys=True, indent=2) + "\n"
         _atomic_write(record.meta_path, text.encode("utf-8"))
 
+    @staticmethod
+    def _workbench_branch(session_id: str) -> str:
+        return validate_branch(f"workbench/{session_id}")
+
+    def _persisted_git_target(self, state: dict, session_id: str) -> tuple[str, str] | None:
+        """Authorize only this session's host-configured remote and branch."""
+        if not self.git_available:
+            return None
+        config = state.get("config")
+        if not isinstance(config, dict) or config.get("git_enabled") is not True:
+            return None
+        try:
+            remote = validate_remote_url(config.get("git_remote_url"))
+            branch = validate_branch(config.get("git_branch"))
+        except GitServiceError:
+            return None
+        if remote is None or remote != self.git_remote_url:
+            return None
+        if branch != self._workbench_branch(session_id):
+            return None
+        return remote, branch
+
     def _load_runtime(self, record: _SessionRecord, *, with_factory: bool) -> TeamRuntime:
         provider = str(record.meta["provider"])
         approval_required = self._require_execution_approval(record.session_path)
-        return TeamRuntime.load(
+        runtime = TeamRuntime.load(
             record.session_path,
             provider_factory=self._factory_for(provider) if with_factory else None,
             allow_live=self.allow_live,
             sandbox_factory=self._sandbox_factory_for(require_execution_approval=approval_required),
         )
+        target = self._persisted_git_target(runtime.state, record.id)
+        if target is None:
+            # A disabled or host-mismatched session must not inherit the web
+            # process credential or expose Git tools.
+            runtime.git_service = None
+            return runtime
+        config = runtime.state["config"]
+        try:
+            runtime.git_service = GitWorkspaceService(
+                runtime.service_root / "git",
+                remote_url=target[0],
+                branch=target[1],
+                token=self._git_token,
+                allow_env_token=False,
+                max_file_bytes=config["git_max_file_bytes"],
+                max_files=config["git_max_files"],
+                max_total_bytes=config["git_max_total_bytes"],
+            )
+        except GitServiceError:
+            runtime.git_service = None
+        return runtime
 
     def _require_record(self, session_id: str) -> _SessionRecord:
         if not SESSION_ID_RE.fullmatch(session_id or ""):
@@ -667,11 +754,18 @@ class ChatApplication:
                 "invalid_require_execution_approval",
                 "require_execution_approval 必须是布尔值",
             )
+        enable_git = body.get("enable_git", False)
+        if not isinstance(enable_git, bool):
+            raise APIError(400, "invalid_enable_git", "enable_git 必须是布尔值")
+        if enable_git and not self.git_available:
+            raise APIError(
+                400,
+                "git_unavailable",
+                "宿主尚未配置可用的 Git 远端与凭据",
+            )
         if self.allow_live and not self._provider_configured(provider):
             raise APIError(400, "provider_not_configured", "该模型提供方尚未配置凭据")
-        memory_source = self._memory_source_record(
-            body.get("memory_source_session_id"), profile
-        )
+        memory_source = self._memory_source_record(body.get("memory_source_session_id"), profile)
         source_locked = False
         if memory_source is not None:
             if not memory_source.lock.acquire(blocking=False):
@@ -680,6 +774,7 @@ class ChatApplication:
         try:
             scenario = self.scenarios[profile]
             session_id = uuid.uuid4().hex
+            git_branch = self._workbench_branch(session_id) if enable_git else "main"
             session_dir = self.sessions_root / session_id
             try:
                 session_dir.mkdir(mode=0o700)
@@ -689,9 +784,7 @@ class ChatApplication:
                 scenario_root = session_dir / "scenario"
                 scenario_dir = scenario_root / scenario.scenario_id
                 scenario_dir.mkdir(parents=True, mode=0o700)
-                for filename, text in self._custom_scenario_text(
-                    scenario, raw_task, title
-                ).items():
+                for filename, text in self._custom_scenario_text(scenario, raw_task, title).items():
                     _atomic_write(scenario_dir / filename, text.encode("utf-8"))
                 runtime = TeamRuntime.create(
                     session_dir / "session.json",
@@ -708,6 +801,9 @@ class ChatApplication:
                     max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,
                     timeout=30,
                     max_history_messages=128,
+                    allow_git=enable_git,
+                    git_remote_url=self.git_remote_url if enable_git else None,
+                    git_branch=git_branch,
                 )
                 runtime.state["scenario"]["tasks"][0]["text"] = raw_task
                 runtime.start_task("1")
@@ -986,6 +1082,11 @@ class ChatApplication:
         if selected == "group" or not pending_matches:
             summary["pending_human"] = None
         approval_required = bool(state["config"].get("require_execution_approval", True))
+        git_target = None
+        if runtime.git_service is not None:
+            target = self._persisted_git_target(state, record.id)
+            if target is not None:
+                git_target = {"remote_url": target[0], "branch": target[1]}
         activity_events = events
         if selected == "group":
             visible_ids = {event["event_id"] for event in events}
@@ -1017,6 +1118,7 @@ class ChatApplication:
                 "sandbox_network": "none",
                 "automatic_routine_python": not approval_required,
             },
+            "git_target": git_target,
             "busy": job.get("status") == "running",
             "job": job,
             "roles": roles,
@@ -2216,6 +2318,8 @@ def make_server(
     provider_factory: ProviderFactory | None = None,
     sandbox_factory: Callable[[object], object] | None = None,
     web_ui_dir: str | Path | None = None,
+    git_remote_url: str | None = None,
+    git_token_file: object = None,
 ) -> ThreadingHTTPServer:
     """Create an independent loopback server; ``port=0`` binds an ephemeral port."""
     bind_host = _loopback_host(host)
@@ -2229,6 +2333,8 @@ def make_server(
         provider_factory=provider_factory,
         sandbox_factory=sandbox_factory,
         web_ui_dir=web_ui_dir,
+        git_remote_url=git_remote_url,
+        git_token_file=git_token_file,
     )
     return _ChatHTTPServer((bind_host, port), app)
 
@@ -2244,6 +2350,16 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument("--allow-live", action="store_true")
     parser.add_argument("--private-config", default=None)
+    parser.add_argument(
+        "--git-remote-url",
+        default=None,
+        help="Fixed HTTPS github.com/<owner>/<repo>.git remote (no credentials)",
+    )
+    parser.add_argument(
+        "--git-token-file",
+        default=None,
+        help="Private JSON containing NLP_GITHUB_TOKEN (never printed or persisted)",
+    )
     return parser
 
 
@@ -2257,6 +2373,8 @@ def main(argv: list[str] | None = None) -> int:
             port=args.port,
             allow_live=bool(args.allow_live),
             private_config=args.private_config,
+            git_remote_url=args.git_remote_url,
+            git_token_file=args.git_token_file,
         )
     except (TypeError, ValueError, OSError) as exc:
         print(f"nlp-chat: {exc}")

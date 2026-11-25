@@ -270,6 +270,8 @@ def execute_tool(
     call: dict,
     workspace: Workspace | None = None,
     sandbox: DockerSandbox | None = None,
+    *,
+    include_word_count: bool = False,
 ) -> dict:
     """Execute a tool call and always return a structured tool observation.
 
@@ -306,6 +308,9 @@ def execute_tool(
         result = spec.handler(workspace, arguments)
         if not isinstance(result, dict):
             raise ToolCallError("Tool returned a non-object result", code="tool_error")
+        if include_word_count and name in {"read_text", "write_text", "update_text"}:
+            text = result["content"] if name == "read_text" else arguments["content"]
+            result["word_count"] = len(text.split())
     except WorkspaceError as exc:
         result = {"error": str(exc), "code": exc.code}
     except SandboxError as exc:

@@ -1,5 +1,13 @@
 # Git 服务真实传输验收
 
+## 11 月 25 日模型工具调用与 GitHub 验收
+
+DeepSeek Flash 在一次独立团队会话中发起本地提交和推送请求。操作员批准后，运行时将单个合成文件 `git-runtime-check.md` 推送至私有仓库，任务交付，共 4 次模型调用。独立读取 GitHub 后，提交、目录树和文件对象均与冻结预览一致。[验收分支](https://github.com/handsomeboy233/5202nlp/tree/runtime-git-e2e-20261125-092701) · [验收提交 d9e011c](https://github.com/handsomeboy233/5202nlp/commit/d9e011cefb991d43faa366678c57b11656158534)
+
+当天随后补齐了网页工作台入口。另用 Chromium 建立全新团队，核对推送预览、点击批准，验证本地隔离 Git 接收仓库中的提交和文件内容，并确认任务交付。网页流程使用脚本化模型，不消耗课程 API 额度。[工作台操作说明](../chat_ui.md)
+
+## 11 月 17 日单独验证传输服务
+
 2026-11-17 17:08（UTC+8），用户填入本机私有token后，协调者核对已冻结的单文件预览并显式运行helper。它调用项目原有 `GitWorkspaceService.push`，未调用聊天插件执行这次传输，也未新增模型请求。
 
 - 仓库：handsomeboy233/5202nlp（私有）。

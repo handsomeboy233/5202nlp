@@ -183,7 +183,12 @@
     reason: 'Reason',
     tool: 'Tool',
     summary: 'Summary',
-    files: 'Files',
+    files: 'Files · 文件',
+    removed_files: 'Files removed from this branch · 将从分支移除的文件',
+    commit: 'Frozen commit · 提交编号',
+    remote_url: 'Target repository · 目标仓库',
+    target_branch: 'Target branch · 目标分支',
+    message: 'Message',
     preview: 'Preview',
     title: 'Title',
     url: 'URL'
@@ -246,6 +251,7 @@
     newSessionProviders: [],
     newSessionProfile: '',
     newSessionProvider: '',
+    newSessionGitEnabled: false,
     newSessionTrigger: null,
     fileEpoch: 0,
     fileTrigger: null,
@@ -271,6 +277,7 @@
       'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
+      'gitOption', 'enableGitInput', 'gitOptionTarget',
       'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
       'newSessionNotice',
       'newSessionError', 'newSessionCostNote', 'newSessionCancel', 'createSessionBtn',
@@ -862,6 +869,17 @@
     }, 30);
   }
 
+  function publicGitRemote(value) {
+    if (typeof value !== 'string') return '';
+    try {
+      const url = new URL(value);
+      if (url.origin !== 'https://github.com' || url.username || url.password || url.search || url.hash) return '';
+      return url.href;
+    } catch {
+      return '';
+    }
+  }
+
   function normalizeConfig(raw) {
     const profiles = safeArray(raw?.profiles)
       .filter((profile) => profile && profile.id !== undefined && profile.id !== null)
@@ -907,7 +925,9 @@
         : DEFAULT_BUDGET,
       max_auto_parallel: Number.isFinite(maxAutoParallel) && maxAutoParallel > 0
         ? Math.round(maxAutoParallel)
-        : AUTO_STEPS
+        : AUTO_STEPS,
+      git_available: raw?.git_available === true,
+      git_remote_url: publicGitRemote(raw?.git_remote_url)
     };
   }
 
@@ -2032,14 +2052,23 @@
     const details = document.createElement('details');
     details.className = 'preview-block';
     details.open = true;
+    const gitPush = isGitPushPreview(preview);
+    if (gitPush) {
+      details.dataset.previewKind = 'git_push';
+      details.dataset.gitPushPreview = 'true';
+    }
     const summary = document.createElement('summary');
     summary.className = 'preview-summary';
     summary.appendChild(makeIcon('eye'));
-    summary.appendChild(document.createTextNode('Run preview'));
+    summary.appendChild(document.createTextNode(
+      gitPush ? 'Git push preview · Git 推送预览' : 'Run preview'
+    ));
     details.appendChild(summary);
 
     const content = makeNode('div', 'preview-content');
-    if (preview && typeof preview === 'object' && !Array.isArray(preview)) {
+    if (gitPush) {
+      content.appendChild(renderGitPushPreview(preview));
+    } else if (preview && typeof preview === 'object' && !Array.isArray(preview)) {
       const entries = Object.entries(preview);
       if (!entries.length) {
         content.appendChild(makeNode('p', 'preview-empty', 'No further preview details.'));
@@ -2052,6 +2081,34 @@
     }
     details.appendChild(content);
     return details;
+  }
+
+  function isGitPushPreview(preview) {
+    return Boolean(
+      preview &&
+      typeof preview === 'object' &&
+      !Array.isArray(preview) &&
+      String(preview.tool || '').trim().toLowerCase() === 'git_push'
+    );
+  }
+
+  function renderGitPushPreview(preview) {
+    const content = makeNode('div', 'preview-git-push');
+    content.appendChild(renderPreviewEntry('remote_url', publicGitRemote(preview.remote_url)));
+    content.appendChild(renderPreviewEntry('target_branch', preview.target_branch));
+    content.appendChild(renderPreviewEntry('commit', preview.commit));
+    for (const key of ['files', 'removed_files']) {
+      const paths = preview[key];
+      if (!Array.isArray(paths) || !paths.length) continue;
+      const row = makeNode('div', 'preview-entry');
+      row.appendChild(makeNode('div', 'preview-key', PREVIEW_KEY_LABELS[key]));
+      const list = makeNode('ul', 'preview-file-list');
+      for (const path of paths) list.appendChild(makeNode('li', 'preview-file-path', path));
+      row.appendChild(list);
+      content.appendChild(row);
+    }
+    if (preview.message) content.appendChild(renderPreviewEntry('message', preview.message));
+    return content;
   }
 
   function renderPreviewEntry(key, value) {
@@ -2176,6 +2233,33 @@
     errorNode.textContent = message;
   }
 
+  function snapshotGitTarget(snapshot) {
+    const target = snapshot?.git_target;
+    if (!target || typeof target !== 'object' || Array.isArray(target)) return null;
+    const remote = typeof target.remote_url === 'string' ? target.remote_url.trim() : '';
+    const safeRemote = publicGitRemote(remote);
+    const branch = typeof target.branch === 'string' ? target.branch.trim() : '';
+    if (!safeRemote && !branch) return null;
+    return { remote_url: safeRemote, branch };
+  }
+
+  function renderGitTargetCard(snapshot) {
+    const target = snapshotGitTarget(snapshot);
+    if (!target) return null;
+    const card = inspectorCard('Git target');
+    card.dataset.gitTarget = 'true';
+    const dl = makeNode('dl', 'meta-list');
+    if (target.remote_url) dl.appendChild(metaRow('Repository', target.remote_url));
+    if (target.branch) dl.appendChild(metaRow('Branch', target.branch));
+    card.appendChild(dl);
+    card.appendChild(makeNode(
+      'p',
+      'inspector-note',
+      'Pushes to this repository and branch require your approval. · 推送到此仓库与分支需要你的审批。'
+    ));
+    return card;
+  }
+
   function renderInspector() {
     if (!els.inspectorBody) return;
     const snapshot = state.snapshot;
@@ -2193,6 +2277,8 @@
     }
     els.inspectorBody.replaceChildren();
     els.inspectorBody.appendChild(renderOverviewCard(snapshot));
+    const gitCard = renderGitTargetCard(snapshot);
+    if (gitCard) els.inspectorBody.appendChild(gitCard);
     els.inspectorBody.appendChild(renderJobCard(snapshot));
     els.inspectorBody.appendChild(renderRolesCard(snapshot));
     els.inspectorBody.appendChild(renderFilesCard(snapshot));
@@ -2904,10 +2990,14 @@
     state.newSessionProviders = [];
     state.newSessionProfile = '';
     state.newSessionProvider = '';
+    state.newSessionGitEnabled = false;
     state.pendingSignature = '';
     els.newSessionForm.reset();
     els.taskInput.value = '';
     els.sessionTitle.value = '';
+    if (els.enableGitInput) els.enableGitInput.checked = false;
+    if (els.gitOption) els.gitOption.hidden = true;
+    if (els.gitOptionTarget) els.gitOptionTarget.textContent = '';
     if (els.memorySourceSelect) els.memorySourceSelect.value = '';
     const limits = budgetLimits();
     if (els.budgetInput) {
@@ -2967,6 +3057,21 @@
     }
   }
 
+  function applyGitOption(config) {
+    if (!els.gitOption || !els.enableGitInput) return;
+    const available = config?.git_available === true;
+    els.gitOption.hidden = !available;
+    if (els.gitOptionTarget) {
+      els.gitOptionTarget.textContent = publicGitRemote(config?.git_remote_url) || 'Host-configured repository';
+    }
+    if (!available) {
+      els.enableGitInput.checked = false;
+      state.newSessionGitEnabled = false;
+    } else {
+      els.enableGitInput.checked = state.newSessionGitEnabled === true;
+    }
+  }
+
   function finishNewSessionConfig(config) {
     state.newSessionLoading = false;
     els.newSessionLoading.hidden = true;
@@ -2976,6 +3081,7 @@
     state.newSessionProfile = config.profiles[0]?.id || '';
     const configured = config.providers.find((provider) => provider.configured === true);
     state.newSessionProvider = configured?.id || config.providers[0]?.id || '';
+    applyGitOption(config);
     renderProfileCards();
     renderProviderCards();
     renderMemorySourceOptions();
@@ -3222,6 +3328,9 @@
     if (title) body.title = title;
     const memorySource = els.memorySourceSelect?.value;
     if (memorySource) body.memory_source_session_id = memorySource;
+    if (state.config?.git_available === true) {
+      body.enable_git = els.gitOption?.hidden !== true && els.enableGitInput?.checked === true;
+    }
 
     state.newSessionBusy = true;
     els.createSessionBtn.disabled = true;
@@ -3574,6 +3683,10 @@
     els.newSessionClose?.addEventListener('click', closeNewSession);
     els.newSessionCancel?.addEventListener('click', closeNewSession);
     els.newSessionForm?.addEventListener('submit', createSessionFromForm);
+    els.enableGitInput?.addEventListener('change', () => {
+      state.newSessionGitEnabled = state.config?.git_available === true &&
+        els.enableGitInput.checked === true;
+    });
     els.newSessionDialog?.addEventListener('cancel', (event) => {
       if (state.newSessionBusy) {
         event.preventDefault();

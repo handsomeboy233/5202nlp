@@ -153,11 +153,6 @@ def validate_branch(value: str) -> str:
     return f"refs/heads/{branch}"
 
 
-def _sanitize(text: str, token: str | None, limit: int = 2000) -> str:
-    value = text.replace(token, "***") if token else text
-    return value[:limit]
-
-
 def _process_fields(result: object) -> tuple[int, str, str]:
     if isinstance(result, dict):
         code = result.get("returncode", result.get("return_code", 1))
@@ -192,6 +187,8 @@ class GitWorkspaceService:
         push_transport: Callable[[list[str], dict[str, str], float], object] | None = None,
         transport: Callable[[list[str], dict[str, str], float], object] | None = None,
         timeout: float = 30.0,
+        token: str | None = None,
+        allow_env_token: bool = True,
     ):
         self.storage_dir = Path(storage_dir).expanduser().resolve(strict=False)
         if self.storage_dir.is_symlink():
@@ -199,6 +196,19 @@ class GitWorkspaceService:
         self.storage_dir.mkdir(parents=True, exist_ok=True)
         self.remote_url = validate_remote_url(remote_url)
         self.target_branch = validate_branch(branch)
+        if token is not None:
+            if (
+                not isinstance(token, str)
+                or not token.strip()
+                or len(token) > 4096
+                or any(marker in token for marker in ("\n", "\r", "\x00"))
+            ):
+                raise GitServiceError("Git credential is invalid", "invalid_config")
+            token = token.strip()
+        if not isinstance(allow_env_token, bool):
+            raise GitServiceError("allow_env_token must be boolean", "invalid_config")
+        self._token = token
+        self.allow_env_token = allow_env_token
         self.max_file_bytes = _positive_int("max_file_bytes", max_file_bytes)
         self.max_files = _positive_int("max_files", max_files)
         self.max_total_bytes = _positive_int("max_total_bytes", max_total_bytes)
@@ -397,13 +407,40 @@ class GitWorkspaceService:
     def push_preview(self, commit_sha: str) -> dict:
         """Freeze exactly what a human approval would authorize."""
         record = self._known_commit(commit_sha)
+        files = self._commit_paths(record["sha"])
+        removed_files: list[str] = []
+        published = self._last_published_commit()
+        if published is not None:
+            published_files = set(self._commit_paths(published))
+            removed_files = sorted(published_files.difference(files))
         return {
             "tool": "git_push",
             "commit": record["sha"],
             "remote_url": self.remote_url,
             "target_branch": self.target_branch,
+            "files": files,
+            "removed_files": removed_files,
             "message": record.get("message"),
         }
+
+    def _commit_paths(self, commit_sha: str) -> list[str]:
+        """List exact paths from the real commit tree, never file contents."""
+        self._ensure_repository()
+        code, stdout, _stderr = self._run(
+            [
+                "-c",
+                "core.quotePath=false",
+                "ls-tree",
+                "-r",
+                "-z",
+                "--name-only",
+                "--full-tree",
+                commit_sha,
+            ]
+        )
+        if code != 0:
+            raise GitServiceError("Git commit files are unreadable", "git_error")
+        return [path for path in stdout.split("\0") if path]
 
     def _validate_path(self, raw: object) -> PurePosixPath:
         if not isinstance(raw, str) or not raw or len(raw) > MAX_PATH_CHARS:
@@ -521,7 +558,7 @@ class GitWorkspaceService:
         if code != 0 or not _SHA_RE.fullmatch(tree):
             raise GitServiceError("Git tree creation failed", "git_error")
         manifest.sort(key=lambda item: item["path"])
-        parent = self._head_commit()
+        parent = self._snapshot_parent()
         commit_args = ["commit-tree", tree, "-F", "-"]
         if parent:
             commit_args[2:2] = ["-p", parent]
@@ -573,6 +610,64 @@ class GitWorkspaceService:
             return value
         return None
 
+    def _last_published_commit(self) -> str | None:
+        """Return the latest successful push for this exact remote and branch."""
+        if self.remote_url is None:
+            return None
+        for record in reversed(self._state.get("pushes", [])):
+            if (
+                isinstance(record, dict)
+                and record.get("status") == "pushed"
+                and record.get("remote_url") == self.remote_url
+                and record.get("target_branch") == self.target_branch
+                and isinstance(record.get("commit"), str)
+                and _SHA_RE.fullmatch(record["commit"])
+            ):
+                return record["commit"]
+        return None
+
+    def _snapshot_parent(self) -> str | None:
+        if self.remote_url is not None:
+            # Remote-delivered history only follows commits a human approved and
+            # the host recorded as successfully pushed. Unapproved local
+            # snapshots must never become ancestors by accident.
+            return self._last_published_commit()
+        return self._head_commit()
+
+    def _commit_parents(self, commit_sha: str) -> list[str]:
+        self._ensure_repository()
+        code, stdout, _stderr = self._run(["rev-list", "--parents", "-n", "1", commit_sha])
+        if code != 0:
+            raise GitServiceError("Git commit history is unreadable", "git_error")
+        rows = [line.split() for line in stdout.splitlines() if line.strip()]
+        if len(rows) != 1 or not rows[0] or rows[0][0] != commit_sha:
+            raise GitServiceError("Git commit history is unreadable", "git_error")
+        parents = rows[0][1:]
+        if any(not _SHA_RE.fullmatch(parent) for parent in parents):
+            raise GitServiceError("Git commit history is unreadable", "git_error")
+        return parents
+
+    def _validate_published_parent(self, commit_sha: str) -> None:
+        published = self._last_published_commit()
+        if published is not None and commit_sha == published:
+            # Retrying the commit that is already the approved branch tip is safe.
+            return
+        parents = self._commit_parents(commit_sha)
+        if published is None:
+            if parents:
+                raise GitServiceError(
+                    "Snapshot has a parent that was never approved for publication; "
+                    "create a fresh snapshot from the approved branch",
+                    "stale_snapshot",
+                )
+            return
+        if parents != [published]:
+            raise GitServiceError(
+                "Snapshot is not based on the last approved published commit; "
+                "create a fresh snapshot from the approved branch",
+                "stale_snapshot",
+            )
+
     def _known_commit(self, commit_sha: object) -> dict:
         if not isinstance(commit_sha, str) or not _SHA_RE.fullmatch(commit_sha):
             raise GitServiceError("commit_sha must be a full commit hash", "invalid_commit")
@@ -602,12 +697,17 @@ class GitWorkspaceService:
                 "Git push requires an explicit GitHub remote at session initialization",
                 "git_remote_unconfigured",
             )
-        token = os.environ.get(TOKEN_ENV)
+        self._validate_published_parent(record["sha"])
+        token = self._token
+        if token is None and self.allow_env_token:
+            token = os.environ.get(TOKEN_ENV)
         if not token:
-            raise GitServiceError(
-                f"GitHub push requires {TOKEN_ENV} in the host environment; no token was stored",
-                "git_credentials_missing",
+            message = (
+                f"GitHub push requires {TOKEN_ENV} in the host environment; no token was stored"
+                if self.allow_env_token
+                else "GitHub push requires a host-provided credential; no token was stored"
             )
+            raise GitServiceError(message, "git_credentials_missing")
         self._ensure_repository()
         auth = base64.b64encode(f"x-access-token:{token}".encode()).decode("ascii")
         env_extra = {
@@ -645,7 +745,7 @@ class GitWorkspaceService:
             raise GitServiceError("Git push failed", "git_push_failed") from exc
         code, stdout, stderr = _process_fields(result)
         if code != 0:
-            detail = _sanitize(f"{stdout}\n{stderr}".strip(), token)
+            detail = f"{stdout}\n{stderr}".strip().replace(auth, "***").replace(token, "***")[:2000]
             message = "Git push failed"
             if detail:
                 message = f"{message}: {detail}"

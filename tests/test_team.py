@@ -1703,6 +1703,11 @@ def test_execute_tool_observation_content_is_not_double_encoded(tmp_path, scenar
         if message["role"] == "tool"
     )
     payload = json.loads(observation["content"])
-    assert payload == {"path": "note.md", "size_bytes": 5, "created": True}
+    assert payload == {
+        "path": "note.md",
+        "size_bytes": 5,
+        "created": True,
+        "word_count": 1,
+    }
     assert "role" not in payload
     assert "tool_call_id" not in payload

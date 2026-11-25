@@ -6,7 +6,7 @@ from nlp_agents.tools import TOOL_REGISTRY, execute_tool, tool_definitions
 from nlp_agents.workspace import Workspace
 
 
-def observation(name, arguments, call_id="call-1", workspace=None, sandbox=None):
+def observation(name, arguments, call_id="call-1", workspace=None, sandbox=None, **options):
     return execute_tool(
         {
             "id": call_id,
@@ -15,6 +15,7 @@ def observation(name, arguments, call_id="call-1", workspace=None, sandbox=None)
         },
         workspace,
         sandbox,
+        **options,
     )
 
 
@@ -113,6 +114,55 @@ def test_file_tools_crud_through_registry(tmp_path):
     deleted = payload(observation("delete_file", {"path": "notes.md"}, workspace=workspace))
     assert deleted["deleted"] is True
     assert workspace.list_files()["files"] == []
+
+
+def test_text_tools_expose_whole_file_whitespace_word_count(tmp_path):
+    workspace = Workspace(tmp_path / "runs", "agent-a")
+    content = "  alpha\nbeta\t gamma  \n"
+
+    written = payload(
+        observation(
+            "write_text",
+            {"path": "draft.md", "content": content},
+            workspace=workspace,
+            include_word_count=True,
+        )
+    )
+    assert written["word_count"] == 3
+    counted = payload(observation("count_words", {"text": content}))
+    assert written["word_count"] == counted["word_count"]
+
+    read = payload(
+        observation("read_text", {"path": "draft.md"}, workspace=workspace, include_word_count=True)
+    )
+    assert read["word_count"] == 3
+
+    replacement = "one two\nthree four five"
+    updated = payload(
+        observation(
+            "update_text",
+            {"path": "draft.md", "content": replacement},
+            workspace=workspace,
+            include_word_count=True,
+        )
+    )
+    assert updated["word_count"] == 5
+
+    reread = payload(
+        observation("read_text", {"path": "draft.md"}, workspace=workspace, include_word_count=True)
+    )
+    assert reread["word_count"] == 5
+
+    missing = payload(
+        observation(
+            "update_text",
+            {"path": "missing.md", "content": "not written"},
+            workspace=workspace,
+            include_word_count=True,
+        )
+    )
+    assert missing["code"] == "not_found"
+    assert "word_count" not in missing
 
 
 def test_missing_update_and_delete_are_structured_tool_errors(tmp_path):

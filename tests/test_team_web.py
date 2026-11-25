@@ -21,6 +21,9 @@ from nlp_agents.experience import ExperienceStore
 from nlp_agents.providers import ProviderError, ProviderOutputLimitError
 from nlp_agents.team import ScriptedTeamProvider
 
+GIT_REMOTE = "https://github.com/acme/workbench.git"
+GIT_TOKEN = "ghp_web_workbench_synthetic_token"
+
 
 def call(call_id: str, name: str, **arguments):
     return {
@@ -191,6 +194,61 @@ class FailingProvider:
         raise ProviderError(f"provider failed with {self.secret} and Bearer abcdefghij")
 
 
+class GitFlowProvider:
+    """Two offline turns: snapshot a file, then request an approved push."""
+
+    def __init__(self, agent_id, state):
+        self.agent_id = agent_id
+        self.state = state
+
+    @staticmethod
+    def _latest_commit(messages):
+        for message in reversed(messages):
+            if not isinstance(message, dict) or message.get("role") != "tool":
+                continue
+            try:
+                payload = json.loads(message.get("content"))
+            except (TypeError, json.JSONDecodeError):
+                continue
+            commit = payload.get("commit") if isinstance(payload, dict) else None
+            if isinstance(commit, str) and len(commit) in {40, 64}:
+                return commit
+        raise AssertionError("snapshot commit was not observed")
+
+    def respond(self, messages, tools):
+        position = self.state.get("position", 0)
+        self.state["position"] = position + 1
+        if position == 0:
+            return assistant(
+                calls=[
+                    call("w", "write_text", path="note.md", content="SYNTHETIC-GIT-BODY\n"),
+                    call(
+                        "g",
+                        "git_snapshot_commit",
+                        paths=["note.md"],
+                        message="Synthetic web snapshot",
+                    ),
+                ]
+            )
+        if position == 1:
+            return assistant(
+                calls=[
+                    call("p", "git_push", commit_sha=self._latest_commit(messages)),
+                    call("f", "finish_task", summary="Git flow delivered."),
+                ]
+            )
+        return assistant(calls=[call("f2", "finish_task", summary="Git flow complete.")])
+
+
+class GitFlowFactory:
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, agent_id, state, budget):
+        self.calls.append(agent_id)
+        return GitFlowProvider(agent_id, state)
+
+
 class Client:
     def __init__(self, server, sessions_root: Path):
         self.server = server
@@ -246,6 +304,8 @@ def server_factory(tmp_path, scenario_root):
         sandbox_factory=None,
         web_ui_dir=None,
         private_config=None,
+        git_remote_url=None,
+        git_token_file=None,
     ):
         root = Path(sessions_root) if sessions_root is not None else tmp_path / "web-chat"
         provider_factory = factory if factory is not None else Factory(scripts)
@@ -259,6 +319,8 @@ def server_factory(tmp_path, scenario_root):
             provider_factory=provider_factory,
             sandbox_factory=sandbox_factory,
             web_ui_dir=web_ui_dir,
+            git_remote_url=git_remote_url,
+            git_token_file=git_token_file,
         )
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -285,6 +347,275 @@ def create_session(client, **overrides):
     status, _, payload = client.request("POST", "/api/sessions", body)
     assert status == 200, payload
     return payload
+
+
+def write_git_token(tmp_path, token=GIT_TOKEN):
+    path = tmp_path / "git-token.json"
+    path.write_text(json.dumps({"NLP_GITHUB_TOKEN": token}), encoding="utf-8")
+    return path
+
+
+def prepare_web_git_push(client):
+    session_id = create_session(client, title="Git session", enable_git=True)["id"]
+    route = f"/api/sessions/{session_id}"
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    first = client.wait_job(session_id)
+    assert first["job"]["status"] == "done"
+    commit = first["summary"]["services"]["git"]["last_commit"]
+    assert isinstance(commit, str) and len(commit) in {40, 64}
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    paused = client.wait_job(session_id)
+    assert paused["job"]["status"] == "paused"
+    lead = client.request("GET", route + "?channel=lead")[2]
+    pending = lead["pending"]
+    assert pending["kind"] == "approval"
+    assert pending["preview"]["tool"] == "git_push"
+    assert pending["preview"]["commit"] == commit
+    assert pending["preview"]["remote_url"] == GIT_REMOTE
+    assert pending["preview"]["target_branch"] == f"refs/heads/workbench/{session_id}"
+    assert pending["preview"]["files"] == ["note.md"]
+    return session_id, pending
+
+
+def test_web_git_opt_in_target_is_host_owned_and_immutable(server_factory, tmp_path):
+    token_file = write_git_token(tmp_path)
+    client, _ = server_factory(
+        allow_live=True,
+        git_remote_url=GIT_REMOTE,
+        git_token_file=token_file,
+    )
+
+    status, _, config = client.request("GET", "/api/config")
+    assert status == 200
+    assert config["git_available"] is True
+    assert config["git_remote_url"] == GIT_REMOTE
+    assert GIT_TOKEN not in json.dumps(config)
+
+    legacy = create_session(client, title="Legacy session")
+    assert legacy["git_target"] is None
+    legacy_state = _state(client, legacy["id"])
+    assert legacy_state["config"]["git_enabled"] is False
+
+    enabled = create_session(
+        client,
+        title="Git session",
+        enable_git=True,
+        git_remote_url="https://github.com/evil/override.git",
+        git_branch="main",
+    )
+    session_id = enabled["id"]
+    expected = {
+        "remote_url": GIT_REMOTE,
+        "branch": f"refs/heads/workbench/{session_id}",
+    }
+    assert enabled["git_target"] == expected
+    state = _state(client, session_id)
+    assert state["config"]["git_enabled"] is True
+    assert state["config"]["git_remote_url"] == GIT_REMOTE
+    assert state["config"]["git_branch"] == expected["branch"]
+    assert GIT_TOKEN not in (client.sessions_root / session_id / "session.json").read_text(
+        encoding="utf-8"
+    )
+
+    reloaded, _ = server_factory(
+        allow_live=True,
+        sessions_root=client.sessions_root,
+        git_remote_url=GIT_REMOTE,
+        git_token_file=token_file,
+    )
+    route = f"/api/sessions/{session_id}"
+    assert reloaded.request("GET", route)[2]["git_target"] == expected
+    legacy_route = f"/api/sessions/{legacy['id']}"
+    assert reloaded.request("GET", legacy_route)[2]["git_target"] is None
+
+    mismatched, _ = server_factory(
+        allow_live=True,
+        sessions_root=client.sessions_root,
+        git_remote_url="https://github.com/acme/other.git",
+        git_token_file=token_file,
+    )
+    assert mismatched.request("GET", route)[2]["git_target"] is None
+
+    offline, _ = server_factory(
+        allow_live=False,
+        sessions_root=client.sessions_root,
+        git_remote_url=GIT_REMOTE,
+        git_token_file=token_file,
+    )
+    assert offline.request("GET", "/api/config")[2]["git_available"] is False
+    assert offline.request("GET", route)[2]["git_target"] is None
+
+    config_path = client.sessions_root / session_id / "session.json"
+    state["config"]["git_branch"] = "refs/heads/workbench/" + legacy["id"]
+    config_path.write_text(json.dumps(state))
+    assert reloaded.request("GET", route)[2]["git_target"] is None
+
+
+def test_web_git_enable_requires_host_remote_credential_and_bool(server_factory, tmp_path):
+    bare, _ = server_factory(allow_live=False)
+    status, _, payload = bare.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "deepseek",
+            "task": "Git must stay unavailable.",
+            "enable_git": True,
+        },
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "git_unavailable"
+    assert bare.request("GET", "/api/config")[2]["git_available"] is False
+
+    status, _, payload = bare.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "deepseek",
+            "task": "Invalid flag.",
+            "enable_git": 1,
+        },
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_enable_git"
+
+    token_file = write_git_token(tmp_path)
+    remote_only, _ = server_factory(allow_live=True, git_remote_url=GIT_REMOTE)
+    assert remote_only.request("GET", "/api/config")[2]["git_available"] is False
+    status, _, payload = remote_only.request(
+        "POST",
+        "/api/sessions",
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "deepseek",
+            "task": "No credential.",
+            "enable_git": True,
+        },
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "git_unavailable"
+
+    token_only, _ = server_factory(
+        allow_live=False,
+        git_token_file=token_file,
+    )
+    config = token_only.request("GET", "/api/config")[2]
+    assert config["git_available"] is False
+    assert config["git_remote_url"] is None
+
+
+def test_web_git_push_preview_and_approval_are_scoped(server_factory, tmp_path, monkeypatch):
+    remote = tmp_path / "acceptance.git"
+    subprocess.run(["git", "init", "--bare", "-q", str(remote)], check=True)
+    original_service = team_web.GitWorkspaceService
+
+    def local_transport(command, env, timeout):
+        assert command[-2] == "origin"
+        return subprocess.run(
+            [*command[:-2], str(remote), command[-1]],
+            check=False,
+            capture_output=True,
+            timeout=timeout,
+        )
+
+    def local_service(*args, **kwargs):
+        return original_service(*args, push_transport=local_transport, **kwargs)
+
+    monkeypatch.setattr(team_web, "GitWorkspaceService", local_service)
+    token_file = write_git_token(tmp_path)
+    client, _ = server_factory(
+        factory=GitFlowFactory(),
+        allow_live=True,
+        git_remote_url=GIT_REMOTE,
+        git_token_file=token_file,
+    )
+    session_id, pending = prepare_web_git_push(client)
+    route = f"/api/sessions/{session_id}"
+
+    group = client.request("GET", route + "?channel=group")[2]
+    assert group["pending"] is None
+    assert group["files"] == []
+    assert group["git_target"] == {
+        "remote_url": GIT_REMOTE,
+        "branch": f"refs/heads/workbench/{session_id}",
+    }
+    group_text = json.dumps(group, ensure_ascii=False)
+    assert "SYNTHETIC-GIT-BODY" not in group_text
+    assert "note.md" not in group_text
+
+    assert not subprocess.check_output(["git", "--git-dir", str(remote), "for-each-ref"])
+    status, _, approved = client.request(
+        "POST",
+        route + "/reply",
+        {"request_id": pending["request_id"], "text": "", "decision": "approve"},
+    )
+    assert status == 200, approved
+    assert approved["pending"] is None
+    ref = pending["preview"]["target_branch"]
+    git = ["git", "--git-dir", str(remote)]
+    assert (
+        subprocess.check_output([*git, "rev-parse", ref], text=True).strip()
+        == pending["preview"]["commit"]
+    )
+    assert (
+        subprocess.check_output([*git, "show", f"{ref}:note.md"], text=True)
+        == "SYNTHETIC-GIT-BODY\n"
+    )
+    assert GIT_TOKEN not in (client.sessions_root / session_id / "session.json").read_text(
+        encoding="utf-8"
+    )
+
+
+def test_web_git_rejection_and_failed_push_never_leak_token(server_factory, tmp_path, monkeypatch):
+    pushes = []
+
+    original_service = team_web.GitWorkspaceService
+
+    def failing_transport(command, env, timeout):
+        pushes.append(command[-1].split(":")[0])
+        return {"returncode": 1, "stderr": f"remote rejected token {GIT_TOKEN}"}
+
+    def local_service(*args, **kwargs):
+        return original_service(*args, push_transport=failing_transport, **kwargs)
+
+    monkeypatch.setattr(team_web, "GitWorkspaceService", local_service)
+    token_file = write_git_token(tmp_path)
+    client, _ = server_factory(
+        factory=GitFlowFactory(),
+        allow_live=True,
+        git_remote_url=GIT_REMOTE,
+        git_token_file=token_file,
+    )
+    session_id, pending = prepare_web_git_push(client)
+    route = f"/api/sessions/{session_id}"
+
+    status, _, rejected = client.request(
+        "POST",
+        route + "/reply",
+        {"request_id": pending["request_id"], "text": "", "decision": "reject"},
+    )
+    assert status == 200, rejected
+    assert pushes == []
+    state = _state(client, session_id)
+    assert any(event["type"] == "tool_approval" for event in state["event_log"])
+    assert GIT_TOKEN not in json.dumps(rejected, ensure_ascii=False)
+
+    second_id, second_pending = prepare_web_git_push(client)
+    status, _, failed = client.request(
+        "POST",
+        f"/api/sessions/{second_id}/reply",
+        {"request_id": second_pending["request_id"], "text": "", "decision": "approve"},
+    )
+    assert status == 200, failed
+    assert pushes == [second_pending["preview"]["commit"]]
+    lead = client.request("GET", f"/api/sessions/{second_id}?channel=lead")[2]
+    assert GIT_TOKEN not in json.dumps(lead, ensure_ascii=False)
+    assert GIT_TOKEN not in json.dumps(failed, ensure_ascii=False)
+    assert GIT_TOKEN not in (client.sessions_root / second_id / "session.json").read_text(
+        encoding="utf-8"
+    )
 
 
 def test_config_create_freeform_and_zero_provider_calls(server_factory):
@@ -777,9 +1108,7 @@ def test_auto_run_recovers_saved_output_limit_and_preserves_counters(
     assert retries[0]["sender"] == "runtime"
     assert retries[0]["original_error"]["code"] == "provider_output_limit"
     assert retries[0]["original_error"]["finish_reason"] == "length"
-    assert len(
-        [event for event in state["event_log"] if event["type"] == "provider_error"]
-    ) == 1
+    assert len([event for event in state["event_log"] if event["type"] == "provider_error"]) == 1
     assert state["queue"] == []
     assert state["active_item"] is None
     assert factory.attempts == [0, 1]

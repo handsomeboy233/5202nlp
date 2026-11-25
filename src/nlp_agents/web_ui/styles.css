@@ -374,6 +374,9 @@
   .preview-block { padding: .43rem .55rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--paper); }
   .preview-summary { cursor: pointer; font-weight: 650; font-size: .84rem; }
   .preview-key, .preview-none, .preview-empty { font-size: .8rem; color: var(--muted); }
+  .preview-git-push { display: grid; gap: .42rem; }
+  .preview-file-list { display: grid; gap: .16rem; margin: 0; padding-inline-start: 1.1rem; font-size: .8rem; }
+  .preview-file-path { overflow-wrap: anywhere; }
   .pending-reply-input { min-block-size: 4rem; }
   .pending-actions { margin-block-start: .6rem; }
   .pending-error, .job-error, .form-error, .file-error { padding: .5rem .65rem; border-radius: .35rem; font-size: .82rem; }
@@ -465,6 +468,13 @@
   .modal-foot-actions, .file-head-actions, .modal-loading, .file-loading { display: flex; align-items: center; gap: .45rem; }
   .modal-foot-actions { flex: none; }
   .form-section { margin-block-end: 1rem; }
+  .git-option { padding: .64rem .72rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .checkbox-row { display: flex; align-items: flex-start; gap: .55rem; cursor: pointer; }
+  .checkbox-input { flex: none; inline-size: 1.05rem; block-size: 1.05rem; margin-block-start: .18rem; }
+  .checkbox-copy { display: grid; min-inline-size: 0; gap: .16rem; }
+  .checkbox-title { font-size: .86rem; font-weight: 700; line-height: 1.45; }
+  .git-destination { color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; }
+  .git-destination #gitOptionTarget { color: var(--ink); font-family: var(--mono); font-size: .76rem; }
   .section-title-row, .field-label, .form-section legend { display: block; margin-block-end: .35rem; font-size: .88rem; font-weight: 700; }
   .section-note, .required-mark, .optional-mark { color: var(--muted); font-size: .73rem; font-weight: 500; }
   :where(.field-input, .field-textarea, .budget-input, .pending-reply-input) {

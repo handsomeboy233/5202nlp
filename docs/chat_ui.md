@@ -109,3 +109,11 @@ systemctl --user start nlp-workbench.service
 私有配置已准备，权限600且Git忽略。默认进入负责人的对话频道；Enter发送、Shift+Enter换行；提交后团队自动推进。新会话默认在无网络、工作区只读的 Docker 中执行常规 Python 测试，临时文件可写入 /tmp。课程要求保留阻塞性澄清和关键操作许可，处理后页面自动继续。已有会话的审批设置保留。默认预算为全团队 64 次，可在团队详情提高到最多 512 次。提高后仍从累计用量继续，有保留的待处理工作时页面会自动恢复。网页使用独立会话目录，不自动载入原中期测试组；“本批结束”“已交付”和人工验收分开。
 
 [验收和截图](evidence/chat_ui_acceptance.md)。
+
+## 在工作台推送团队产物
+
+在新建团队窗口勾选 **Enable runtime Git for this team**。在 kail，目标是 [handsomeboy233/5202nlp](https://github.com/handsomeboy233/5202nlp)。每个启用 Git 的新会话使用自己的 `workbench/<会话 ID>` 分支。可以在团队详情查看完整分支名。
+
+在任务中说明需要提交哪些文件。持有文件的角色创建本地快照后会申请推送。在该角色私聊核对目标仓库、分支、完整提交号、文件，以及本次会从分支移除的路径，再选择批准或拒绝。每次发布的文件列表构成该分支的新版本。只有成功发布的提交进入下一次发布的历史。项目代码的开发主线是 `main`。
+
+部署时，`nlp-chat --allow-live` 使用 `--git-remote-url` 指定仓库，使用 `--git-token-file` 读取宿主私有 JSON 文件中的 `NLP_GITHUB_TOKEN`。初始设置默认关闭 Git，历史团队继续使用创建时的设置。
