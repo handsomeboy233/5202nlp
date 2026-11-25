@@ -228,6 +228,7 @@
     draftKeyRendered: '',
     composing: false,
     sendBusy: false,
+    nextTaskBusy: false,
     runBusy: false,
     stopBusy: false,
     replyBusy: false,
@@ -273,8 +274,8 @@
       'emptyState', 'emptyTitle', 'emptyText', 'emptyAction', 'thread', 'messageList',
       'activityHint', 'jumpLatest', 'jumpLatestCount', 'pendingRegion', 'composerArea',
       'continueBar', 'continueText', 'continueBtn', 'composerForm', 'composerChannel',
-      'composerChannelText', 'composerHint', 'messageInput', 'sendState', 'stopBtn',
-      'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
+      'composerChannelText', 'composerHint', 'nextTaskHint', 'messageInput', 'sendState', 'stopBtn',
+      'nextTaskBtn', 'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
       'gitOption', 'enableGitInput', 'gitOptionTarget',
@@ -438,42 +439,83 @@
     return Number.isFinite(queueLength) && queueLength > 0;
   }
 
+  function taskTable(snapshot) {
+    const tasks = snapshot?.summary?.tasks;
+    return tasks && typeof tasks === 'object' && !Array.isArray(tasks) ? tasks : {};
+  }
+
+  function currentTaskId(snapshot) {
+    const raw = snapshot?.current_task_id;
+    const value = raw === undefined || raw === null || raw === '' ? '1' : raw;
+    return String(value);
+  }
+
+  function currentTaskRecord(snapshot) {
+    return taskTable(snapshot)[currentTaskId(snapshot)] || null;
+  }
+
+  function effectiveTaskStatus(task) {
+    const status = String(task?.status || '').toLowerCase();
+    if (task?.delivered === true || status === 'delivered') return 'delivered';
+    return status;
+  }
+
+  function deliveredTaskIds(snapshot) {
+    return Object.keys(taskTable(snapshot)).filter(
+      (taskId) => effectiveTaskStatus(taskTable(snapshot)[taskId]) === 'delivered'
+    );
+  }
+
+  function canStartNextTask(snapshot) {
+    const source = snapshot || state.snapshot;
+    return Boolean(source) &&
+      state.channel === 'group' &&
+      source.can_start_next_task === true;
+  }
+
   function deriveSessionState(snapshot) {
     if (!snapshot) return null;
+    const taskId = currentTaskId(snapshot);
     if (snapshot.pending) {
       return {
         label: snapshot.pending.kind === 'approval' ? 'Pending review · 待审阅' : 'Pending reply · 待回复',
-        tone: 'pending'
+        tone: 'pending',
+        taskId
       };
     }
     const waitingRole = safeArray(snapshot.roles)
       .find((role) => String(role?.status || '').toLowerCase() === 'waiting_human');
-    if (waitingRole) return { label: 'Waiting for reply · 等待回复', tone: 'pending' };
+    if (waitingRole) return { label: 'Waiting for reply · 等待回复', tone: 'pending', taskId };
     if (snapshot.busy || snapshot.job?.status === 'running') {
       return {
         label: snapshot.job?.pause_requested ? 'Stopping · 正在停止' : 'Running · 运行中',
-        tone: 'running'
+        tone: 'running',
+        taskId
       };
     }
-    const root = snapshot.summary?.tasks?.['1'] || null;
-    const rootStatus = String(root?.status || '').toLowerCase();
-    const rootDelivered = root?.delivered === true || rootStatus === 'delivered';
-    const rootBudgetExhausted = rootStatus === 'budget_exhausted';
-    const rootFailed = rootStatus === 'failed';
-    if (rootBudgetExhausted || (budgetStats(snapshot).exhausted && !rootDelivered)) {
-      return { label: 'Budget exhausted · 预算用尽', tone: 'error' };
+    const task = currentTaskRecord(snapshot);
+    const taskStatus = effectiveTaskStatus(task);
+    const taskDelivered = taskStatus === 'delivered';
+    const taskBudgetExhausted = taskStatus === 'budget_exhausted';
+    const taskFailed = taskStatus === 'failed';
+    if (taskBudgetExhausted || (budgetStats(snapshot).exhausted && !taskDelivered)) {
+      return { label: 'Budget exhausted · 预算用尽', tone: 'error', taskId };
     }
     if (snapshot.job?.status === 'error' && snapshot.job?.error?.code !== 'budget_exhausted') {
-      return { label: 'Run error · 运行出错', tone: 'error' };
+      return { label: 'Run error · 运行出错', tone: 'error', taskId };
     }
-    if (rootFailed) return { label: 'Run failed · 执行失败', tone: 'error' };
-    if (rootDelivered) return { label: 'Delivered · 已交付', tone: 'done' };
+    if (taskFailed) return { label: 'Run failed · 执行失败', tone: 'error', taskId };
+    if (taskDelivered) return { label: 'Delivered · 已交付', tone: 'done', taskId };
+    if (taskStatus === 'running') return { label: 'Running · 运行中', tone: 'running', taskId };
+    if (taskStatus === 'waiting_human') return { label: 'Waiting for reply · 等待回复', tone: 'pending', taskId };
+    if (taskStatus === 'paused') return { label: 'Paused · 已暂停', tone: 'paused', taskId };
+    if (taskStatus === 'stopped') return { label: 'Stopped · 已停止', tone: 'paused', taskId };
     if (snapshot.job?.status === 'done') {
-      if (hasQueuedWork(snapshot)) return { label: 'Waiting to continue · 等待继续', tone: 'pending' };
-      return { label: 'Waiting for a new message · 等待新消息', tone: 'idle' };
+      if (hasQueuedWork(snapshot)) return { label: 'Waiting to continue · 等待继续', tone: 'pending', taskId };
+      return { label: 'Waiting for a new message · 等待新消息', tone: 'idle', taskId };
     }
-    if (snapshot.job?.status === 'paused') return { label: 'Paused · 已暂停', tone: 'paused' };
-    return { label: 'Ready · 就绪', tone: 'idle' };
+    if (snapshot.job?.status === 'paused') return { label: 'Paused · 已暂停', tone: 'paused', taskId };
+    return { label: 'Ready · 就绪', tone: 'idle', taskId };
   }
 
   function budgetStats(snapshot) {
@@ -835,8 +877,22 @@
       return safeErrorMessage(error.message, 'No safe recovery context was found. Start a new session or send a new message in the role channel.');
     }
     if (code === 'invalid_state') return 'The session state is invalid. Start a new session.';
+    if (code === 'stale_task') {
+      return 'This session has already advanced to another task. Your text is still in the composer; refresh and try again. · 当前任务已变化。文字仍保留在输入框，请刷新后重试。';
+    }
+    if (code === 'task_not_delivered') {
+      return 'The current task has not been delivered yet, so a next task cannot start. Ordinary Send revises the current task. · 当前题尚未交付，不能开始下一题；普通发送会修订当前题。';
+    }
+    if (code === 'task_delivered' || code === 'next_task_unavailable') {
+      return 'There is no unstarted next task left. Ordinary Send revises the current task. · 没有可开始的下一题；普通发送会修订当前题。';
+    }
+    if (code === 'invalid_task' || code === 'invalid_expected_task_id') {
+      return 'The next task request is incomplete. Your text is still in the composer. · 下一题请求不完整，文字仍保留在输入框。';
+    }
     if (error.status === 409) {
       if (/budget/i.test(error.message)) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
+      if (code === 'waiting_human') return 'Please resolve the pending review or reply first. · 请先处理待审阅或待回复事项';
+      if (code === 'task_busy' || code === 'job_busy') return 'The team is still working. Wait for it to finish, then try again. · 团队仍在处理，请完成后再试';
       return 'Another operation is running in this session. Try again shortly.';
     }
     if (code.includes('budget')) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
@@ -1156,6 +1212,7 @@
     }
 
     const title = snapshot.title ? String(snapshot.title) : 'Untitled session';
+    const taskId = currentTaskId(snapshot);
     if (els.workspaceTitle) els.workspaceTitle.textContent = title;
     if (els.workspaceSubtitle) {
       const pieces = [profileLabel(snapshot.profile)];
@@ -1163,12 +1220,17 @@
         const model = snapshot.model || providerModel(snapshot.provider);
         if (model) pieces.push(model);
       }
+      const previousDelivered = deliveredTaskIds(snapshot).filter((id) => id !== taskId);
+      if (previousDelivered.length) {
+        pieces.push(`Task ${previousDelivered.join(', ')} delivered · 已交付`);
+      }
+      pieces.push(`Current task ${taskId} · 当前任务 ${taskId}`);
       els.workspaceSubtitle.textContent = pieces.filter(Boolean).join(' · ');
     }
     document.title = `${title} · Team Workspace`;
 
     const sessionState = state.loadError
-      ? { label: 'Load failed · 载入失败', tone: 'error' }
+      ? { label: 'Load failed · 载入失败', tone: 'error', taskId }
       : deriveSessionState(snapshot);
     if (els.topbarStatus) {
       if (!sessionState) {
@@ -1180,7 +1242,22 @@
         const dot = makeNode('span', 'status-pill-dot');
         dot.setAttribute('aria-hidden', 'true');
         els.topbarStatus.appendChild(dot);
-        els.topbarStatus.appendChild(document.createTextNode(sessionState.label));
+        const statusText = sessionState.taskId
+          ? `Task ${sessionState.taskId} · ${sessionState.label}`
+          : sessionState.label;
+        els.topbarStatus.appendChild(document.createTextNode(statusText));
+        if (sessionState.taskId) {
+          els.topbarStatus.dataset.taskId = sessionState.taskId;
+          els.topbarStatus.setAttribute(
+            'aria-label',
+            `Current task ${sessionState.taskId}: ${sessionState.label}`
+          );
+          els.topbarStatus.title = `Current task ${sessionState.taskId} · 当前任务 ${sessionState.taskId}`;
+        } else {
+          delete els.topbarStatus.dataset.taskId;
+          els.topbarStatus.removeAttribute('aria-label');
+          els.topbarStatus.removeAttribute('title');
+        }
       }
     }
     renderProviderChip();
@@ -1367,6 +1444,8 @@
     if (!snapshot) {
       els.composerArea.hidden = true;
       if (els.continueBar) els.continueBar.hidden = true;
+      if (els.nextTaskBtn) els.nextTaskBtn.hidden = true;
+      if (els.nextTaskHint) els.nextTaskHint.hidden = true;
       return;
     }
     els.composerArea.hidden = false;
@@ -1395,11 +1474,44 @@
   }
 
   function updateComposerAvailability() {
+    const snapshot = state.snapshot;
+    const showNextTask = canStartNextTask(snapshot);
+    const taskId = snapshot ? currentTaskId(snapshot) : '1';
+    if (els.nextTaskBtn) {
+      els.nextTaskBtn.hidden = !showNextTask;
+      els.nextTaskBtn.disabled = true;
+      els.nextTaskBtn.dataset.taskId = taskId;
+      els.nextTaskBtn.classList.toggle('is-loading', state.nextTaskBusy);
+      const nextLabel = els.nextTaskBtn.querySelector('.next-task-label');
+      if (nextLabel) {
+        nextLabel.textContent = state.nextTaskBusy
+          ? 'Starting next task… · 正在开始下一题'
+          : 'Next task · 下一题';
+      }
+    }
+    if (els.nextTaskHint) {
+      els.nextTaskHint.hidden = !showNextTask;
+      if (showNextTask) {
+        els.nextTaskHint.textContent =
+          `Ordinary Send revises Task ${taskId}. Use Next task to start a separate task. · 普通发送只会修订当前题；使用“下一题”启动独立任务。`;
+      }
+    }
     if (!els.messageInput || !els.sendBtn) return;
     const compose = canCompose();
-    const snapshot = state.snapshot;
+    const textReady = Boolean(els.messageInput.value.trim());
+    if (els.nextTaskBtn && showNextTask) {
+      els.nextTaskBtn.disabled = !compose || state.nextTaskBusy ||
+        state.sendBusy || state.writeDepth > 0;
+      const accessibleLabel = state.nextTaskBusy
+        ? 'Starting the next task. · 正在开始下一题。'
+        : textReady
+          ? `Send this text as a separate next task in this team. Ordinary Send revises Task ${taskId}. · 将这段文字作为本团队的独立下一题启动；普通发送只会修订当前题。`
+          : `Enter the next task text first. Use this action to start a separate next task in this team. · 请先输入下一题内容，再作为本团队的独立下一题启动。`;
+      els.nextTaskBtn.setAttribute('aria-label', accessibleLabel);
+      els.nextTaskBtn.title = accessibleLabel;
+    }
     els.messageInput.disabled = !compose;
-    els.sendBtn.disabled = !compose || !els.messageInput.value.trim() || state.sendBusy;
+    els.sendBtn.disabled = !compose || !textReady || state.sendBusy || state.nextTaskBusy;
     els.sendBtn.classList.toggle('is-loading', state.sendBusy);
     const sendLabel = els.sendBtn.querySelector('.send-label');
     if (sendLabel) sendLabel.textContent = state.sendBusy ? 'Sending…' : 'Send · 发送';
@@ -1427,6 +1539,7 @@
       else if (!state.config) text = 'Loading model configuration…';
       else if (!state.config.allow_live) text = 'Models are not enabled; messages are saved only.';
       else if (!providerConfigured(snapshot.provider)) text = 'Model provider not configured; messages are saved only.';
+      else if (showNextTask) text = `Send revises Task ${taskId}; Next task starts a separate task. · 普通发送修订当前题，“下一题”另起任务。`;
       els.sendState.textContent = text;
       els.sendState.hidden = !text;
     }
@@ -2292,8 +2405,55 @@
     return section;
   }
 
+  function renderTaskStatusBlock(snapshot) {
+    const tasks = taskTable(snapshot);
+    const taskIds = Object.keys(tasks);
+    if (!taskIds.length) return null;
+    const currentId = currentTaskId(snapshot);
+    taskIds.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+    const block = makeNode('div', 'task-status-block');
+    block.dataset.currentTaskId = currentId;
+    const head = makeNode('div', 'task-status-head');
+    head.appendChild(makeNode('h4', 'task-status-title', 'Task status'));
+    head.appendChild(makeNode('span', 'task-status-count', `${taskIds.length} total`));
+    block.appendChild(head);
+    const list = makeNode('div', 'task-status-list');
+    list.setAttribute('role', 'list');
+    list.setAttribute('aria-label', 'Task delivery status');
+    for (const taskId of taskIds) {
+      const task = tasks[taskId] || {};
+      const status = effectiveTaskStatus(task) || 'pending';
+      const isCurrent = taskId === currentId;
+      const row = makeNode('div', 'task-status-row' + (isCurrent ? ' is-current' : ''));
+      row.setAttribute('role', 'listitem');
+      row.dataset.taskId = taskId;
+      row.dataset.currentTask = isCurrent ? 'true' : 'false';
+      if (isCurrent) row.setAttribute('aria-current', 'step');
+      const parts = [`Task ${taskId}`, statusLabel(status)];
+      if (isCurrent) parts.push('current');
+      else if (status === 'delivered') parts.push('previous');
+      row.setAttribute('aria-label', parts.join(', '));
+      row.appendChild(makeNode('span', 'task-status-name', `Task ${taskId}`));
+      row.appendChild(makeNode('span', `task-status-value tone-${statusTone(status)}`, statusLabel(status)));
+      if (isCurrent) {
+        row.appendChild(makeNode('span', 'task-status-current', 'Current · 当前'));
+      } else if (status === 'delivered') {
+        row.appendChild(makeNode('span', 'task-status-previous', 'Previous · 上一题'));
+      }
+      list.appendChild(row);
+    }
+    block.appendChild(list);
+    block.appendChild(makeNode(
+      'p',
+      'task-status-note',
+      'Delivery status only; delivery is not a human review decision. · 这里只显示交付状态，交付不代表人工审阅结论。'
+    ));
+    return block;
+  }
+
   function renderOverviewCard(snapshot) {
     const card = inspectorCard('Session overview');
+    card.dataset.currentTaskId = currentTaskId(snapshot);
     const stateInfo = deriveSessionState(snapshot);
     const stateRow = makeNode('div', 'overview-state');
     stateRow.appendChild(makeNode('span', `overview-state-dot tone-${stateInfo?.tone || 'idle'}`));
@@ -2305,7 +2465,10 @@
     dl.appendChild(metaRow('Team', profile?.label || profileLabel(snapshot.profile)));
     dl.appendChild(metaRow('Model provider', providerLabel(snapshot.provider)));
     dl.appendChild(metaRow('Model', snapshot.model || providerModel(snapshot.provider) || '—'));
+    dl.appendChild(metaRow('Current task', `Task ${currentTaskId(snapshot)}`));
     card.appendChild(dl);
+    const taskStatus = renderTaskStatusBlock(snapshot);
+    if (taskStatus) card.appendChild(taskStatus);
 
     const stats = budgetStats(snapshot);
     const budget = makeNode('div', 'budget-block');
@@ -2471,7 +2634,9 @@
   function renderJobCard(snapshot) {
     const job = snapshot.job || {};
     const auto = job.auto === true || job.mode === 'auto';
-    const card = inspectorCard(auto ? 'Auto run' : 'Batch run');
+    const jobTaskId = currentTaskId(snapshot);
+    const card = inspectorCard(`${auto ? 'Auto run' : 'Batch run'} · Task ${jobTaskId}`);
+    card.dataset.taskId = jobTaskId;
     const head = card.querySelector('.inspector-card-head');
     if (head) {
       head.appendChild(makeNode('span', `job-status tone-${statusTone(job.status)}`, jobStatusLabel(job)));
@@ -2509,8 +2674,8 @@
     if (job.status === 'paused') {
       card.appendChild(makeNode('p', 'job-note', 'The task is paused. You can send a new message or continue the run.'));
     }
-    const root = snapshot.summary?.tasks?.['1'];
-    const error = job.error || (root?.status === 'failed' ? root.error : null);
+    const task = currentTaskRecord(snapshot);
+    const error = job.error || (effectiveTaskStatus(task) === 'failed' ? task.error : null);
     if (job.status === 'error' || error) {
       card.appendChild(makeNode('p', 'job-error', jobErrorText(error)));
     }
@@ -2838,7 +3003,7 @@
 
   async function submitMessage(event) {
     event.preventDefault();
-    if (!state.snapshot || !canCompose() || state.sendBusy) return;
+    if (!state.snapshot || !canCompose() || state.sendBusy || state.nextTaskBusy) return;
     const raw = els.messageInput.value;
     if (!raw.trim()) {
       els.messageInput.focus();
@@ -2888,6 +3053,63 @@
       state.sendBusy = false;
       updateComposerAvailability();
       if (currentDraftKey() === key) els.messageInput.focus();
+    }
+  }
+
+  async function submitNextTask() {
+    const snapshot = state.snapshot;
+    if (!snapshot || !canStartNextTask(snapshot) || !canCompose() ||
+        state.sendBusy || state.nextTaskBusy) return;
+    const input = els.messageInput;
+    const raw = input ? input.value : '';
+    if (!raw.trim()) {
+      input?.focus();
+      return;
+    }
+    const sessionId = state.sessionId;
+    const sessionEpoch = state.sessionEpoch;
+    const channel = state.channel;
+    const key = currentDraftKey();
+    const expectedTaskId = currentTaskId(snapshot);
+    state.drafts.set(key, raw);
+    state.nextTaskBusy = true;
+    updateComposerAvailability();
+    try {
+      const response = await queueWrite(() => request(
+        `/sessions/${encodeURIComponent(sessionId)}/next-task`,
+        { method: 'POST', body: { text: raw, expected_task_id: expectedTaskId } }
+      ));
+      if (currentDraftKey() === key && input && input.value === raw) {
+        state.drafts.delete(key);
+        input.value = '';
+        state.draftKeyRendered = key;
+      }
+      const stillSameSession = state.sessionId === sessionId && state.sessionEpoch === sessionEpoch;
+      if (stillSameSession) {
+        if (state.channel === channel) {
+          applySnapshot(response, { source: 'next-task', forceBottom: true });
+        } else {
+          schedulePoll(0);
+        }
+      }
+      announce(`Next task started; Task ${expectedTaskId} remains delivered.`);
+      loadSessions({ silent: true });
+      if (stillSameSession && shouldAutoRun(response)) {
+        const started = await runSession(sessionId, { auto: true, source: 'next-task' });
+        if (!started) state.continueVisible = true;
+      }
+    } catch (error) {
+      if (currentDraftKey() === key) {
+        state.drafts.set(key, input ? input.value : raw);
+        if (input && !input.value.trim()) input.value = raw;
+      }
+      showError(friendlyError(error));
+      announce('The next task did not start. Your text is still in the composer.');
+      if (currentDraftKey() === key) input?.focus();
+    } finally {
+      state.nextTaskBusy = false;
+      updateComposerAvailability();
+      if (currentDraftKey() === key) input?.focus();
     }
   }
 
@@ -3637,6 +3859,10 @@
       if (!els.sendBtn.disabled) els.composerForm.requestSubmit();
     });
     els.sendBtn?.addEventListener('click', () => clearErrorOnAction());
+    els.nextTaskBtn?.addEventListener('click', () => {
+      clearErrorOnAction();
+      submitNextTask();
+    });
     els.stopBtn?.addEventListener('click', stopSession);
     els.continueBtn?.addEventListener('click', async () => {
       if (!state.snapshot || !canRunExplicitly() || state.runBusy) return;

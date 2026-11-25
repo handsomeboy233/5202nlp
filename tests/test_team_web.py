@@ -1633,3 +1633,377 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(server_facto
     after = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]
     assert after["summary"]["budget"]["requests_used"] == 2
     assert len(factory.calls) == 2
+
+
+def _write_state(client, session_id, state):
+    path = client.sessions_root / session_id / "session.json"
+    path.write_text(
+        json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True) + "\n",
+        encoding="utf-8",
+    )
+
+
+def _delivery_calls(name, summary):
+    return assistant(
+        calls=[
+            call(f"write-{name}", "write_text", path=f"{name}.md", content=f"{name} artifact\n"),
+            call(
+                f"publish-{name}",
+                "publish_artifact",
+                path=f"{name}.md",
+                recipients=["qa"],
+            ),
+            call(f"finish-{name}", "finish_task", summary=summary),
+        ]
+    )
+
+
+def test_next_task_pairs_tasks_preserves_history_and_private_boundaries(server_factory):
+    scripts = {
+        "lead": [
+            _delivery_calls("first", "PUBLIC-FIRST-DELIVERY"),
+            _delivery_calls("second", "PUBLIC-SECOND-DELIVERY"),
+            _delivery_calls("second-revised", "PUBLIC-SECOND-REVISION"),
+        ],
+        "dev": [_delivery_calls("private-first-revision", "PRIVATE-FIRST-DELIVERY")],
+    }
+    client, factory = server_factory(scripts=scripts)
+    created = create_session(client)
+    session_id = created["id"]
+    route = f"/api/sessions/{session_id}"
+    assert created["current_task_id"] == "1"
+    assert created["can_start_next_task"] is False
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    first = client.wait_job(session_id)
+    assert first["job"]["status"] == "done"
+    assert first["current_task_id"] == "1"
+    assert first["can_start_next_task"] is True
+    assert first["summary"]["tasks"]["1"]["delivered"] is True
+    assert first["summary"]["tasks"]["2"]["status"] == "pending"
+    assert client.request("GET", "/api/sessions")[2]["sessions"][0]["status"] == "delivered"
+
+    status, _, private = client.request(
+        "POST",
+        route + "/message",
+        {"recipient": "dev", "text": "PRIVATE-FIRST-INSTRUCTION revise the note."},
+    )
+    assert status == 200
+    assert private["current_task_id"] == "1"
+    assert private["summary"]["tasks"]["1"]["delivered"] is False
+    revision_events = [
+        event for event in _state(client, session_id)["event_log"] if event["type"] == "session_revision"
+    ]
+    assert [(event["task_id"], event["private"]) for event in revision_events] == [("1", True)]
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"] is True
+    prior = client.request("GET", route + "?channel=group")[2]
+    assert prior["current_task_id"] == "1"
+    assert prior["can_start_next_task"] is True
+    assert prior["summary"]["tasks"]["1"]["summary"] is None
+    assert "PRIVATE-FIRST" not in json.dumps(prior, ensure_ascii=False)
+
+    before_t2 = _state(client, session_id)
+    before_t2_artifacts = {key: value for key, value in before_t2["artifacts"].items()}
+    legacy_state = _state(client, session_id)
+    legacy_state["active_task_id"] = None
+    _write_state(client, session_id, legacy_state)
+    read_before = (client.sessions_root / session_id / "session.json").read_bytes()
+    read_snapshot = client.request("GET", route + "?channel=group")[2]
+    assert read_snapshot["current_task_id"] == "1"
+    assert read_snapshot["can_start_next_task"] is True
+    assert (client.sessions_root / session_id / "session.json").read_bytes() == read_before
+
+    second_task = (
+        "\nWrite a separate synthetic second note.\n\n"
+        "```text\nliteral fenced line\n```\n"
+        "Final line.  \n"
+    )
+    status, _, queued = client.request(
+        "POST",
+        route + "/next-task",
+        {"text": second_task, "expected_task_id": "1"},
+    )
+    assert status == 200, queued
+    assert queued["channel"] == "group"
+    assert queued["current_task_id"] == "2"
+    assert queued["can_start_next_task"] is False
+    assert queued["summary"]["tasks"]["1"]["delivered"] is True
+    assert queued["summary"]["tasks"]["2"]["status"] == "running"
+    assert queued["summary"]["queue_length"] == 1
+    started = _state(client, session_id)
+    assert started["scenario"]["tasks"][1]["text"] == second_task
+    assert "占位任务" not in started["scenario"]["tasks"][1]["title"]
+    assert started["tasks"]["1"] == before_t2["tasks"]["1"]
+    assert started["acceptance"]["1"] == before_t2["acceptance"]["1"]
+    assert started["event_log"][: len(before_t2["event_log"])] == before_t2["event_log"]
+    for artifact_id, entry in before_t2_artifacts.items():
+        assert started["artifacts"][artifact_id] == entry
+    task_starts = [event for event in started["event_log"] if event["type"] == "task_started"]
+    assert [(event["task_id"], event["content"]) for event in task_starts] == [
+        ("1", "Build a small local planning note."),
+        ("2", second_task),
+    ]
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    delivered = client.wait_job(session_id)
+    assert delivered["summary"]["tasks"]["2"]["delivered"] is True
+    assert delivered["current_task_id"] == "2"
+    assert delivered["can_start_next_task"] is False
+
+    baseline = _state(client, session_id)
+    session_before = (client.sessions_root / session_id / "session.json").read_bytes()
+    meta_before = (client.sessions_root / session_id / "meta.json").read_bytes()
+    for stale in ("1", "2"):
+        status, _, rejected = client.request(
+            "POST",
+            route + "/next-task",
+            {"text": "Duplicate/stale submission.", "expected_task_id": stale},
+        )
+        assert status == 409, rejected
+        assert (client.sessions_root / session_id / "session.json").read_bytes() == session_before
+        assert (client.sessions_root / session_id / "meta.json").read_bytes() == meta_before
+    assert _state(client, session_id) == baseline
+
+    cleared = _state(client, session_id)
+    cleared["active_task_id"] = None
+    _write_state(client, session_id, cleared)
+    read_before = (client.sessions_root / session_id / "session.json").read_bytes()
+    read_snapshot = client.request("GET", route + "?channel=group")[2]
+    assert read_snapshot["current_task_id"] == "2"
+    assert read_snapshot["can_start_next_task"] is False
+    assert (client.sessions_root / session_id / "session.json").read_bytes() == read_before
+
+    status, _, reopened = client.request(
+        "POST",
+        route + "/message",
+        {"recipient": "group", "text": "Revise only the second note."},
+    )
+    assert status == 200, reopened
+    assert reopened["current_task_id"] == "2"
+    assert reopened["summary"]["tasks"]["1"]["delivered"] is True
+    assert reopened["summary"]["tasks"]["2"]["delivered"] is False
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    revised = client.wait_job(session_id)
+    assert revised["summary"]["tasks"]["2"]["summary"] == "PUBLIC-SECOND-REVISION"
+    assert revised["summary"]["tasks"]["2"]["verdict"] == "unreviewed"
+    assert revised["current_task_id"] == "2"
+    assert revised["can_start_next_task"] is False
+
+    final = _state(client, session_id)
+    assert final["tasks"]["1"] == before_t2["tasks"]["1"]
+    assert final["acceptance"]["1"] == before_t2["acceptance"]["1"]
+    assert final["event_log"][: len(before_t2["event_log"])] == before_t2["event_log"]
+    for artifact_id, entry in before_t2_artifacts.items():
+        assert final["artifacts"][artifact_id] == entry
+    revisions = [
+        (event["task_id"], event["private"])
+        for event in final["event_log"]
+        if event["type"] == "session_revision"
+    ]
+    assert revisions == [("1", True), ("2", False)]
+    finishes = [
+        (event["task_id"], event["content"])
+        for event in final["event_log"]
+        if event["type"] == "finish_task"
+    ]
+    assert finishes == [
+        ("1", "PUBLIC-FIRST-DELIVERY"),
+        ("1", "PRIVATE-FIRST-DELIVERY"),
+        ("2", "PUBLIC-SECOND-DELIVERY"),
+        ("2", "PUBLIC-SECOND-REVISION"),
+    ]
+    archives = sorted((client.sessions_root / session_id / "archive").iterdir())
+    assert len(archives) == 2
+    archived = [json.loads(path.read_text()) for path in archives]
+    assert archived[0]["tasks"]["1"]["summary"] == "PUBLIC-FIRST-DELIVERY"
+    assert archived[1]["tasks"]["2"]["summary"] == "PUBLIC-SECOND-DELIVERY"
+    assert factory.calls == ["lead", "dev", "lead", "lead"]
+    assert client.request("GET", "/api/sessions")[2]["sessions"][0]["status"] == "delivered"
+
+    session_before_reload = (client.sessions_root / session_id / "session.json").read_bytes()
+    meta_before_reload = (client.sessions_root / session_id / "meta.json").read_bytes()
+    reloaded, _ = server_factory(allow_live=False, sessions_root=client.sessions_root)
+    restored = reloaded.request("GET", f"/api/sessions/{session_id}?channel=group")[2]
+    assert restored["current_task_id"] == "2"
+    assert restored["can_start_next_task"] is False
+    assert restored["summary"]["tasks"]["1"]["delivered"] is True
+    assert restored["summary"]["tasks"]["2"]["delivered"] is True
+    listing = reloaded.request("GET", "/api/sessions")[2]
+    assert listing["sessions"][0]["status"] == "delivered"
+    assert (client.sessions_root / session_id / "session.json").read_bytes() == session_before_reload
+    assert (client.sessions_root / session_id / "meta.json").read_bytes() == meta_before_reload
+
+
+def test_next_task_rejects_stale_pending_queue_active_busy_and_budget_without_writes(
+    server_factory,
+):
+    scripts = {"lead": [_delivery_calls("first", "PUBLIC-FIRST-DELIVERY")]}
+    client, _ = server_factory(scripts=scripts)
+    session_id = create_session(client)["id"]
+    route = f"/api/sessions/{session_id}"
+    session_path = client.sessions_root / session_id / "session.json"
+    meta_path = client.sessions_root / session_id / "meta.json"
+
+    before = session_path.read_bytes()
+    status, _, rejected = client.request(
+        "POST", route + "/next-task", {"text": "Too early.", "expected_task_id": "1"}
+    )
+    assert status == 409
+    assert rejected["error"]["code"] == "task_not_delivered"
+    assert session_path.read_bytes() == before
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    client.wait_job(session_id)
+    baseline = _state(client, session_id)
+
+    def expect_rejected(state, expected="1", status_code=409):
+        _write_state(client, session_id, state)
+        session_before = session_path.read_bytes()
+        meta_before = meta_path.read_bytes()
+        response_status, _, payload = client.request(
+            "POST",
+            route + "/next-task",
+            {"text": "Must not start.", "expected_task_id": expected},
+        )
+        assert response_status == status_code, payload
+        assert session_path.read_bytes() == session_before
+        assert meta_path.read_bytes() == meta_before
+        return payload
+
+    stale = expect_rejected(baseline, expected="2")
+    assert stale["error"]["code"] == "stale_task"
+
+    missing = expect_rejected(baseline, expected="", status_code=400)
+    assert missing["error"]["code"] == "invalid_expected_task_id"
+
+    queued = json.loads(json.dumps(baseline))
+    queued["queue"].append(
+        {
+            "recipient": "lead",
+            "sender": "human",
+            "task": "Pending work.",
+            "task_id": "1",
+            "kind": "task",
+            "depth": 0,
+            "chain": ["lead"],
+            "parent": "human",
+            "created_at": "2026-01-01T00:00:00+00:00",
+            "source_event": "event-pending",
+        }
+    )
+    assert expect_rejected(queued)["error"]["code"] == "task_busy"
+
+    active = json.loads(json.dumps(baseline))
+    active["active_item"] = json.loads(json.dumps(queued["queue"][0]))
+    assert expect_rejected(active)["error"]["code"] == "task_busy"
+
+    pending = json.loads(json.dumps(baseline))
+    pending["pending_human"] = {
+        "request_id": "human-9999",
+        "agent_id": "lead",
+        "task_id": "1",
+        "kind": "question",
+        "question": "Clarify?",
+        "created_at": "2026-01-01T00:00:00+00:00",
+        "resume_action": {
+            "agent_id": "lead",
+            "task_id": "1",
+            "tool_call": {
+                "id": "ask-1",
+                "type": "function",
+                "function": {"name": "ask_human", "arguments": "{}"},
+            },
+            "remaining_calls": [],
+        },
+    }
+    assert expect_rejected(pending)["error"]["code"] == "waiting_human"
+
+    exhausted = json.loads(json.dumps(baseline))
+    exhausted["budget"]["exhausted"] = True
+    assert expect_rejected(exhausted)["error"]["code"] == "budget_exhausted"
+
+    used_up = json.loads(json.dumps(baseline))
+    used_up["budget"]["requests_used"] = used_up["budget"]["max_requests"]
+    assert expect_rejected(used_up)["error"]["code"] == "budget_exhausted"
+
+
+def test_next_task_busy_and_http_guards(server_factory):
+    factory = BlockingFactory(
+        {"lead": [assistant(calls=[call("f1", "finish_task", summary="Delivered.")])]}
+    )
+    client, _ = server_factory(factory=factory)
+    session_id = create_session(client)["id"]
+    route = f"/api/sessions/{session_id}"
+    session_path = client.sessions_root / session_id / "session.json"
+
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert factory.entered.wait(5)
+    before = session_path.read_bytes()
+    status, _, rejected = client.request(
+        "POST", route + "/next-task", {"text": "While busy.", "expected_task_id": "1"}
+    )
+    assert status == 409
+    assert rejected["error"]["code"] == "job_busy"
+    assert session_path.read_bytes() == before
+    factory.release.set()
+    client.wait_job(session_id)
+
+    status, _, rejected = client.raw(
+        "POST",
+        route + "/next-task",
+        b"{}",
+        {"Content-Type": "application/json", "Origin": "http://evil.example"},
+    )
+    assert status == 403
+    assert json.loads(rejected)["error"]["code"] == "invalid_origin"
+
+    status, _, rejected = client.raw(
+        "POST",
+        route + "/next-task",
+        b"{" + b'"text":"' + b"x" * (64 * 1024) + b'"}',
+        {"Content-Type": "application/json"},
+    )
+    assert status == 413
+    assert json.loads(rejected)["error"]["code"] == "payload_too_large"
+
+    status, _, rejected = client.raw(
+        "POST",
+        route + "/next-task",
+        b"not json",
+        {"Content-Type": "application/json"},
+    )
+    assert status == 400
+    assert json.loads(rejected)["error"]["code"] == "invalid_json"
+
+    status, _, invalid = client.request(
+        "POST", route + "/next-task", {"text": "   ", "expected_task_id": "1"}
+    )
+    assert status == 400
+    assert invalid["error"]["code"] == "invalid_task"
+
+
+def test_paired_course_prompts_match_evaluator_with_custom_session_title(server_factory, scenario_root):
+    from nlp_agents.evaluation import evaluate
+    from nlp_agents.scenario import load_scenario
+
+    profile = "scenario_1_software_engineering"
+    first, second = load_scenario(scenario_root, profile).tasks
+    scripts = {"lead": [assistant(calls=[call("one", "finish_task", summary="Done")]),
+                        assistant(calls=[call("two", "finish_task", summary="Done")])]}
+    client, _ = server_factory(scripts=scripts)
+    session = create_session(client, task=first.text, title="My display title")
+    session_id = session["id"]
+    route = f"/api/sessions/{session_id}"
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"]
+    status, _, snapshot = client.request("POST", route + "/next-task", {
+        "expected_task_id": "1", "text": second.text,
+    })
+    assert status == 200 and snapshot["title"] == "My display title"
+    assert client.request("POST", route + "/run", {"auto": True})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["2"]["delivered"]
+    report = evaluate(scenario_root, [client.sessions_root / session_id / "session.json"])
+    assert [(row["task_id"], row["status"]) for row in report["tasks"]
+            if row["scenario_id"] == profile] == [("1", "UNREVIEWED"), ("2", "UNREVIEWED")]

@@ -161,11 +161,15 @@
             </span>
             <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter for a new line <span class="ui-translation ui-translation-inline" lang="zh-CN">Enter 发送 · Shift+Enter 换行</span></span>
           </div>
+          <p class="next-task-hint" id="nextTaskHint" hidden></p>
           <div class="composer-box">
             <textarea id="messageInput" rows="1" maxlength="8000" placeholder="Write a message…" aria-label="Message"></textarea>
             <div class="composer-actions">
               <span class="composer-status" id="sendState"></span>
               <button class="btn subtle stop-btn" id="stopBtn" type="button" hidden>Stop <span class="ui-translation ui-translation-inline" lang="zh-CN">停止</span></button>
+              <button class="btn secondary small next-task-btn" id="nextTaskBtn" type="button" data-action="next-task" hidden aria-describedby="nextTaskHint">
+                <span class="next-task-label">Next task · 下一题</span>
+              </button>
               <button class="send-btn" id="sendBtn" type="submit">
                 <span class="send-icon" aria-hidden="true">
                   <svg viewBox="0 0 24 24" width="17" height="17" fill="none"><path d="M4.5 11.2 19 5l-4.2 14.4-3.3-5.8-7-2.4Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/><path d="m11.5 13.6 3.7-3.7" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>

@@ -342,6 +342,15 @@
   .composer-channel, .composer-hint, .composer-status { color: var(--muted); font-size: .74rem; }
   .composer-channel { display: inline-flex; align-items: center; gap: .3rem; font-weight: 680; }
   .composer-channel.is-private { color: var(--accent); }
+  .next-task-hint {
+    padding: .12rem .75rem .38rem;
+    color: var(--muted);
+    font-size: .74rem;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  .next-task-btn { border-color: #b9d0c1; background: var(--tint); color: var(--accent); }
+  .next-task-btn:not(:disabled):hover { background: #d6e8dd; border-color: #a9c4b3; }
   .composer-box { padding: .25rem .48rem .45rem .68rem; align-items: flex-end; }
   #messageInput {
     flex: 1;
@@ -399,6 +408,25 @@
   .meta-row { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: .4rem; font-size: .8rem; }
   .meta-row dt, .budget-label, .role-meta, .file-meta-row, .job-note, .budget-help, .profile-description, .inspector-note, .inspector-empty, .files-empty { color: var(--muted); }
   .meta-row dd, .inspector-note, .job-note, .budget-help, .job-error, .file-meta-row { overflow-wrap: anywhere; }
+  .task-status-block { margin-block-start: .68rem; }
+  .task-status-head, .task-status-row { display: flex; align-items: center; gap: .4rem; min-inline-size: 0; }
+  .task-status-head { justify-content: space-between; margin-block-end: .34rem; }
+  .task-status-title { font-size: .81rem; font-weight: 720; }
+  .task-status-count, .task-status-note { color: var(--muted); font-size: .74rem; }
+  .task-status-list { display: grid; gap: .22rem; }
+  .task-status-row {
+    padding: .32rem .4rem;
+    border: 1px solid transparent;
+    border-radius: .35rem;
+    font-size: .78rem;
+    flex-wrap: wrap;
+  }
+  .task-status-row.is-current { border-color: #c5d8cc; background: var(--tint); }
+  .task-status-name { font-weight: 700; }
+  .task-status-value { color: var(--state-ink, var(--muted)); font-weight: 680; }
+  .task-status-current, .task-status-previous { margin-inline-start: auto; color: var(--accent); font-size: .73rem; font-weight: 680; }
+  .task-status-previous { color: var(--muted); }
+  .task-status-note { margin-block-start: .36rem; line-height: 1.45; overflow-wrap: anywhere; }
   .budget-block, .budget-increase, .inspector-note, .job-note, .job-error, .inspector-card .profile-description { margin-block-start: .54rem; }
   .budget-label, .budget-count, .job-steps, .budget-help, .job-note, .inspector-note, .inspector-card .profile-description, .files-empty, .inspector-empty { font-size: .79rem; }
   .job-note.is-warning, .budget-notice { color: var(--warn); }

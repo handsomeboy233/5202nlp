@@ -673,8 +673,47 @@ class ChatApplication:
         record.lock.release()
 
     # ------------------------------------------------------------------
+    # Current-task projection
+    # ------------------------------------------------------------------
+    @staticmethod
+    def _current_task_id(state: dict) -> str:
+        # The scheduler can clear the active id after finishing a turn.
+        for spec in reversed(state["scenario"]["tasks"]):
+            task_id = spec["task_id"]
+            task = state["tasks"][task_id]
+            if task.get("started_at") or task["delivered"] or task["status"] != "pending":
+                return task_id
+        return state["scenario"]["tasks"][0]["task_id"]
+
+    @staticmethod
+    def _next_task_conflict(state: dict, current_id: str) -> tuple[str, str] | None:
+        task = state["tasks"][current_id]
+        if task["status"] != "delivered" or not task["delivered"]:
+            return "task_not_delivered", "当前任务尚未交付"
+        if state["pending_human"] is not None:
+            return "waiting_human", "请先审阅并回复待处理请求"
+        if state["active_item"] is not None or state["queue"]:
+            return "task_busy", "当前任务仍有进行中的工作"
+        budget = state["budget"]
+        if (budget["exhausted"] or budget["requests_used"] >= budget["max_requests"]
+                or budget["steps_used"] >= budget["max_steps"]):
+            return "budget_exhausted", "会话预算已用尽"
+        second = state["tasks"].get("2")
+        if current_id != "1" or not second or second["status"] != "pending" or second.get("started_at"):
+            return "task_delivered", "没有可开始的下一题"
+        return None
+
+    # ------------------------------------------------------------------
     # Session creation and listing
     # ------------------------------------------------------------------
+    @staticmethod
+    def _task_title(scenario: Scenario, task_id: str, text: str, fallback: str) -> str:
+        # Exact course prompts retain their source identity for the evaluator.
+        for task in scenario.tasks:
+            if task.task_id == task_id and task.text == text:
+                return task.title
+        return fallback
+
     def _custom_scenario_text(
         self, scenario: Scenario, task: str, task_title: str
     ) -> dict[str, str]:
@@ -814,7 +853,9 @@ class ChatApplication:
                     git_remote_url=self.git_remote_url if enable_git else None,
                     git_branch=git_branch,
                 )
-                runtime.state["scenario"]["tasks"][0]["text"] = raw_task
+                task_title = self._task_title(scenario, "1", raw_task, title)
+                runtime.state["scenario"]["tasks"][0].update(text=raw_task, title=task_title)
+                runtime.state["tasks"]["1"]["title"] = task_title
                 runtime.start_task("1")
                 if memory_source is not None:
                     source_runtime = self._load_runtime(memory_source, with_factory=False)
@@ -858,7 +899,8 @@ class ChatApplication:
                 runtime = self._load_runtime(record, with_factory=False)
                 state = runtime.state
                 summary = runtime.summary()
-                task = state["tasks"].get("1") or {}
+                current_task_id = self._current_task_id(state)
+                task = state["tasks"].get(current_task_id) or {}
                 status = str(task.get("status", "pending"))
                 if self._busy(record):
                     status = "running"
@@ -1114,6 +1156,11 @@ class ChatApplication:
                 if event["event_id"] in visible_ids
                 or (turn == "group" and event["type"] in collaboration)
             ]
+        current_task_id = self._current_task_id(state)
+        can_start_next_task = (
+            job.get("status") != "running"
+            and self._next_task_conflict(state, current_task_id) is None
+        )
         payload = {
             "id": record.id,
             "title": str(record.meta.get("title", "新会话")),
@@ -1121,6 +1168,8 @@ class ChatApplication:
             "provider": str(record.meta["provider"]),
             "model": self._provider_model(str(record.meta["provider"])),
             "summary": summary,
+            "current_task_id": current_task_id,
+            "can_start_next_task": can_start_next_task,
             "execution_policy": {
                 "require_execution_approval": approval_required,
                 "sandbox_read_only": not approval_required,
@@ -1170,7 +1219,7 @@ class ChatApplication:
         state = runtime.state
         if state.get("active_item") is not None or state.get("queue"):
             return
-        task_id = state.get("active_task_id") or "1"
+        task_id = self._current_task_id(state)
         item = {
             "recipient": target,
             "sender": "human",
@@ -1234,9 +1283,10 @@ class ChatApplication:
                 or budget["steps_used"] >= budget["max_steps"]
             ):
                 raise APIError(409, "budget_exhausted", "会话预算已用尽，不能继续发送")
-            task = state["tasks"].get("1")
+            task_id = self._current_task_id(state)
+            task = state["tasks"].get(task_id)
             if not isinstance(task, dict):
-                raise APIError(500, "invalid_state", "会话缺少任务 1")
+                raise APIError(500, "invalid_state", "会话缺少当前任务")
             previous_delivered = bool(task.get("delivered")) or task.get("status") == "delivered"
             archive_name = None
             if previous_delivered:
@@ -1247,13 +1297,13 @@ class ChatApplication:
                 task["summary"] = None
                 task["finished_at"] = None
                 task["error"] = None
-                state["acceptance"]["1"] = {
+                state["acceptance"][task_id] = {
                     "verdict": "unreviewed",
                     "evidence": None,
                     "reason": None,
                     "reviewed_at": None,
                 }
-                state["active_task_id"] = "1"
+                state["active_task_id"] = task_id
                 revision = int(record.meta["revisions"])
                 recipients = role_ids if channel == "group" else [channel]
                 runtime._event(
@@ -1261,7 +1311,7 @@ class ChatApplication:
                     sender="human",
                     recipients=recipients,
                     status="reopened",
-                    task_id="1",
+                    task_id=task_id,
                     revision=revision,
                     previous_delivered=True,
                     archive=archive_name,
@@ -1282,6 +1332,57 @@ class ChatApplication:
             )
             self._write_meta(record)
             return self.snapshot(record, channel)
+        finally:
+            self._release(record)
+
+    def start_next_task(self, record: _SessionRecord, body: object) -> dict:
+        """Start the unstarted paired task only after the current one was delivered.
+
+        The supplied text is stored byte-for-byte (including Markdown fences and
+        surrounding whitespace); only the display title is normalized.  A stale
+        expected id or a repeated request is rejected before any state or meta
+        write, and the session lock makes the check/start sequence atomic.
+        """
+        if not isinstance(body, dict):
+            raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
+        raw_text = body.get("text")
+        if not isinstance(raw_text, str) or not raw_text.strip():
+            raise APIError(400, "invalid_task", "任务不能为空")
+        if len(raw_text) > MAX_TASK_CHARS:
+            raise APIError(400, "invalid_task", "任务内容过长")
+        expected_task_id = body.get("expected_task_id")
+        if not isinstance(expected_task_id, str) or not expected_task_id.strip():
+            raise APIError(400, "invalid_expected_task_id", "缺少当前任务 id")
+        expected_task_id = expected_task_id.strip()
+        if not record.lock.acquire(blocking=False):
+            raise APIError(409, "job_busy", "会话正在写入，请稍后重试")
+        try:
+            if self._busy(record):
+                raise APIError(409, "job_busy", "会话正在执行任务，请等待当前批次结束")
+            runtime = self._load_runtime(record, with_factory=False)
+            state = runtime.state
+            current_task_id = self._current_task_id(state)
+            if expected_task_id != current_task_id:
+                raise APIError(
+                    409,
+                    "stale_task",
+                    "当前任务已变化，请刷新后重试",
+                )
+            conflict = self._next_task_conflict(state, current_task_id)
+            if conflict is not None:
+                raise APIError(409, *conflict)
+            next_task_id = "2"
+            next_task = state["tasks"][next_task_id]
+            scenario_task = next(s for s in state["scenario"]["tasks"] if s["task_id"] == next_task_id)
+            title = self._task_title(
+                self.scenarios[record.meta["profile"]], next_task_id, raw_text,
+                _one_line(raw_text, MAX_TITLE_CHARS),
+            )
+            scenario_task["text"] = raw_text
+            scenario_task["title"] = title
+            next_task["title"] = title
+            runtime.start_task(next_task_id)
+            return self.snapshot(record, "group")
         finally:
             self._release(record)
 
@@ -1359,16 +1460,6 @@ class ChatApplication:
         """Resume only the original saved work item, not an inferred root task."""
         return self._valid_retry_item(state, task.get("retry_item"), task_id)
 
-    def _budget_task_id(self, state: dict) -> str:
-        active_task_id = state.get("active_task_id")
-        if isinstance(active_task_id, str) and active_task_id in state["tasks"]:
-            return active_task_id
-        for task_id in ("1", "2"):
-            task = state["tasks"].get(task_id)
-            if isinstance(task, dict) and task.get("status") == "budget_exhausted":
-                return task_id
-        return "1"
-
     def raise_budget(self, record: _SessionRecord, body: object) -> dict:
         """Explicitly raise one session budget while preserving cumulative usage."""
         if not isinstance(body, dict):
@@ -1418,7 +1509,7 @@ class ChatApplication:
             budget["exhausted"] = False
             budget["exhausted_reason"] = None
 
-            task_id = self._budget_task_id(state)
+            task_id = self._current_task_id(state)
             task = state["tasks"].get(task_id)
             if not isinstance(task, dict):
                 task = None
@@ -1568,7 +1659,11 @@ class ChatApplication:
         if not isinstance(tasks, dict):
             return None
         candidates: list[str] = []
-        for value in (preferred, state.get("active_task_id")):
+        for value in (
+            preferred,
+            state.get("active_task_id"),
+            ChatApplication._current_task_id(state),
+        ):
             if isinstance(value, str) and value in tasks and value not in candidates:
                 candidates.append(value)
         for value in tasks:
@@ -2241,7 +2336,8 @@ class _ChatHandler(BaseHTTPRequestHandler):
                 self._json(200, self.server.app.create_session(body))
                 return
             match = re.fullmatch(
-                r"/api/sessions/([0-9a-f]{32})/(message|run|reply|stop|budget)", path
+                r"/api/sessions/([0-9a-f]{32})/(message|run|reply|stop|budget|next-task)",
+                path,
             )
             if match is None:
                 self._error(404, "not_found", "接口不存在")
@@ -2250,6 +2346,9 @@ class _ChatHandler(BaseHTTPRequestHandler):
             action = match.group(2)
             if action == "message":
                 self._json(200, self.server.app.send_message(record, body))
+                return
+            if action == "next-task":
+                self._json(200, self.server.app.start_next_task(record, body))
                 return
             if action == "run":
                 self._json(200, self.server.app.start_run(record, body))
