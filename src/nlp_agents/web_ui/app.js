@@ -2407,9 +2407,11 @@
 
   function renderTaskStatusBlock(snapshot) {
     const tasks = taskTable(snapshot);
-    const taskIds = Object.keys(tasks);
-    if (!taskIds.length) return null;
     const currentId = currentTaskId(snapshot);
+    const taskIds = Object.keys(tasks).filter((id) =>
+      id === currentId || tasks[id]?.started_at || effectiveTaskStatus(tasks[id]) !== 'pending'
+    );
+    if (!taskIds.length) return null;
     taskIds.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
     const block = makeNode('div', 'task-status-block');
     block.dataset.currentTaskId = currentId;
@@ -2439,6 +2441,19 @@
         row.appendChild(makeNode('span', 'task-status-current', 'Current · 当前'));
       } else if (status === 'delivered') {
         row.appendChild(makeNode('span', 'task-status-previous', 'Previous · 上一题'));
+      }
+      const measured = [];
+      if (status !== 'pending' && Number.isInteger(task.requests_used)) {
+        measured.push(`${task.requests_used} requests / 次调用`);
+      }
+      const elapsed = Date.parse(task.finished_at) - Date.parse(task.started_at);
+      if (Number.isFinite(elapsed) && elapsed >= 0) {
+        measured.push(`${Math.round(elapsed / 1000)} s / 秒`);
+      }
+      if (measured.length) {
+        const metrics = measured.join(' · ');
+        row.appendChild(makeNode('span', 'task-status-metrics', metrics));
+        row.setAttribute('aria-label', [...parts, metrics].join(', '));
       }
       list.appendChild(row);
     }

@@ -834,6 +834,25 @@ def _validate_state(state: object) -> dict:
             raise TeamError("Task delivered flag must be boolean", "invalid_state")
         if task.get("human_acceptance") not in {"unverified", "pending"}:
             raise TeamError("Invalid human acceptance state", "invalid_state")
+        if "requests_used" not in task:
+            # Old sessions predate per-task attribution. Only a pristine pending
+            # slot may safely begin at zero; an already-started task's historical
+            # count is unknown and stays null rather than being inferred.
+            pristine = (
+                task.get("status") == "pending"
+                and not task.get("delivered")
+                and task.get("started_at") is None
+                and task.get("finished_at") is None
+                and task.get("error") is None
+            )
+            task["requests_used"] = 0 if pristine else None
+        requests_used = task.get("requests_used")
+        if requests_used is not None and (
+            not isinstance(requests_used, int)
+            or isinstance(requests_used, bool)
+            or requests_used < 0
+        ):
+            raise TeamError(f"Task request usage for {task_id} is invalid", "invalid_state")
 
     acceptance = state["acceptance"]
     if not isinstance(acceptance, dict) or set(acceptance) - set(task_ids):
@@ -1348,6 +1367,7 @@ class TeamRuntime:
                     "summary": None,
                     "started_at": None,
                     "finished_at": None,
+                    "requests_used": 0,
                     "error": None,
                 }
                 for task in scenario.tasks
@@ -2169,6 +2189,13 @@ class TeamRuntime:
             recipients.add(recipient)
             candidates.append(item)
         return candidates if len(candidates) >= 2 else []
+
+    def _reserve_model_requests(self, task_id: str, count: int = 1) -> None:
+        self.state["budget"]["requests_used"] += count
+        task = self.state["tasks"][task_id]
+        # Legacy tasks with unknown attribution stay unknown across retries.
+        if task.get("requests_used") is not None:
+            task["requests_used"] += count
 
     def _account_step(self) -> None:
         if not self._step_accounted and self._step_started is not None:
@@ -3675,7 +3702,7 @@ class TeamRuntime:
         self._step_started = time.perf_counter()
         self._step_accounted = False
         provider: object | None = None
-        budget["requests_used"] += 1
+        self._reserve_model_requests(task_id)
         try:
             provider = self._provider_for(agent_id)
             invocation = self._prepare_invocation(item, isolated=False, provider=provider)
@@ -3720,7 +3747,7 @@ class TeamRuntime:
 
         # Reserve every attempted call before any inference starts.  A crash or
         # partial failure therefore cannot make the global budget under-count.
-        budget["requests_used"] += len(candidates)
+        self._reserve_model_requests(candidates[0]["task_id"], len(candidates))
         budget["steps_used"] += len(candidates)
         self._step_started = time.perf_counter()
         self._step_accounted = False
@@ -4041,6 +4068,9 @@ class TeamRuntime:
                     "human_acceptance": task["human_acceptance"],
                     "verdict": self.state["acceptance"][task_id]["verdict"],
                     "summary": task["summary"],
+                    "started_at": task.get("started_at"),
+                    "finished_at": task.get("finished_at"),
+                    "requests_used": task.get("requests_used"),
                     "error": task["error"],
                 }
                 for task_id, task in self.state["tasks"].items()

@@ -416,6 +416,7 @@ def _task_metric(
         "active_time": "unavailable",
         "human_wait_seconds": None,
         "human_wait_ongoing_seconds": None,
+        "requests_used": None,
         "evidence": None,
         "failure": None,
     }
@@ -425,6 +426,7 @@ def _task_metric(
     task = state["tasks"].get(task_id)
     if task is None:
         return base
+    base["requests_used"] = task.get("requests_used")
     acceptance = state["acceptance"].get(task_id, {})
     verdict = acceptance.get("verdict", "unreviewed")
     status = _task_status(task, verdict)
@@ -833,10 +835,10 @@ def render_markdown(report: dict) -> str:
             "## Task results",
             "",
             (
-                "| Scenario | Task | Status | Delivered | Verdict | Wall (s) | "
+                "| Scenario | Task | Status | Delivered | Verdict | Requests | Wall (s) | "
                 "Human wait (s) | Source fingerprint |"
             ),
-            "| --- | --- | --- | --- | --- | --- | --- | --- |",
+            "| --- | --- | --- | --- | --- | --- | --- | --- | --- |",
         ]
     )
     for task in report["tasks"]:
@@ -853,7 +855,8 @@ def render_markdown(report: dict) -> str:
         lines.append(
             f"| {_md(task['scenario_id'])} | {_md(task['task_id'])} | "
             f"**{task['status']}** | {task['delivered']} | {_md(task['verdict'])} | "
-            f"{wall} | {wait} | `{task['source_fingerprint']}` |"
+            f"{_task_requests_text(task.get('requests_used'))} | {wall} | {wait} | "
+            f"`{task['source_fingerprint']}` |"
         )
 
     lines.extend(["", "## Scenario details", ""])
@@ -919,6 +922,7 @@ def render_markdown(report: dict) -> str:
                 f"delivered={task['delivered']}; verdict={_md(task['verdict'])}; "
                 f"started={_md(task['started_at'] or 'unavailable')}; "
                 f"terminal={_md(task['terminal_at'] or 'unavailable')}; "
+                f"requests={_task_requests_text(task.get('requests_used'))}; "
                 f"wall={wall_text} s"
             )
             if task["ongoing"]:
@@ -975,6 +979,11 @@ def render_markdown(report: dict) -> str:
                 "human-verified success, acceptance, or a quality score."
             ),
             "- Missing sessions or never-started tasks are NOT_RUN, not failures.",
+            (
+                "- Per-task requests count measured model-call attempts for that root task. "
+                "Unavailable means a legacy task's historical attribution is unknown; "
+                "0 means no model call was measured."
+            ),
             "- Per-task active time is unavailable because only a session-level timer exists.",
             "- Human wait uses actual request/reply event timestamps; ongoing waits are separate.",
             "- Artifact paths are relative workspace paths; only hashes/existence are reported.",
@@ -990,6 +999,12 @@ def _usage(value: object) -> str:
     if value is None:
         return "unknown"
     return str(value)
+
+
+def _task_requests_text(value: object) -> str:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return str(value)
+    return "unavailable"
 
 
 def main(argv: list[str] | None = None) -> int:

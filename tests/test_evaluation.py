@@ -759,3 +759,41 @@ def test_historical_verdictless_subtasks_stay_unavailable(tmp_path, scenario_roo
     text = evaluation.render_markdown(report)
     assert "Subtask acceptance rate: **unavailable**" in text
     assert "PRIVATE_ASSIGNMENT" not in text
+
+
+def test_task_rows_and_markdown_distinguish_measured_zero_from_unavailable(
+    tmp_path, scenario_root
+):
+    runtime = make_runtime(tmp_path, scenario_root, "scenario_1_software_engineering")
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "delivered"
+    session = tmp_path / "runs" / "session.json"
+
+    report = evaluation.evaluate(scenario_root, [session])
+    rows = {
+        item["task_id"]: item
+        for item in report["tasks"]
+        if item["scenario_id"] == "scenario_1_software_engineering"
+    }
+    assert rows["1"]["requests_used"] == 1
+    assert rows["2"]["requests_used"] == 0
+    text = evaluation.render_markdown(report)
+    assert "| Requests |" in text
+    assert "requests=1;" in text
+    assert "requests=0;" in text
+
+    state = json.loads(session.read_text(encoding="utf-8"))
+    del state["tasks"]["1"]["requests_used"]
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    legacy_report = evaluation.evaluate(scenario_root, [session])
+    legacy_rows = {
+        item["task_id"]: item
+        for item in legacy_report["tasks"]
+        if item["scenario_id"] == "scenario_1_software_engineering"
+    }
+    assert legacy_rows["1"]["requests_used"] is None
+    assert legacy_rows["2"]["requests_used"] == 0
+    legacy_text = evaluation.render_markdown(legacy_report)
+    assert "requests=unavailable;" in legacy_text
+    assert "requests=0;" in legacy_text

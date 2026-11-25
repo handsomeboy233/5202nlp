@@ -1711,3 +1711,130 @@ def test_execute_tool_observation_content_is_not_double_encoded(tmp_path, scenar
     }
     assert "role" not in payload
     assert "tool_call_id" not in payload
+
+
+def test_per_task_requests_measure_each_root_task_and_expose_task_timing(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("f1", "finish_task", summary="Task one delivered.")]),
+            assistant(calls=[call("f2", "finish_task", summary="Task two delivered.")]),
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+
+    assert runtime.state["tasks"]["1"]["requests_used"] == 0
+    assert runtime.state["tasks"]["2"]["requests_used"] == 0
+    initial = runtime.summary()["tasks"]["1"]
+    assert initial["requests_used"] == 0
+    assert initial["started_at"] is None
+    assert initial["finished_at"] is None
+
+    runtime.start_task("1")
+    started = runtime.summary()["tasks"]["1"]
+    assert started["started_at"] == runtime.state["tasks"]["1"]["started_at"]
+    assert started["finished_at"] is None
+    assert runtime.step()["status"] == "delivered"
+
+    first = runtime.summary()["tasks"]["1"]
+    assert first["requests_used"] == 1
+    assert first["started_at"] is not None
+    assert first["finished_at"] == runtime.state["tasks"]["1"]["finished_at"]
+    assert first["finished_at"] is not None
+    assert runtime.state["tasks"]["2"]["requests_used"] == 0
+
+    runtime.start_task("2")
+    assert runtime.step()["status"] == "delivered"
+    assert runtime.state["tasks"]["1"]["requests_used"] == 1
+    assert runtime.state["tasks"]["2"]["requests_used"] == 1
+    second = runtime.summary()["tasks"]["2"]
+    assert second["requests_used"] == 1
+    assert second["started_at"] is not None
+    assert second["finished_at"] is not None
+
+
+def test_failed_and_retried_provider_attempts_count_for_the_same_task(tmp_path, scenario_root):
+    runtime = TeamRuntime.create(
+        tmp_path / "runs" / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="scripted",
+        provider_factory=lambda agent_id, state, budget: FailingProvider(),
+        sandbox_factory=SandboxBook().factory,
+        max_requests=12,
+        max_steps=6,
+    )
+    runtime.start_task("1")
+
+    assert runtime.step()["status"] == "failed"
+    assert runtime.state["tasks"]["1"]["requests_used"] == 1
+    assert runtime.summary()["tasks"]["1"]["requests_used"] == 1
+
+    retried = runtime.retry_task("1", "Retry after a sanitized transport failure.")
+    assert retried["summary"]["tasks"]["1"]["requests_used"] == 1
+    assert runtime.state["tasks"]["1"]["requests_used"] == 1
+
+    assert runtime.step()["status"] == "failed"
+    assert runtime.state["tasks"]["1"]["requests_used"] == 2
+    assert runtime.summary()["tasks"]["1"]["requests_used"] == 2
+    assert runtime.state["tasks"]["2"]["requests_used"] == 0
+
+
+def test_parallel_wave_reserves_one_task_request_per_attempted_sibling(tmp_path, scenario_root):
+    scripts = {
+        "lead": [
+            assistant(
+                calls=[
+                    call("d1", "delegate_task", recipient="dev", task="Draft part one."),
+                    call("d2", "delegate_task", recipient="qa", task="Check part one."),
+                ]
+            )
+        ],
+        "dev": [assistant(calls=[call("fd", "finish_task", summary="Developer part done.")])],
+        "qa": [assistant(calls=[call("fq", "finish_task", summary="QA part done.")])],
+    }
+    factory = WaveProviderFactory(scripts)
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts, provider_factory=factory)
+    runtime.start_task("1")
+
+    assert [outcome["status"] for outcome in runtime.step_wave()] == ["continue"]
+    assert runtime.state["tasks"]["1"]["requests_used"] == 1
+
+    assert [outcome["status"] for outcome in runtime.step_wave(max_parallel=3)] == [
+        "subtask_completed",
+        "subtask_completed",
+    ]
+    assert runtime.state["budget"]["requests_used"] == 3
+    assert runtime.state["tasks"]["1"]["requests_used"] == 3
+    assert runtime.state["tasks"]["2"]["requests_used"] == 0
+
+
+def test_legacy_missing_task_requests_stay_unknown_but_pristine_slot_begins_at_zero(
+    tmp_path, scenario_root
+):
+    scripts = {
+        "lead": [
+            assistant(calls=[call("f1", "finish_task", summary="Task one delivered.")]),
+            assistant(calls=[call("f2", "finish_task", summary="Task two delivered.")]),
+        ]
+    }
+    runtime, _, _ = new_runtime(tmp_path, scenario_root, scripts)
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "delivered"
+    session = tmp_path / "runs" / "session.json"
+    state = json.loads(session.read_text(encoding="utf-8"))
+    del state["tasks"]["1"]["requests_used"]
+    del state["tasks"]["2"]["requests_used"]
+    session.write_text(json.dumps(state), encoding="utf-8")
+
+    resumed, _, _ = load_runtime(tmp_path, scenario_root, scripts)
+    assert resumed.state["tasks"]["1"]["requests_used"] is None
+    assert resumed.state["tasks"]["2"]["requests_used"] == 0
+    summary = resumed.summary()["tasks"]
+    assert summary["1"]["requests_used"] is None
+    assert summary["2"]["requests_used"] == 0
+
+    resumed.start_task("2")
+    assert resumed.step()["status"] == "delivered"
+    assert resumed.state["tasks"]["2"]["requests_used"] == 1
+    assert resumed.state["tasks"]["1"]["requests_used"] is None
+    assert resumed.summary()["tasks"]["1"]["requests_used"] is None

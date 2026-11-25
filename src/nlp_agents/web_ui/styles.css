@@ -421,6 +421,7 @@
     font-size: .78rem;
     flex-wrap: wrap;
   }
+  .task-status-metrics { flex-basis: 100%; color: var(--muted); font-size: .74rem; }
   .task-status-row.is-current { border-color: #c5d8cc; background: var(--tint); }
   .task-status-name { font-weight: 700; }
   .task-status-value { color: var(--state-ink, var(--muted)); font-weight: 680; }
