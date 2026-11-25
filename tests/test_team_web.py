@@ -957,9 +957,11 @@ def test_midtest_gallery_links_and_archived_deliverables(server_factory):
     client, factory = server_factory()
     status, _, home = client.raw("GET", "/")
     assert status == 200
+    assert b'<html lang="en">' in home
     assert b'href="/midtest"' in home
     status, _, gallery = client.raw("GET", "/midtest")
     assert status == 200
+    assert b'<html lang="en">' in gallery
     assert gallery.count(b'class="task-card"') == 6
     for name in team_web.MIDTEST_ARCHIVE_FILES:
         path = f"/midtest/artifacts/{name}"
@@ -968,6 +970,8 @@ def test_midtest_gallery_links_and_archived_deliverables(server_factory):
         assert status == 200
         if name.endswith(".md"):
             assert headers["Content-Type"].startswith("text/html")
+            assert b'<html lang="en">' in body
+            assert b"Download Markdown" in body
             assert b"<article>" in body
         elif name.endswith(".png"):
             assert headers["Content-Type"] == "image/png"
@@ -1288,11 +1292,8 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(server_facto
     budget = "".join(probe.by_id["budgetUsed"]).strip()
     header = "".join(probe.by_id["topbarStatus"]).strip()
     assert budget == "2/4", f"budget chip rendered {budget!r}; DOM excerpt: {dom[:600]}"
-    assert header not in {"已完成", "已验收"}, (
-        f"header rendered a terminal status {header!r}; DOM excerpt: {dom[:600]}"
-    )
-    assert "等待新消息" in header, (
-        f"header did not offer waiting for a new message: {header!r}; DOM excerpt: {dom[:600]}"
+    assert header.startswith("Waiting for a new message") and "等待新消息" in header, (
+        f"header did not show the bilingual idle state: {header!r}; DOM excerpt: {dom[:600]}"
     )
 
     after = client.request("GET", f"/api/sessions/{session_id}?channel=lead")[2]

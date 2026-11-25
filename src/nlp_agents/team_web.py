@@ -2098,18 +2098,20 @@ class _ChatHandler(BaseHTTPRequestHandler):
         body = markdown.render(data.decode("utf-8"))
         filename = escape(name)
         return f"""<!doctype html>
-<html lang="zh-CN">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{filename} · 中期测试结果</title>
+  <title>{filename} · Mid-test results</title>
   <link rel="stylesheet" href="/midtest.css">
 </head>
 <body>
   <main class="archive-document">
-    <nav aria-label="产物导航">
-      <a href="/midtest">返回中期测试结果</a>
-      <a href="{filename}?raw=1" download>下载原始 Markdown</a>
+    <nav aria-label="Artifact navigation">
+      <a href="/midtest">Back to mid-test results
+        <span lang="zh-CN" class="ui-translation">返回中期结果</span></a>
+      <a href="{filename}?raw=1" download>Download Markdown
+        <span lang="zh-CN" class="ui-translation">下载原文件</span></a>
     </nav>
     <article>{body}</article>
   </main>

@@ -10,7 +10,7 @@
   const POLL_BUSY_MS = 1000;
   const POLL_IDLE_MS = 3000;
   const SESSION_REFRESH_MS = 20000;
-  const FILE_LIMIT_NOTE = '文件较大，仅显示前 64 KiB。';
+  const FILE_LIMIT_NOTE = 'File is large; only the first 64 KiB is shown.';
 
   const ICONS = {
     plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
@@ -30,119 +30,119 @@
   };
 
   const JOB_STATUS_LABELS = {
-    idle: '空闲',
-    queued: '等待中',
-    running: '运行中',
-    done: '已结束',
-    error: '出错',
-    paused: '已暂停',
-    stopped: '已停止'
+    idle: 'Idle · 空闲',
+    queued: 'Queued · 等待中',
+    running: 'Running · 运行中',
+    done: 'Done · 已结束',
+    error: 'Error · 出错',
+    paused: 'Paused · 已暂停',
+    stopped: 'Stopped · 已停止'
   };
 
   const ROLE_STATUS_LABELS = {
-    idle: '空闲',
-    ready: '就绪',
-    available: '可用',
-    reserved: '并行处理中',
-    applied: '已返回',
-    discarded: '已暂停处理',
-    active: '进行中',
-    working: '进行中',
-    running: '进行中',
-    busy: '进行中',
-    done: '已完成',
-    complete: '已完成',
-    completed: '已完成',
-    finished: '已完成',
-    delivered: '已交付',
-    waiting_human: '等待回复',
-    budget_exhausted: '预算用尽',
-    responded: '已回复',
-    returned: '已返回',
-    answered: '已回复',
-    approved: '已批准',
-    rejected: '已拒绝',
-    validated: '已验证',
-    revoked: '已撤销',
-    published: '已发布',
-    imported: '已导入',
-    reopened: '已重新打开',
-    yielded: '已让出',
-    ok: '正常',
-    error: '出错',
-    failed: '失败',
-    paused: '已暂停',
-    stopped: '已停止',
-    pending: '待处理',
-    waiting: '等待中',
-    queued: '等待中',
-    blocked: '受阻'
+    idle: 'Idle · 空闲',
+    ready: 'Ready · 就绪',
+    available: 'Available · 可用',
+    reserved: 'Reserved · 并行处理中',
+    applied: 'Returned · 已返回',
+    discarded: 'Discarded · 已暂停处理',
+    active: 'Active · 进行中',
+    working: 'Active · 进行中',
+    running: 'Active · 进行中',
+    busy: 'Active · 进行中',
+    done: 'Done · 已完成',
+    complete: 'Done · 已完成',
+    completed: 'Done · 已完成',
+    finished: 'Done · 已完成',
+    delivered: 'Delivered · 已交付',
+    waiting_human: 'Waiting for reply · 等待回复',
+    budget_exhausted: 'Budget exhausted · 预算用尽',
+    responded: 'Replied · 已回复',
+    returned: 'Returned · 已返回',
+    answered: 'Replied · 已回复',
+    approved: 'Approved · 已批准',
+    rejected: 'Rejected · 已拒绝',
+    validated: 'Validated · 已验证',
+    revoked: 'Revoked · 已撤销',
+    published: 'Published · 已发布',
+    imported: 'Imported · 已导入',
+    reopened: 'Reopened · 已重新打开',
+    yielded: 'Yielded · 已让出',
+    ok: 'OK · 正常',
+    error: 'Error · 出错',
+    failed: 'Failed · 失败',
+    paused: 'Paused · 已暂停',
+    stopped: 'Stopped · 已停止',
+    pending: 'Pending · 待处理',
+    waiting: 'Queued · 等待中',
+    queued: 'Queued · 等待中',
+    blocked: 'Blocked · 受阻'
   };
 
   const ROLE_ID_LABELS = {
-    lead: '负责人',
-    dev: '开发工程师',
-    qa: '测试工程师',
-    release: '发布工程师',
-    chief_editor: '主编',
-    reporter: '记者',
-    fact_checker: '事实核查',
-    editor: '编辑',
-    fund_manager: '基金经理',
-    research: '研究员',
-    risk: '风控',
-    marketing: '市场'
+    lead: 'Lead',
+    dev: 'Developer',
+    qa: 'QA Engineer',
+    release: 'Release Engineer',
+    chief_editor: 'Chief Editor',
+    reporter: 'Reporter',
+    fact_checker: 'Fact Checker',
+    editor: 'Editor',
+    fund_manager: 'Fund Manager',
+    research: 'Research Analyst',
+    risk: 'Risk Analyst',
+    marketing: 'Marketing'
   };
 
   const PROFILE_PRESENTATION = {
     scenario_1_software_engineering: {
-      label: '软件开发团队',
-      description: '从需求拆分、开发实现到测试与发布，协作完成软件任务。'
+      label: 'Software Engineering Team',
+      description: 'From requirements and implementation to testing and release, the team works together to deliver software.'
     },
     scenario_2_newsroom: {
-      label: '新闻编辑团队',
-      description: '围绕选题、采访核查与编辑成稿，协作完成新闻报道。'
+      label: 'Newsroom Team',
+      description: 'From story selection and source checks to editing, the team works together on news reporting.'
     },
     scenario_3_securities_fund: {
-      label: '投资研究团队',
-      description: '从研究分析、组合管理到风险与市场沟通，协作完成投资研究任务。'
+      label: 'Investment Research Team',
+      description: 'From research and portfolio management to risk and market communication, the team works together on investment research.'
     }
   };
 
   const ACTIVITY_TYPE_LABELS = {
-    message: '消息',
-    reply: '回复',
-    run: '运行',
-    step: '步骤',
-    tool: '工具',
-    tool_call: '工具调用',
-    tool_observation: '工具调用',
-    tool_error: '工具出错',
-    delegation: '委派',
-    wave_attempt: '并行协作',
-    parent_continuation: '汇总后续',
-    subtask_completed: '子任务完成',
-    subtask_returned: '子任务返回',
-    provider_error: '模型服务出错',
-    budget_exhausted: '预算用尽',
-    task_started: '任务开始',
-    group_message: '群组消息',
-    human_message: '私聊消息',
-    human_request: '提问',
-    approval_request: '审阅请求',
-    finish_task: '任务交付',
-    assistant_response: '模型回复',
-    human_reply: '人工回复',
-    tool_approval: '审阅决定',
-    task_retry: '任务重试',
-    session_revision: '任务修订',
-    result: '结果',
-    revision: '任务修订',
-    question: '提问',
-    approval: '审阅',
-    review: '审阅',
-    status: '状态变化',
-    task: '任务'
+    message: 'Message',
+    reply: 'Reply',
+    run: 'Run',
+    step: 'Step',
+    tool: 'Tool',
+    tool_call: 'Tool call',
+    tool_observation: 'Tool call',
+    tool_error: 'Tool error',
+    delegation: 'Delegation',
+    wave_attempt: 'Parallel work',
+    parent_continuation: 'Follow-up',
+    subtask_completed: 'Subtask complete',
+    subtask_returned: 'Subtask returned',
+    provider_error: 'Provider error',
+    budget_exhausted: 'Budget exhausted · 预算用尽',
+    task_started: 'Task started',
+    group_message: 'Group message',
+    human_message: 'Private message',
+    human_request: 'Question',
+    approval_request: 'Review request',
+    finish_task: 'Delivery',
+    assistant_response: 'Model reply',
+    human_reply: 'Human reply',
+    tool_approval: 'Review decision',
+    task_retry: 'Task retry',
+    session_revision: 'Task revision',
+    result: 'Result',
+    revision: 'Task revision',
+    question: 'Question',
+    approval: 'Review',
+    review: 'Review',
+    status: 'Status change',
+    task: 'Task'
   };
 
   const ACTIVITY_TYPE_WHITELIST = new Set([
@@ -157,23 +157,36 @@
     'tool_error'
   ]);
 
+  const PROVIDER_LABEL_OVERRIDES = {
+    deepseek: 'DeepSeek',
+    school: 'HKGAI School Gateway'
+  };
+
+  function normalizeProviderLabel(id, label) {
+    const key = String(id || '').toLowerCase();
+    if (PROVIDER_LABEL_OVERRIDES[key]) return PROVIDER_LABEL_OVERRIDES[key];
+    const value = label ? String(label).trim() : '';
+    if (!value || /[\u4e00-\u9fff]/.test(value)) return humanizeIdentifier(id, 'Model provider');
+    return value;
+  }
+
   const PREVIEW_KEY_LABELS = {
-    path: '路径',
-    content: '内容',
-    command: '命令',
-    code: '代码',
-    diff: '变更',
-    patch: '变更',
-    target: '目标',
-    args: '参数',
-    action: '操作',
-    reason: '原因',
-    tool: '工具',
-    summary: '摘要',
-    files: '文件',
-    preview: '预览',
-    title: '标题',
-    url: '地址'
+    path: 'Path',
+    content: 'Content',
+    command: 'Command',
+    code: 'Code',
+    diff: 'Diff',
+    patch: 'Diff',
+    target: 'Target',
+    args: 'Args',
+    action: 'Action',
+    reason: 'Reason',
+    tool: 'Tool',
+    summary: 'Summary',
+    files: 'Files',
+    preview: 'Preview',
+    title: 'Title',
+    url: 'URL'
   };
 
   const state = {
@@ -328,7 +341,7 @@
     const date = parseDate(value);
     if (!date) return '';
     try {
-      return new Intl.DateTimeFormat('zh-CN', {
+      return new Intl.DateTimeFormat('en-GB', {
         hour: '2-digit',
         minute: '2-digit',
         hour12: false
@@ -342,7 +355,7 @@
     const date = parseDate(value);
     if (!date) return '';
     try {
-      return new Intl.DateTimeFormat('zh-CN', {
+      return new Intl.DateTimeFormat('en-GB', {
         year: 'numeric',
         month: 'long',
         day: 'numeric',
@@ -351,7 +364,7 @@
         hour12: false
       }).format(date);
     } catch (_error) {
-      return date.toLocaleString();
+      return date.toLocaleString('en-GB');
     }
   }
 
@@ -366,16 +379,16 @@
     if (!date) return '';
     const now = new Date();
     const diff = now.getTime() - date.getTime();
-    if (diff >= 0 && diff < 60000) return '刚刚';
-    if (diff >= 0 && diff < 3600000) return `${Math.max(1, Math.floor(diff / 60000))} 分钟前`;
-    if (isSameDay(date, now)) return `今天 ${formatClock(date)}`;
+    if (diff >= 0 && diff < 60000) return 'Just now';
+    if (diff >= 0 && diff < 3600000) return `${Math.max(1, Math.floor(diff / 60000))} min ago`;
+    if (isSameDay(date, now)) return `Today ${formatClock(date)}`;
     const yesterday = new Date(now);
     yesterday.setDate(now.getDate() - 1);
-    if (isSameDay(date, yesterday)) return `昨天 ${formatClock(date)}`;
+    if (isSameDay(date, yesterday)) return `Yesterday ${formatClock(date)}`;
     try {
-      return new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }).format(date);
+      return new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' }).format(date);
     } catch (_error) {
-      return `${date.getMonth() + 1}月${date.getDate()}日`;
+      return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
     }
   }
 
@@ -390,7 +403,7 @@
   function statusLabel(raw) {
     if (!raw) return '—';
     const key = String(raw).toLowerCase();
-    return ROLE_STATUS_LABELS[key] || String(raw);
+    return ROLE_STATUS_LABELS[key] || englishFirstText(raw, 'Unknown status');
   }
 
   function statusTone(raw) {
@@ -404,10 +417,11 @@
   }
 
   function jobStatusLabel(job) {
-    if (!job) return '未开始';
-    if (job.status === 'running' && job.pause_requested) return '正在停止';
-    const key = String(job.status || '').toLowerCase();
-    return JOB_STATUS_LABELS[key] || (job.status ? String(job.status) : '未开始');
+    if (!job) return 'Not started · 未开始';
+    if (job.status === 'running' && job.pause_requested) return 'Stopping · 正在停止';
+    if (!job.status) return 'Not started · 未开始';
+    const key = String(job.status).toLowerCase();
+    return JOB_STATUS_LABELS[key] || englishFirstText(job.status, 'Unknown status');
   }
 
   function hasQueuedWork(snapshot) {
@@ -421,16 +435,16 @@
     if (!snapshot) return null;
     if (snapshot.pending) {
       return {
-        label: snapshot.pending.kind === 'approval' ? '待审阅' : '待回复',
+        label: snapshot.pending.kind === 'approval' ? 'Pending review · 待审阅' : 'Pending reply · 待回复',
         tone: 'pending'
       };
     }
     const waitingRole = safeArray(snapshot.roles)
       .find((role) => String(role?.status || '').toLowerCase() === 'waiting_human');
-    if (waitingRole) return { label: '等待回复', tone: 'pending' };
+    if (waitingRole) return { label: 'Waiting for reply · 等待回复', tone: 'pending' };
     if (snapshot.busy || snapshot.job?.status === 'running') {
       return {
-        label: snapshot.job?.pause_requested ? '正在停止' : '运行中',
+        label: snapshot.job?.pause_requested ? 'Stopping · 正在停止' : 'Running · 运行中',
         tone: 'running'
       };
     }
@@ -440,19 +454,19 @@
     const rootBudgetExhausted = rootStatus === 'budget_exhausted';
     const rootFailed = rootStatus === 'failed';
     if (rootBudgetExhausted || (budgetStats(snapshot).exhausted && !rootDelivered)) {
-      return { label: '预算用尽', tone: 'error' };
+      return { label: 'Budget exhausted · 预算用尽', tone: 'error' };
     }
     if (snapshot.job?.status === 'error' && snapshot.job?.error?.code !== 'budget_exhausted') {
-      return { label: '运行出错', tone: 'error' };
+      return { label: 'Run error · 运行出错', tone: 'error' };
     }
-    if (rootFailed) return { label: '执行失败', tone: 'error' };
-    if (rootDelivered) return { label: '已交付', tone: 'done' };
+    if (rootFailed) return { label: 'Run failed · 执行失败', tone: 'error' };
+    if (rootDelivered) return { label: 'Delivered · 已交付', tone: 'done' };
     if (snapshot.job?.status === 'done') {
-      if (hasQueuedWork(snapshot)) return { label: '等待继续', tone: 'pending' };
-      return { label: '等待新消息', tone: 'idle' };
+      if (hasQueuedWork(snapshot)) return { label: 'Waiting to continue · 等待继续', tone: 'pending' };
+      return { label: 'Waiting for a new message · 等待新消息', tone: 'idle' };
     }
-    if (snapshot.job?.status === 'paused') return { label: '已暂停', tone: 'paused' };
-    return { label: '就绪', tone: 'idle' };
+    if (snapshot.job?.status === 'paused') return { label: 'Paused · 已暂停', tone: 'paused' };
+    return { label: 'Ready · 就绪', tone: 'idle' };
   }
 
   function budgetStats(snapshot) {
@@ -516,17 +530,30 @@
     return safeArray(state.config?.providers).find((provider) => provider.id === id) || null;
   }
 
+  function humanizeIdentifier(value, fallback) {
+    const key = String(value || '').trim();
+    if (!key) return fallback;
+    return key.replace(/[_-]+/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
+  }
+
+  function englishFirstText(value, fallback) {
+    const text = value === null || value === undefined ? '' : String(value).trim();
+    if (!text) return fallback;
+    if (/[\u4e00-\u9fff]/.test(text)) return fallback;
+    return text;
+  }
+
   function profileLabel(id) {
     const profile = profileById(id);
     if (profile?.label) return profile.label;
     const presentation = PROFILE_PRESENTATION[String(id || '')];
     if (presentation?.label) return presentation.label;
-    return id ? String(id) : '团队会话';
+    return humanizeIdentifier(id, 'Team session');
   }
 
   function providerLabel(id) {
     const provider = providerById(id);
-    return provider?.label || (id ? String(id) : '模型服务');
+    return provider?.label || normalizeProviderLabel(id, '');
   }
 
   function providerModel(id) {
@@ -554,9 +581,9 @@
       const key = String(agentId).toLowerCase();
       if (ROLE_ID_LABELS[key]) return ROLE_ID_LABELS[key];
     }
-    if (fallbackRole) return String(fallbackRole);
-    if (agentId !== undefined && agentId !== null) return String(agentId);
-    return '角色';
+    const fallback = fallbackRole ? String(fallbackRole).trim() : '';
+    if (fallback) return englishFirstText(fallback, humanizeIdentifier(agentId, 'Role'));
+    return humanizeIdentifier(agentId, 'Role');
   }
 
   function roleName(agentId) {
@@ -577,7 +604,7 @@
   }
 
   function channelRoleName(channel) {
-    return channel === 'group' ? '群组' : roleName(channel);
+    return channel === 'group' ? 'Group' : roleName(channel);
   }
 
   function leadAgentIdForProfile(profileId) {
@@ -612,7 +639,7 @@
 
   function privateChannelTitle(agentId) {
     const role = channelRoleName(agentId);
-    return isLeadRole(agentId) ? '与负责人私聊' : `与 ${role} 私聊`;
+    return isLeadRole(agentId) ? 'Private chat with lead' : `Private chat with ${role}`;
   }
 
   function readDeepLink() {
@@ -653,13 +680,13 @@
   }
 
   function messageSender(sender) {
-    if (isSelfSender(sender)) return { name: '你', isSelf: true, role: null };
+    if (isSelfSender(sender)) return { name: 'You', isSelf: true, role: null };
     if (String(sender || '').toLowerCase() === 'system') {
-      return { name: '系统', isSelf: false, role: null };
+      return { name: 'System', isSelf: false, role: null };
     }
     const role = roleById(sender);
     if (role) return { name: roleName(sender), isSelf: false, role };
-    return { name: sender ? String(sender) : '未知发送者', isSelf: false, role: null };
+    return { name: sender ? String(sender) : 'Unknown sender', isSelf: false, role: null };
   }
 
   function currentDraftKey() {
@@ -750,7 +777,7 @@
     try {
       response = await fetch(API_ROOT + path, init);
     } catch (_error) {
-      throw new ApiError('无法连接到本地服务，请确认服务正在运行。', 'network_error', 0);
+      throw new ApiError('Could not reach the local service. Make sure it is running. · 无法连接本地服务', 'network_error', 0);
     }
     let data = null;
     try {
@@ -766,38 +793,65 @@
   }
 
   function defaultHttpMessage(status) {
-    if (status === 400) return '请求内容不完整，请检查后重试。';
-    if (status === 403) return '当前操作不被允许。';
-    if (status === 404) return '没有找到对应的会话或文件。';
-    if (status === 409) return '当前会话正在执行其他操作，请稍后再试。';
-    if (status === 413) return '内容过大，请缩短后重试。';
-    if (status >= 500) return '本地服务暂时不可用，请稍后重试。';
-    return '操作没有完成，请稍后再试。';
+    if (status === 400) return 'The request is incomplete. Check it and try again.';
+    if (status === 403) return 'This action is not allowed.';
+    if (status === 404) return 'The session or file could not be found.';
+    if (status === 409) return 'Another operation is running in this session. Try again shortly.';
+    if (status === 413) return 'The content is too large. Shorten it and try again.';
+    if (status >= 500) return 'The local service is temporarily unavailable. Try again later.';
+    return 'The operation did not complete. Try again shortly.';
+  }
+
+  function safeErrorMessage(message, fallback) {
+    const value = message === null || message === undefined ? '' : String(message).trim();
+    if (!value) return fallback;
+    if (/[\u4e00-\u9fff]/.test(value) && !/[A-Za-z]/.test(value)) return fallback;
+    return value;
+  }
+
+  function jobErrorText(error) {
+    const code = String(error?.code || '').toLowerCase();
+    if (code === 'provider_output_limit') {
+      return 'The model reply reached the single-response output limit. Work progress was saved.';
+    }
+    if (code === 'budget_exhausted') {
+      return 'The request budget is exhausted. Raise it above to continue. · 请求预算已用尽';
+    }
+    if (code === 'retry_context_unavailable') {
+      return 'No safe recovery context was found. Start a new session or send a new message in the role channel.';
+    }
+    if (code === 'job_failed' || code === 'internal_error') {
+      return 'The run failed. Check the role channel status for details.';
+    }
+    return safeErrorMessage(error?.message, 'The task failed while running.');
   }
 
   function friendlyError(error) {
     if (!(error instanceof ApiError)) {
-      return '操作没有完成，请稍后再试。';
+      return 'The operation did not complete. Try again shortly.';
     }
     if (error.status === 0) return error.message;
-    if (error.status === 404) return '会话或文件不存在，可能已经被移除。';
+    if (error.status === 404) return 'The session or file no longer exists and may have been removed.';
     const code = String(error.code || '').toLowerCase();
-    if (code === 'budget_not_increased') return '新预算必须高于当前上限。';
-    if (code === 'retry_context_unavailable') return error.message || '未找到可安全恢复的失败上下文，请新建会话后继续。';
-    if (error.status === 409) {
-      if (/budget|预算/i.test(error.message)) return '请求预算已用尽，可在团队详情中显式提高预算。';
-      return '当前会话正在执行其他操作，请稍后再试。';
+    if (code === 'budget_not_increased') return 'The new budget must be higher than the current limit. · 新预算必须高于当前上限';
+    if (code === 'retry_context_unavailable') {
+      return safeErrorMessage(error.message, 'No safe recovery context was found. Start a new session or send a new message in the role channel.');
     }
-    if (code.includes('budget')) return '请求预算已用尽，可在团队详情中显式提高预算。';
-    if (code.includes('pending') || code.includes('hitl')) return '还有待审阅事项，请先处理。';
-    if (code.includes('live') || code.includes('allow')) return '模型未启用，当前无法运行。';
-    if (code.includes('provider') || code.includes('credential')) return '所选模型服务尚未配置，当前无法运行。';
-    if (error.message) return error.message;
-    return '操作没有完成，请稍后再试。';
+    if (code === 'invalid_state') return 'The session state is invalid. Start a new session.';
+    if (error.status === 409) {
+      if (/budget/i.test(error.message)) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
+      return 'Another operation is running in this session. Try again shortly.';
+    }
+    if (code.includes('budget')) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
+    if (code.includes('pending') || code.includes('hitl')) return 'Please resolve the pending review first. · 请先处理待审阅事项';
+    if (code.includes('live') || code.includes('allow')) return 'Model access is not enabled, so this cannot run. · 模型未启用';
+    if (code.includes('provider') || code.includes('credential')) return 'The selected model provider is not configured, so this cannot run. · 模型服务未配置';
+    if (error.message) return safeErrorMessage(error.message, 'The operation did not complete. Try again shortly.');
+    return 'The operation did not complete. Try again shortly.';
   }
 
   function showError(message) {
-    const clean = String(message || '操作没有完成，请稍后再试。');
+    const clean = String(message || 'The operation did not complete. Try again shortly.');
     state.errorMessage = clean;
     if (els.errorText) els.errorText.textContent = clean;
     if (els.errorBanner) els.errorBanner.hidden = false;
@@ -826,8 +880,8 @@
         const presentation = PROFILE_PRESENTATION[id] || null;
         return {
           id,
-          label: presentation?.label || (profile.label ? String(profile.label) : id),
-          description: presentation?.description || (profile.description ? String(profile.description) : ''),
+          label: presentation?.label || englishFirstText(profile.label, humanizeIdentifier(id, 'Team')),
+          description: presentation?.description || englishFirstText(profile.description, ''),
           roles: safeArray(profile.roles)
             .filter((role) => role && role.agent_id !== undefined && role.agent_id !== null)
             .map((role) => ({
@@ -840,7 +894,7 @@
       .filter((provider) => provider && provider.id !== undefined && provider.id !== null)
       .map((provider) => ({
         id: String(provider.id),
-        label: provider.label ? String(provider.label) : String(provider.id),
+        label: normalizeProviderLabel(provider.id, provider.label),
         model: provider.model ? String(provider.model) : '',
         configured: provider.configured === true
       }));
@@ -1028,7 +1082,7 @@
     }
     if (!state.sessions.length) {
       const empty = makeNode('p', 'rail-empty');
-      empty.textContent = state.sessionsError ? '会话列表暂时没有载入。' : '还没有会话。';
+      empty.textContent = state.sessionsError ? 'Sessions could not be loaded yet.' : 'No sessions yet.';
       els.sessionList.replaceChildren(empty);
       return;
     }
@@ -1048,7 +1102,7 @@
       dot.setAttribute('aria-hidden', 'true');
       const body = makeNode('div', 'session-item-body');
       const title = makeNode('span', 'session-item-title');
-      title.textContent = session.title ? String(session.title) : '未命名会话';
+      title.textContent = session.title ? String(session.title) : 'Untitled session';
       const meta = makeNode('span', 'session-item-meta');
       const time = makeNode('span', 'session-item-time');
       time.textContent = formatRelative(session.updated_at || session.created_at);
@@ -1067,10 +1121,10 @@
       button.appendChild(dot);
       button.appendChild(body);
       const profileText = profileLabel(session.profile);
-      button.title = `${session.title || '未命名会话'} · ${profileText}`;
+      button.title = `${session.title || 'Untitled session'} · ${profileText}`;
       button.setAttribute(
         'aria-label',
-        `${session.title || '未命名会话'}，${profileText}，${busy ? '运行中' : statusLabel(session.status)}，${formatRelative(session.updated_at || session.created_at)}`
+        `${session.title || 'Untitled session'} · ${profileText} · ${busy ? 'Running · 运行中' : statusLabel(session.status)} · ${formatRelative(session.updated_at || session.created_at)}`
       );
       button.addEventListener('click', () => selectSession(session.id));
       item.appendChild(button);
@@ -1082,16 +1136,16 @@
   function renderHeader() {
     const snapshot = state.snapshot;
     if (!snapshot) {
-      if (els.workspaceTitle) els.workspaceTitle.textContent = '团队工作台';
-      if (els.workspaceSubtitle) els.workspaceSubtitle.textContent = '选择团队并开始任务';
+      if (els.workspaceTitle) els.workspaceTitle.textContent = 'Team Workspace';
+      if (els.workspaceSubtitle) els.workspaceSubtitle.textContent = 'Choose a team and start a task';
       if (els.topbarStatus) els.topbarStatus.hidden = true;
       if (els.providerChip) els.providerChip.hidden = true;
       if (els.topbarBudget) els.topbarBudget.hidden = true;
-      document.title = '团队工作台 · NLP Studio';
+      document.title = 'Team Workspace · NLP Studio';
       return;
     }
 
-    const title = snapshot.title ? String(snapshot.title) : '未命名会话';
+    const title = snapshot.title ? String(snapshot.title) : 'Untitled session';
     if (els.workspaceTitle) els.workspaceTitle.textContent = title;
     if (els.workspaceSubtitle) {
       const pieces = [profileLabel(snapshot.profile)];
@@ -1101,10 +1155,10 @@
       }
       els.workspaceSubtitle.textContent = pieces.filter(Boolean).join(' · ');
     }
-    document.title = `${title} · 团队工作台`;
+    document.title = `${title} · Team Workspace`;
 
     const sessionState = state.loadError
-      ? { label: '载入失败', tone: 'error' }
+      ? { label: 'Load failed · 载入失败', tone: 'error' }
       : deriveSessionState(snapshot);
     if (els.topbarStatus) {
       if (!sessionState) {
@@ -1137,9 +1191,9 @@
 
     if (!state.config?.allow_live) {
       els.providerChip.classList.add('is-offline');
-      els.providerChip.title = '当前未启用模型';
+      els.providerChip.title = 'Models are not enabled';
       els.providerChip.appendChild(makeIcon('alert'));
-      els.providerChip.appendChild(makeNode('span', 'provider-name', '未启用模型'));
+      els.providerChip.appendChild(makeNode('span', 'provider-name', 'Models not enabled'));
       return;
     }
 
@@ -1152,7 +1206,7 @@
     if (model) {
       els.providerChip.appendChild(makeNode('span', 'provider-model', model));
     }
-    const stateText = configured ? '已配置' : '未配置';
+    const stateText = configured ? 'Configured' : 'Not configured';
     const badge = makeNode('span', `provider-badge ${configured ? 'is-ready' : 'is-missing'}`, stateText);
     els.providerChip.appendChild(badge);
     els.providerChip.title = `${label}${model ? ' · ' + model : ''} · ${stateText}`;
@@ -1174,10 +1228,10 @@
       els.budgetUsed.textContent = `${usedText}/${maxText}`;
     }
     const ariaParts = [];
-    ariaParts.push(stats.usedKnown ? `已用 ${stats.used} 次` : '已用次数暂未提供');
-    if (stats.maxKnown) ariaParts.push(`共 ${stats.max} 次`);
-    if (stats.remaining !== null) ariaParts.push(`剩余 ${stats.remaining} 次`);
-    const budgetLabel = `请求预算：${ariaParts.join('，')}`;
+    ariaParts.push(stats.usedKnown ? `Used ${stats.used} requests` : 'Requests used unavailable');
+    if (stats.maxKnown) ariaParts.push(`Limit ${stats.max} requests`);
+    if (stats.remaining !== null) ariaParts.push(`Remaining ${stats.remaining} requests`);
+    const budgetLabel = `Request budget: ${ariaParts.join(', ')}`;
     els.topbarBudget.setAttribute('aria-label', budgetLabel);
     if (els.budgetFill) {
       setProgressMeter(
@@ -1199,14 +1253,14 @@
       els.configNotice.hidden = false;
       els.configNotice.className = 'config-notice is-warning';
       els.configNotice.textContent = state.snapshot
-        ? '当前未启用模型。会话和消息可以保存，但不会自动运行。'
-        : '当前未启用模型。可以创建并保存会话，但不会运行模型。';
+        ? 'Models are not enabled. Sessions and messages are saved, but runs will not start automatically.'
+        : 'Models are not enabled. You can create and save sessions, but models will not run.';
       return;
     }
     if (state.snapshot && !providerConfigured(state.snapshot.provider)) {
       els.configNotice.hidden = false;
       els.configNotice.className = 'config-notice is-warning';
-      els.configNotice.textContent = '所选模型服务尚未配置。会话和消息可以保存，但不会自动运行。';
+      els.configNotice.textContent = 'The selected model provider is not configured. Sessions and messages are saved, but runs will not start automatically.';
       return;
     }
     els.configNotice.hidden = true;
@@ -1224,11 +1278,11 @@
     els.channelBar.hidden = false;
     els.channelBar.replaceChildren();
     els.channelBar.setAttribute('role', 'tablist');
-    els.channelBar.setAttribute('aria-label', '会话频道');
+    els.channelBar.setAttribute('aria-label', 'Conversation channels');
 
     const groupTab = makeChannelTab({
       channel: 'group',
-      label: '群组',
+      label: 'Group',
       tone: 'idle',
       privateChannel: false,
       active: state.channel === 'group'
@@ -1271,12 +1325,12 @@
     tab.setAttribute('tabindex', active ? '0' : '-1');
     if (options.privateChannel) {
       const privateTitle = isLeadRole(options.channel)
-        ? `与负责人 ${options.label} 私聊`
-        : `与 ${options.label} 私聊`;
-      tab.title = `${privateTitle} · 私密频道 · ${statusLabel(options.status)}`;
+        ? `Private chat with lead ${options.label}`
+        : `Private chat with ${options.label}`;
+      tab.title = `${privateTitle} · Private channel · ${statusLabel(options.status)}`;
       tab.setAttribute(
         'aria-label',
-        `${privateTitle}，私密频道，${statusLabel(options.status)}`
+        `${privateTitle} · Private channel · ${statusLabel(options.status)}`
       );
       const avatar = makeNode('span', `channel-avatar avatar-tone-${options.toneIndex || 0}`);
       avatar.textContent = firstCharacter(options.label);
@@ -1285,15 +1339,15 @@
       tab.appendChild(makeNode(
         'span',
         'channel-label',
-        isLeadRole(options.channel) ? '与负责人私聊' : `与${options.label}私聊`
+        isLeadRole(options.channel) ? 'Private chat with lead' : `Private chat with ${options.label}`
       ));
       tab.appendChild(makeIcon('lock', 'channel-lock'));
       const dot = makeNode('span', `channel-state-dot tone-${options.tone}`);
       dot.setAttribute('aria-hidden', 'true');
       tab.appendChild(dot);
     } else {
-      tab.title = '群组公开频道';
-      tab.setAttribute('aria-label', '群组，公开频道');
+      tab.title = 'Group public channel';
+      tab.setAttribute('aria-label', 'Group, public channel');
       tab.appendChild(makeIcon('users', 'channel-group-icon'));
       tab.appendChild(makeNode('span', 'channel-label', options.label));
     }
@@ -1322,18 +1376,18 @@
       els.composerChannel.className = 'composer-channel' + (state.channel === 'group' ? '' : ' is-private');
       els.composerChannel.appendChild(makeIcon(state.channel === 'group' ? 'users' : 'lock'));
       const label = state.channel === 'group'
-        ? '群组频道 · 公开消息'
+        ? 'Group channel · Public messages'
         : privateChannelTitle(state.channel);
       els.composerChannel.appendChild(makeNode('span', 'composer-channel-text', label));
     }
 
     if (els.composerHint) {
-      els.composerHint.textContent = 'Enter 发送 · Shift+Enter 换行';
+      els.composerHint.textContent = 'Enter to send · Shift+Enter for a new line';
     }
     if (els.messageInput) {
       els.messageInput.placeholder = state.channel === 'group'
-        ? '发送公开消息给群组…'
-        : `给 ${channelRoleName(state.channel)} 发私聊消息…`;
+        ? 'Message the group…'
+        : `Message ${channelRoleName(state.channel)} privately…`;
     }
     updateComposerAvailability();
     renderContinueBar();
@@ -1347,7 +1401,7 @@
     els.sendBtn.disabled = !compose || !els.messageInput.value.trim() || state.sendBusy;
     els.sendBtn.classList.toggle('is-loading', state.sendBusy);
     const sendLabel = els.sendBtn.querySelector('.send-label');
-    if (sendLabel) sendLabel.textContent = state.sendBusy ? '发送中…' : '发送';
+    if (sendLabel) sendLabel.textContent = state.sendBusy ? 'Sending…' : 'Send · 发送';
     els.composerForm?.classList.toggle('is-disabled', !compose);
 
     if (els.stopBtn) {
@@ -1355,23 +1409,23 @@
       els.stopBtn.hidden = !busy;
       els.stopBtn.disabled = state.writeDepth > 0 || state.stopBusy;
       els.stopBtn.classList.toggle('is-loading', state.stopBusy);
-      els.stopBtn.textContent = state.stopBusy || snapshot?.job?.pause_requested ? '正在停止…' : '停止';
+      els.stopBtn.textContent = state.stopBusy || snapshot?.job?.pause_requested ? 'Stopping…' : 'Stop · 停止';
     }
 
     if (els.sendState) {
-      let text = '发送后将自动执行，直到完成、需要你回复/审批、停止或预算用尽';
+      let text = 'Auto-runs after sending';
       if (!snapshot) text = '';
-      else if (state.loadError) text = '会话尚未载入，暂不可发送';
-      else if (state.snapshotLoading) text = '正在载入会话…';
-      else if (state.writeDepth > 0) text = '正在保存…';
+      else if (state.loadError) text = 'The session is not loaded yet, so sending is unavailable.';
+      else if (state.snapshotLoading) text = 'Loading session…';
+      else if (state.writeDepth > 0) text = 'Saving…';
       else if (hasPending()) {
-        text = snapshot?.pending ? '请先处理待审阅事项' : '有角色在等待你的回复，请打开私聊处理';
+        text = snapshot?.pending ? 'Resolve the pending review first. · 请先处理待审阅事项' : 'A role is waiting for your reply. Open the private chat to respond. · 等待你的回复';
       }
-      else if (isBusySnapshot()) text = snapshot?.job?.pause_requested ? '正在停止，完成后可发送' : '自动执行中，完成后可发送';
-      else if (budgetStats(snapshot).exhausted) text = '请求预算已用尽，可在团队详情中提高预算';
-      else if (!state.config) text = '正在读取模型配置…';
-      else if (!state.config.allow_live) text = '模型未启用，消息仅保存';
-      else if (!providerConfigured(snapshot.provider)) text = '模型服务未配置，消息仅保存';
+      else if (isBusySnapshot()) text = snapshot?.job?.pause_requested ? 'Stopping; you can send when it finishes.' : 'Auto run in progress; you can send when it finishes.';
+      else if (budgetStats(snapshot).exhausted) text = 'Request budget exhausted. Raise it in Team details. · 请求预算已用尽';
+      else if (!state.config) text = 'Loading model configuration…';
+      else if (!state.config.allow_live) text = 'Models are not enabled; messages are saved only.';
+      else if (!providerConfigured(snapshot.provider)) text = 'Model provider not configured; messages are saved only.';
       els.sendState.textContent = text;
       els.sendState.hidden = !text;
     }
@@ -1388,11 +1442,11 @@
       els.continueBar.hidden = !canContinue;
       els.continueBtn.disabled = state.writeDepth > 0 || state.runBusy;
       els.continueBtn.classList.toggle('is-loading', state.runBusy);
-      els.continueBtn.textContent = state.runBusy ? '正在继续…' : '继续执行';
+      els.continueBtn.textContent = state.runBusy ? 'Continuing…' : 'Continue run · 继续执行';
       if (els.continueText && canContinue) {
         els.continueText.textContent = state.runBusy
-          ? '正在开始自动执行…'
-          : '自动执行尚未开始；可在这里重新启动。';
+          ? 'Starting the automatic run…'
+          : 'The automatic run has not started yet. Restart it here.';
       }
     }
   }
@@ -1527,26 +1581,26 @@
     els.emptyState.classList.remove('is-compact');
 
     if (state.sessionId && state.loadError) {
-      els.emptyTitle.textContent = '这个会话暂时没有载入';
-      els.emptyText.textContent = '请检查本地服务后再试一次，已保存的会话不会因此丢失。';
-      setEmptyAction('retry', '重新载入');
+      els.emptyTitle.textContent = 'This session did not load';
+      els.emptyText.textContent = 'Check the local service and try again. Saved sessions will not be lost.';
+      setEmptyAction('retry', 'Reload · 重新载入');
       return;
     }
     if (state.sessionId) {
-      els.emptyTitle.textContent = '正在准备会话';
-      els.emptyText.textContent = '会话载入后会在这里显示消息与协作动态。';
-      setEmptyAction('retry', '重新载入');
+      els.emptyTitle.textContent = 'Preparing the session';
+      els.emptyText.textContent = 'Messages and team activity will appear here once the session loads.';
+      setEmptyAction('retry', 'Reload · 重新载入');
       return;
     }
     if (state.sessions.length > 0) {
-      els.emptyTitle.textContent = '选择一个会话';
-      els.emptyText.textContent = '从左侧打开已有会话，或者新建一个团队，把新的任务放进工作间。';
-      setEmptyAction('new', '新建团队');
+      els.emptyTitle.textContent = 'Choose a session';
+      els.emptyText.textContent = 'Open an existing session on the left, or create a team and start a new task.';
+      setEmptyAction('new', 'New team · 新建团队');
       return;
     }
-    els.emptyTitle.textContent = '开始一个团队任务';
-    els.emptyText.textContent = '选择一个团队模板，粘贴任务简报，团队就会开始协作。';
-    setEmptyAction('new', '新建团队');
+    els.emptyTitle.textContent = 'Start a team task';
+    els.emptyText.textContent = 'Choose a team template and paste a task brief; the team will start working together.';
+    setEmptyAction('new', 'New team · 新建团队');
   }
 
   function setEmptyAction(mode, label) {
@@ -1564,14 +1618,14 @@
     els.emptyState.hidden = false;
     els.emptyState.classList.add('is-compact');
     if (state.channel === 'group') {
-      els.emptyTitle.textContent = '群组里还没有公开消息';
-      els.emptyText.textContent = '从下方发送公开消息；角色的私密对话与产出文件不会显示在群组。切换到对应角色频道即可查看与负责人的私聊和私有产出。';
+      els.emptyTitle.textContent = 'No public messages in the group yet';
+      els.emptyText.textContent = 'Send a public message below. Private role chats and output files do not appear in the group; switch to a role channel to view private chats with the lead and private output.';
     } else {
       const role = channelRoleName(state.channel);
       els.emptyTitle.textContent = isLeadRole(state.channel)
-        ? '和负责人的私聊还没有开始'
-        : `和 ${role} 的私聊还没有开始`;
-      els.emptyText.textContent = '下方输入的消息只会出现在这个私聊频道里。';
+        ? 'The private chat with the lead has not started yet'
+        : `Private chat with ${role} has not started yet`;
+      els.emptyText.textContent = 'Messages entered below appear only in this private channel.';
     }
     if (els.emptyAction) els.emptyAction.hidden = true;
     state.timelineInitialized = false;
@@ -1674,7 +1728,7 @@
     article.setAttribute('role', 'listitem');
 
     if (isSelf) {
-      const avatar = makeNode('span', 'message-avatar avatar-self', '你');
+      const avatar = makeNode('span', 'message-avatar avatar-self', 'You');
       avatar.setAttribute('aria-hidden', 'true');
       article.appendChild(avatar);
     } else if (sender.role) {
@@ -1698,7 +1752,7 @@
     if (message.private === true) {
       const privateBadge = makeNode('span', 'message-private');
       privateBadge.appendChild(makeIcon('lock'));
-      privateBadge.appendChild(document.createTextNode('私密'));
+      privateBadge.appendChild(document.createTextNode('Private · 私密'));
       head.appendChild(privateBadge);
     }
     const time = makeNode('time', 'message-time', formatClock(message.timestamp));
@@ -1728,7 +1782,7 @@
   }
 
   function renderActivityNode(activity) {
-    const name = activity.agent_id ? roleName(activity.agent_id) : '团队';
+    const name = activity.agent_id ? roleName(activity.agent_id) : 'Team';
     const toneIndex = activity.agent_id ? roleToneIndex(activity.agent_id) : 0;
     const row = makeNode('div', 'activity-row');
     row.setAttribute('role', 'listitem');
@@ -1741,8 +1795,8 @@
     const typeKey = String(activity.type || '').toLowerCase();
     const typeLabel = typeKey === 'tool_error' ||
       (typeKey === 'tool_observation' && /error|fail|timeout/i.test(String(activity.status || '')))
-      ? '工具出错'
-      : (ACTIVITY_TYPE_LABELS[typeKey] || '协作动态');
+      ? 'Tool error'
+      : (ACTIVITY_TYPE_LABELS[typeKey] || 'Team activity');
     text.appendChild(document.createTextNode(` · ${typeLabel}`));
     row.appendChild(text);
 
@@ -1850,16 +1904,16 @@
     titleWrap.appendChild(makeNode(
       'h2',
       'pending-title',
-      pending.kind === 'approval' ? '需要你的决定' : '需要你的回复'
+      pending.kind === 'approval' ? 'Your decision is needed · 需要你的决定' : 'Your reply is needed · 需要你的回复'
     ));
     const meta = makeNode('div', 'pending-meta');
     const agent = makeNode('span', 'pending-agent');
-    agent.textContent = pending.agent_id ? roleName(pending.agent_id) : '团队角色';
+    agent.textContent = pending.agent_id ? roleName(pending.agent_id) : 'Team role';
     meta.appendChild(agent);
     meta.appendChild(makeNode(
       'span',
       'pending-kind',
-      pending.kind === 'approval' ? '执行审阅' : '待回复问题'
+      pending.kind === 'approval' ? 'Run review' : 'Question awaiting reply'
     ));
     titleWrap.appendChild(meta);
     headerMain.appendChild(titleWrap);
@@ -1880,14 +1934,14 @@
     const replyField = makeNode('div', 'pending-reply-field');
     const label = makeNode('label', 'field-label');
     label.htmlFor = 'pendingReplyInput';
-    label.textContent = pending.kind === 'approval' ? '补充说明（可选）' : '你的回复';
+    label.textContent = pending.kind === 'approval' ? 'Notes (optional)' : 'Your reply';
     const textarea = makeNode('textarea', 'pending-reply-input');
     textarea.id = 'pendingReplyInput';
     textarea.rows = 2;
     textarea.maxLength = 4000;
     textarea.placeholder = pending.kind === 'approval'
-      ? '可以补充批准或拒绝的理由…'
-      : '写下你的回复…';
+      ? 'Add a reason for approval or rejection…'
+      : 'Write your reply…';
     textarea.value = state.pendingDraft || '';
     textarea.addEventListener('input', () => {
       state.pendingDraft = textarea.value;
@@ -1914,13 +1968,13 @@
       reject.type = 'button';
       reject.dataset.pendingAction = 'reject';
       reject.appendChild(makeIcon('reject'));
-      reject.appendChild(document.createTextNode('拒绝'));
+      reject.appendChild(document.createTextNode('Reject · 拒绝'));
       reject.addEventListener('click', () => submitPendingReply('reject', textarea, inlineError));
       const approve = makeNode('button', 'btn primary small');
       approve.type = 'button';
       approve.dataset.pendingAction = 'approve';
       approve.appendChild(makeIcon('check'));
-      approve.appendChild(document.createTextNode('批准'));
+      approve.appendChild(document.createTextNode('Approve · 批准'));
       approve.addEventListener('click', () => submitPendingReply('approve', textarea, inlineError));
       actions.appendChild(reject);
       actions.appendChild(approve);
@@ -1928,7 +1982,7 @@
       const reply = makeNode('button', 'btn primary small');
       reply.type = 'button';
       reply.dataset.pendingAction = 'reply';
-      reply.textContent = '发送回复';
+      reply.textContent = 'Send reply · 发送回复';
       reply.addEventListener('click', () => submitPendingReply(null, textarea, inlineError));
       actions.appendChild(reply);
     }
@@ -1960,10 +2014,10 @@
     mark.appendChild(makeIcon('alert'));
     headerMain.appendChild(mark);
     const titleWrap = makeNode('div', 'pending-title-wrap');
-    titleWrap.appendChild(makeNode('h2', 'pending-title', '需要你的回复'));
+    titleWrap.appendChild(makeNode('h2', 'pending-title', 'Your reply is needed · 需要你的回复'));
     const meta = makeNode('div', 'pending-meta');
-    meta.appendChild(makeNode('span', 'pending-agent', '私聊待处理'));
-    meta.appendChild(makeNode('span', 'pending-kind', '问题'));
+    meta.appendChild(makeNode('span', 'pending-agent', 'Private chat pending'));
+    meta.appendChild(makeNode('span', 'pending-kind', 'Question'));
     titleWrap.appendChild(meta);
     headerMain.appendChild(titleWrap);
     header.appendChild(headerMain);
@@ -1973,7 +2027,7 @@
     body.appendChild(makeNode(
       'p',
       'pending-notice-text',
-      '某角色需要你回复，打开私聊查看。'
+      'A role is waiting for your reply. Open the private chat to respond. · 等待你的回复'
     ));
     const list = makeNode('div', 'pending-notice-list');
     for (const role of roles) {
@@ -1982,8 +2036,8 @@
       row.appendChild(makeNode('span', 'pending-notice-role', name));
       const button = makeNode('button', 'btn primary small');
       button.type = 'button';
-      button.textContent = '打开私聊';
-      button.setAttribute('aria-label', `打开与 ${name} 的私聊，查看待回复问题`);
+      button.textContent = 'Open private chat · 打开私聊';
+      button.setAttribute('aria-label', `Open private chat with ${name} to view the pending question`);
       button.addEventListener('click', () => {
         switchChannel(role.agent_id);
       });
@@ -2003,14 +2057,14 @@
     const summary = document.createElement('summary');
     summary.className = 'preview-summary';
     summary.appendChild(makeIcon('eye'));
-    summary.appendChild(document.createTextNode('执行预览'));
+    summary.appendChild(document.createTextNode('Run preview'));
     details.appendChild(summary);
 
     const content = makeNode('div', 'preview-content');
     if (preview && typeof preview === 'object' && !Array.isArray(preview)) {
       const entries = Object.entries(preview);
       if (!entries.length) {
-        content.appendChild(makeNode('p', 'preview-empty', '没有更多预览信息。'));
+        content.appendChild(makeNode('p', 'preview-empty', 'No further preview details.'));
       }
       for (const [key, value] of entries) {
         content.appendChild(renderPreviewEntry(key, value));
@@ -2081,7 +2135,7 @@
     if (!pending || state.writeDepth > 0 || state.replyBusy) return;
     const text = textarea.value;
     if (pending.kind !== 'approval' && !text.trim()) {
-      showPendingError(errorNode, '请先写下你的回复。');
+      showPendingError(errorNode, 'Write your reply first. · 请先写下你的回复');
       textarea.focus();
       return;
     }
@@ -2120,8 +2174,8 @@
       }
       state.continueVisible = !autoStarted;
       announce(autoStarted
-        ? '回复已发送，正在自动继续执行。'
-        : '回复已发送。当前没有可自动继续的工作。');
+        ? 'Reply sent; the run is continuing automatically.'
+        : 'Reply sent. There is no work to continue automatically.');
       loadSessions({ silent: true });
     } catch (error) {
       state.pendingDraft = text;
@@ -2154,7 +2208,7 @@
       placeholder.appendChild(makeNode(
         'p',
         '',
-        '选择一个会话后，这里会显示团队角色、请求预算与产出文件。'
+        'Select a session to see team roles, request budget and output files here.'
       ));
       els.inspectorBody.appendChild(placeholder);
       return;
@@ -2175,24 +2229,24 @@
   }
 
   function renderOverviewCard(snapshot) {
-    const card = inspectorCard('会话概览');
+    const card = inspectorCard('Session overview');
     const stateInfo = deriveSessionState(snapshot);
     const stateRow = makeNode('div', 'overview-state');
     stateRow.appendChild(makeNode('span', `overview-state-dot tone-${stateInfo?.tone || 'idle'}`));
-    stateRow.appendChild(makeNode('span', '', stateInfo?.label || '就绪'));
+    stateRow.appendChild(makeNode('span', '', stateInfo?.label || 'Ready · 就绪'));
     card.appendChild(stateRow);
 
     const profile = profileById(snapshot.profile);
     const dl = makeNode('dl', 'meta-list');
-    dl.appendChild(metaRow('团队', profile?.label || profileLabel(snapshot.profile)));
-    dl.appendChild(metaRow('模型服务', providerLabel(snapshot.provider)));
-    dl.appendChild(metaRow('模型', snapshot.model || providerModel(snapshot.provider) || '—'));
+    dl.appendChild(metaRow('Team', profile?.label || profileLabel(snapshot.profile)));
+    dl.appendChild(metaRow('Model provider', providerLabel(snapshot.provider)));
+    dl.appendChild(metaRow('Model', snapshot.model || providerModel(snapshot.provider) || '—'));
     card.appendChild(dl);
 
     const stats = budgetStats(snapshot);
     const budget = makeNode('div', 'budget-block');
     const budgetHead = makeNode('div', 'budget-head');
-    budgetHead.appendChild(makeNode('span', 'budget-label', '请求预算'));
+    budgetHead.appendChild(makeNode('span', 'budget-label', 'Request budget'));
     const usedText = stats.usedKnown ? String(stats.used) : '—';
     const maxText = stats.maxKnown ? String(stats.max) : '—';
     budgetHead.appendChild(makeNode('strong', 'budget-count', `${usedText} / ${maxText}`));
@@ -2204,20 +2258,20 @@
       stats.maxKnown ? stats.max : null
     );
     const ariaParts = [];
-    ariaParts.push(stats.usedKnown ? `已用 ${stats.used} 次` : '已用次数暂未提供');
-    if (stats.maxKnown) ariaParts.push(`共 ${stats.max} 次`);
-    if (stats.remaining !== null) ariaParts.push(`剩余 ${stats.remaining} 次`);
-    meter.setAttribute('aria-label', `请求预算：${ariaParts.join('，')}`);
+    ariaParts.push(stats.usedKnown ? `Used ${stats.used} requests` : 'Requests used unavailable');
+    if (stats.maxKnown) ariaParts.push(`Limit ${stats.max} requests`);
+    if (stats.remaining !== null) ariaParts.push(`Remaining ${stats.remaining} requests`);
+    meter.setAttribute('aria-label', `Request budget: ${ariaParts.join(', ')}`);
     budget.appendChild(meter);
-    let budgetHelp = '预算信息暂未提供。';
+    let budgetHelp = 'Budget information is unavailable.';
     if (stats.exhausted) {
-      budgetHelp = '请求预算已用尽；可在下方显式提高预算，已用次数不会重置。';
+      budgetHelp = 'The request budget is exhausted. Raise it below; used requests will not reset.';
     } else if (stats.usedKnown && stats.remaining !== null) {
-      budgetHelp = `剩余 ${stats.remaining} 次请求。`;
+      budgetHelp = `${stats.remaining} requests remaining.`;
     } else if (stats.usedKnown) {
-      budgetHelp = `已用 ${stats.used} 次，预算上限暂未提供。`;
+      budgetHelp = `${stats.used} requests used; the budget limit is unavailable.`;
     } else if (stats.maxKnown && !stats.usedKnown) {
-      budgetHelp = `预算上限 ${stats.max} 次，已用次数暂未提供。`;
+      budgetHelp = `Budget limit ${stats.max} requests; requests used is unavailable.`;
     }
     budget.appendChild(makeNode('p', 'budget-help', budgetHelp));
     appendBudgetIncrease(budget, snapshot, stats);
@@ -2226,15 +2280,15 @@
     const policy = snapshot.execution_policy || null;
     if (policy) {
       const policyNote = policy.require_execution_approval
-        ? '运行 Python 前需要你的审批。'
-        : '日常 Python 在只读、离线沙盒中运行。关键操作和澄清问题会暂停等待。';
+        ? 'Running Python requires your approval.'
+        : 'Routine Python runs in a read-only, offline sandbox. Key operations and clarification questions pause for you.';
       card.appendChild(makeNode('p', 'inspector-note', policyNote));
     }
 
     if (!state.config?.allow_live) {
-      card.appendChild(makeNode('p', 'inspector-note', '当前未启用模型，会话不会自动运行。'));
+      card.appendChild(makeNode('p', 'inspector-note', 'Models are not enabled, so this session will not run automatically.'));
     } else if (!providerConfigured(snapshot.provider)) {
-      card.appendChild(makeNode('p', 'inspector-note', '所选模型服务尚未配置，当前不会运行。'));
+      card.appendChild(makeNode('p', 'inspector-note', 'The selected model provider is not configured, so it will not run.'));
     }
     return card;
   }
@@ -2249,7 +2303,7 @@
       state.budgetNotice = '';
     }
     const wrapper = makeNode('div', 'budget-increase');
-    const label = makeNode('label', 'field-label', '提高请求预算');
+    const label = makeNode('label', 'field-label', 'Increase request budget');
     label.htmlFor = 'budgetIncreaseInput';
     wrapper.appendChild(label);
     const row = makeNode('div', 'budget-increase-row');
@@ -2262,7 +2316,7 @@
     input.step = '1';
     input.inputMode = 'numeric';
     input.value = state.budgetDraft || String(stats.max);
-    const button = makeNode('button', 'btn subtle small', state.budgetBusy ? '正在提高…' : '提高预算并继续');
+    const button = makeNode('button', 'btn subtle small', state.budgetBusy ? 'Increasing…' : 'Increase budget and continue · 提高预算');
     button.type = 'button';
     button.id = 'budgetIncreaseBtn';
     button.disabled = state.budgetBusy || !validBudgetTarget(input.value, stats, limits);
@@ -2275,12 +2329,12 @@
     row.appendChild(button);
     wrapper.appendChild(row);
     if (stats.max >= limits.max) {
-      wrapper.appendChild(makeNode('p', 'budget-help', `已达到本服务预算上限 ${limits.max} 次。`));
+      wrapper.appendChild(makeNode('p', 'budget-help', `The provider budget limit of ${limits.max} requests has been reached.`));
     } else {
       wrapper.appendChild(makeNode(
         'p',
         'budget-help',
-        `可改为 ${stats.max + 1}–${limits.max} 次，保留已用次数。`
+        `Set ${stats.max + 1}–${limits.max} requests; used requests are preserved.`
       ));
     }
     if (state.budgetNotice && state.budgetSessionId === sessionId) {
@@ -2303,7 +2357,7 @@
     const limits = budgetLimits();
     const target = Number.parseInt(rawValue, 10);
     if (!validBudgetTarget(rawValue, stats, limits)) {
-      showError(`新预算必须大于当前 ${stats.max} 次且不超过 ${limits.max} 次。`);
+      showError(`The new budget must be greater than ${stats.max} and no more than ${limits.max} requests.`);
       return;
     }
     if (state.budgetBusy) return;
@@ -2315,7 +2369,10 @@
         `/sessions/${encodeURIComponent(sessionId)}/budget`,
         { method: 'POST', body: { max_requests: target } }
       ));
-      const notice = response?.budget_change?.message || response?.message || `预算上限已提高到 ${target} 次。`;
+      const notice = safeErrorMessage(
+        response?.budget_change?.message || response?.message,
+        `Budget limit raised to ${target} requests.`
+      );
       state.budgetNotice = String(notice);
       state.budgetDraft = String(target);
       if (state.sessionId === sessionId) {
@@ -2350,7 +2407,7 @@
   function renderJobCard(snapshot) {
     const job = snapshot.job || {};
     const auto = job.auto === true || job.mode === 'auto';
-    const card = inspectorCard(auto ? '自动运行' : '本批运行');
+    const card = inspectorCard(auto ? 'Auto run' : 'Batch run');
     const head = card.querySelector('.inspector-card-head');
     if (head) {
       head.appendChild(makeNode('span', `job-status tone-${statusTone(job.status)}`, jobStatusLabel(job)));
@@ -2358,7 +2415,7 @@
     const stepsCompleted = Number.isFinite(Number(job.steps_completed)) ? Number(job.steps_completed) : 0;
     const maxSteps = Number.isFinite(Number(job.max_steps)) ? Number(job.max_steps) : 0;
     const detail = makeNode('div', 'job-steps');
-    detail.appendChild(makeNode('span', '', auto ? '自动执行步骤' : '本批步骤'));
+    detail.appendChild(makeNode('span', '', auto ? 'Auto run steps' : 'Batch steps'));
     detail.appendChild(makeNode('strong', '', maxSteps > 0 ? `${stepsCompleted} / ${maxSteps}` : `${stepsCompleted}`));
     card.appendChild(detail);
 
@@ -2367,8 +2424,8 @@
     meter.setAttribute(
       'aria-label',
       maxSteps > 0
-        ? `${auto ? '自动执行' : '本批执行'}进度：已完成 ${stepsCompleted} 步，共 ${maxSteps} 步`
-        : `${auto ? '自动执行' : '本批执行'}进度：已完成 ${stepsCompleted} 步`
+        ? `${auto ? 'Auto run' : 'Batch run'} progress: ${stepsCompleted} of ${maxSteps} steps complete`
+        : `${auto ? 'Auto run' : 'Batch run'} progress: ${stepsCompleted} steps complete`
     );
     card.appendChild(meter);
 
@@ -2378,26 +2435,23 @@
         'p',
         'job-note',
         auto
-          ? `正在自动执行：已完成 ${stepsCompleted} 步，本批最多 ${maxSteps} 步，并发上限 ${parallel}。将在完成、需要你回复/审批、停止或预算用尽时结束。`
-          : `正在执行本批 ${stepsCompleted}/${maxSteps} 步，并发上限 ${parallel}。`
+          ? `Auto run in progress: ${stepsCompleted} of up to ${maxSteps} steps complete, with up to ${parallel} running in parallel. It stops when complete, when your reply or approval is needed, when stopped, or when the budget runs out.`
+          : `Running this batch: ${stepsCompleted}/${maxSteps} steps, with up to ${parallel} in parallel.`
       ));
     }
     if (job.pause_requested) {
-      card.appendChild(makeNode('p', 'job-note', '停止请求已收到，将在当前步骤结束后生效。'));
+      card.appendChild(makeNode('p', 'job-note', 'Stop requested; it takes effect after the current step.'));
     }
     if (job.status === 'paused') {
-      card.appendChild(makeNode('p', 'job-note', '任务已暂停。你可以发送新的消息或继续执行。'));
+      card.appendChild(makeNode('p', 'job-note', 'The task is paused. You can send a new message or continue the run.'));
     }
     const root = snapshot.summary?.tasks?.['1'];
     const error = job.error || (root?.status === 'failed' ? root.error : null);
     if (job.status === 'error' || error) {
-      const errorText = error?.code === 'provider_output_limit'
-        ? '模型回复达到单次输出上限。已保存工作进度。'
-        : (error?.message || '任务执行时出错。');
-      card.appendChild(makeNode('p', 'job-error', errorText));
+      card.appendChild(makeNode('p', 'job-error', jobErrorText(error)));
     }
     if (budgetStats(snapshot).exhausted) {
-      card.appendChild(makeNode('p', 'job-note is-warning', '请求预算已用尽，可在上方显式提高预算后继续；累计用量不会重置。'));
+      card.appendChild(makeNode('p', 'job-note is-warning', 'The request budget is exhausted. Raise it above to continue; cumulative usage will not reset.'));
     }
     if (state.stopNotice && snapshot.id === state.sessionId) {
       card.appendChild(makeNode('p', 'job-note', state.stopNotice));
@@ -2406,10 +2460,10 @@
   }
 
   function renderRolesCard(snapshot) {
-    const card = inspectorCard('团队角色');
+    const card = inspectorCard('Team roles');
     const roles = safeArray(snapshot.roles);
     if (!roles.length) {
-      card.appendChild(makeNode('p', 'inspector-empty', '暂无角色信息。'));
+      card.appendChild(makeNode('p', 'inspector-empty', 'No role information yet.'));
       return card;
     }
     const list = makeNode('div', 'role-list');
@@ -2427,7 +2481,7 @@
       meta.appendChild(dot);
       meta.appendChild(makeNode('span', '', statusLabel(role.status)));
       if (Number.isFinite(Number(role.turns))) {
-        meta.appendChild(makeNode('span', 'role-turns', `${Number(role.turns)} 轮`));
+        meta.appendChild(makeNode('span', 'role-turns', `${Number(role.turns)} turns`));
       }
       info.appendChild(meta);
       row.appendChild(info);
@@ -2435,17 +2489,17 @@
         const channelButton = makeNode('button', 'role-channel-btn');
         channelButton.type = 'button';
         channelButton.dataset.openChannel = String(role.agent_id);
-        channelButton.textContent = '私聊';
+        channelButton.textContent = 'Chat · 私聊';
         channelButton.setAttribute(
           'aria-label',
           isLeadRole(role.agent_id)
-            ? `打开与负责人 ${roleLabel} 的私聊频道`
-            : `打开与 ${roleLabel} 的私聊频道`
+            ? `Open private chat with lead ${roleLabel}`
+            : `Open private chat with ${roleLabel}`
         );
         row.appendChild(channelButton);
       } else {
         row.classList.add('is-current');
-        row.appendChild(makeNode('span', 'role-current', '当前'));
+        row.appendChild(makeNode('span', 'role-current', 'Current'));
       }
       list.appendChild(row);
     });
@@ -2454,15 +2508,15 @@
   }
 
   function renderFilesCard(snapshot) {
-    const card = inspectorCard('产出文件');
+    const card = inspectorCard('Output files');
     const files = safeArray(snapshot.files);
     if (!files.length) {
       const empty = makeNode('div', 'files-empty');
       empty.appendChild(makeIcon('file'));
       if (state.channel === 'group') {
-        empty.appendChild(makeNode('p', '', '群组不展示角色私有产出文件，切换到对应角色频道查看私聊与私有产出。'));
+        empty.appendChild(makeNode('p', '', 'Private role output files are not shown in the group. Switch to a role channel to view private chats and output.'));
       } else {
-        empty.appendChild(makeNode('p', '', '暂无产出文件'));
+        empty.appendChild(makeNode('p', '', 'No output files yet'));
       }
       card.appendChild(empty);
       return card;
@@ -2480,7 +2534,7 @@
       const filename = path.split('/').pop() || path;
       info.appendChild(makeNode('span', 'file-name', filename));
       const meta = makeNode('div', 'file-meta-row');
-      meta.appendChild(makeNode('span', '', agentId ? roleName(agentId) : '团队'));
+      meta.appendChild(makeNode('span', '', agentId ? roleName(agentId) : 'Team'));
       meta.appendChild(makeNode('span', '', formatBytes(file.size_bytes)));
       info.appendChild(meta);
       row.appendChild(info);
@@ -2491,8 +2545,8 @@
       preview.dataset.agentId = agentId;
       preview.dataset.filePath = path;
       preview.appendChild(makeIcon('eye'));
-      preview.appendChild(document.createTextNode('预览'));
-      preview.setAttribute('aria-label', `预览 ${filename}`);
+      preview.appendChild(document.createTextNode('Preview'));
+      preview.setAttribute('aria-label', `Preview ${filename}`);
       actions.appendChild(preview);
 
       const download = document.createElement('a');
@@ -2500,8 +2554,8 @@
       download.href = fileUrl(agentId, path, true);
       download.download = filename;
       download.appendChild(makeIcon('download'));
-      download.appendChild(document.createTextNode('下载'));
-      download.setAttribute('aria-label', `下载 ${filename}`);
+      download.appendChild(document.createTextNode('Download'));
+      download.setAttribute('aria-label', `Download ${filename}`);
       actions.appendChild(download);
       row.appendChild(actions);
       list.appendChild(row);
@@ -2556,7 +2610,7 @@
     updateComposerAvailability();
     const pendingId = snapshot.pending?.request_id || '';
     if (pendingId && pendingId !== previousPendingId) {
-      announce(snapshot.pending?.kind === 'approval' ? '有新的执行审阅需要你处理。' : '有新的问题需要你回复。');
+      announce(snapshot.pending?.kind === 'approval' ? 'A new run review needs your attention.' : 'A new question needs your reply.');
     }
     schedulePoll();
   }
@@ -2757,7 +2811,7 @@
           schedulePoll(0);
         }
       }
-      announce('消息已发送。');
+      announce('Message sent.');
       loadSessions({ silent: true });
       if (stillSameSession && shouldAutoRun(snapshot)) {
         const started = await runSession(sessionId, { auto: true, source: 'send' });
@@ -2769,7 +2823,7 @@
         els.messageInput.value = raw;
       }
       showError(friendlyError(error));
-      announce('消息发送失败。');
+      announce('Message failed to send.');
       if (currentDraftKey() === key) els.messageInput.focus();
     } finally {
       state.sendBusy = false;
@@ -2785,11 +2839,11 @@
     const auto = opts.auto !== false;
     if (!sessionId || state.runBusy) return false;
     if (!state.config?.allow_live) {
-      showError('模型未启用，当前无法运行。');
+      showError('Model access is not enabled, so this cannot run. · 模型未启用');
       return false;
     }
     if (state.sessionId === sessionId && state.snapshot && !providerConfigured(state.snapshot.provider)) {
-      showError('所选模型服务尚未配置，当前无法运行。');
+      showError('The selected model provider is not configured, so this cannot run. · 模型服务未配置');
       return false;
     }
     const body = auto
@@ -2816,7 +2870,7 @@
         updateComposerAvailability();
         schedulePoll(POLL_BUSY_MS);
       }
-      announce(auto ? '已开始自动执行。' : '已开始执行。');
+      announce(auto ? 'Automatic run started.' : 'Run started.');
       loadSessions({ silent: true });
       return true;
     } catch (error) {
@@ -2850,14 +2904,14 @@
           state.snapshot.busy = response.job.status === 'running' || response.job.status === 'queued';
         }
         state.stopNotice = response?.job?.pause_requested
-          ? '停止请求已收到，将在当前步骤结束后生效。'
-          : '已请求停止。';
+          ? 'Stop requested; it takes effect after the current step.'
+          : 'Stop requested.';
         renderHeader();
         renderComposer();
         renderInspector();
         schedulePoll(POLL_BUSY_MS);
       }
-      announce('已请求停止。');
+      announce('Stop requested.');
     } catch (error) {
       showError(friendlyError(error));
     } finally {
@@ -2889,7 +2943,7 @@
       els.budgetInput.value = String(limits.default);
     }
     if (els.budgetHelp) {
-      els.budgetHelp.textContent = `${limits.min}–${limits.max} 次，默认 ${limits.default} 次。用于限制本次会话的模型请求总量；会话内累计，刷新不会重置。`;
+      els.budgetHelp.textContent = `${limits.min}–${limits.max} requests, default ${limits.default}. Limits the total model requests for this session; usage accumulates and is not reset by a refresh.`;
     }
     els.profileCards.replaceChildren();
     els.providerCards.replaceChildren();
@@ -2901,7 +2955,7 @@
     const spinner = makeNode('span', 'spinner');
     spinner.setAttribute('aria-hidden', 'true');
     els.newSessionLoading.appendChild(spinner);
-    els.newSessionLoading.appendChild(makeNode('span', '', '正在读取团队配置…'));
+    els.newSessionLoading.appendChild(makeNode('span', '', 'Loading team configuration…'));
     els.newSessionError.hidden = true;
     els.newSessionError.textContent = '';
     els.newSessionNotice.hidden = true;
@@ -2927,7 +2981,7 @@
       if (state.config) {
         finishNewSessionConfig(state.config);
         if (state.newSessionOpen) {
-          showNewSessionError('无法刷新团队配置，正在使用上次读取的配置。');
+          showNewSessionError('Could not refresh team configuration; using the last loaded configuration.');
         }
       } else {
         state.newSessionLoading = false;
@@ -2966,7 +3020,7 @@
     const profiles = state.newSessionProfiles;
     els.profileEmpty.hidden = profiles.length > 0;
     if (!profiles.length) {
-      els.profileEmpty.textContent = '暂无可用团队模板。';
+      els.profileEmpty.textContent = 'No team templates available.';
       return;
     }
     profiles.forEach((profile, profileIndex) => {
@@ -2992,7 +3046,7 @@
       head.appendChild(mark);
       const titleWrap = makeNode('div', 'profile-title-wrap');
       titleWrap.appendChild(makeNode('span', 'profile-name', profile.label));
-      titleWrap.appendChild(makeNode('span', 'profile-count', `${safeArray(profile.roles).length} 个角色`));
+      titleWrap.appendChild(makeNode('span', 'profile-count', `${safeArray(profile.roles).length} roles`));
       head.appendChild(titleWrap);
       const check = makeNode('span', 'profile-check');
       check.appendChild(makeIcon('check'));
@@ -3011,7 +3065,7 @@
         roleList.appendChild(chip);
       });
       if (!safeArray(profile.roles).length) {
-        roleList.appendChild(makeNode('span', 'profile-role-empty', '角色信息暂未提供'));
+        roleList.appendChild(makeNode('span', 'profile-role-empty', 'Role information unavailable'));
       }
       inner.appendChild(roleList);
       label.appendChild(inner);
@@ -3041,14 +3095,14 @@
     const previous = els.memorySourceSelect.value;
     const sessions = compatibleMemorySessions();
     const fragment = document.createDocumentFragment();
-    const none = makeNode('option', '', '不复用记忆');
+    const none = makeNode('option', '', 'Do not reuse memory');
     none.value = '';
     fragment.appendChild(none);
     for (const session of sessions) {
       const option = makeNode(
         'option',
         '',
-        `${session.title ? String(session.title) : '未命名会话'} · ${formatRelative(session.updated_at || session.created_at) || '已有会话'}`
+        `${session.title ? String(session.title) : 'Untitled session'} · ${formatRelative(session.updated_at || session.created_at) || 'Existing session'}`
       );
       option.value = String(session.id);
       fragment.appendChild(option);
@@ -3065,7 +3119,7 @@
     const providers = state.newSessionProviders;
     els.providerEmpty.hidden = providers.length > 0;
     if (!providers.length) {
-      els.providerEmpty.textContent = '暂无可用的模型服务。';
+      els.providerEmpty.textContent = 'No model providers available.';
       return;
     }
     providers.forEach((provider) => {
@@ -3089,12 +3143,12 @@
       inner.appendChild(dot);
       const info = makeNode('div', 'provider-card-info');
       info.appendChild(makeNode('span', 'provider-card-name', provider.label));
-      info.appendChild(makeNode('span', 'provider-card-model', provider.model || '模型未命名'));
+      info.appendChild(makeNode('span', 'provider-card-model', provider.model || 'Unnamed model'));
       inner.appendChild(info);
       const badge = makeNode(
         'span',
         `provider-config-badge ${provider.configured ? 'is-ready' : 'is-missing'}`,
-        provider.configured ? '已配置' : '未配置'
+        provider.configured ? 'Configured' : 'Not configured'
       );
       inner.appendChild(badge);
       label.appendChild(inner);
@@ -3117,9 +3171,9 @@
     const canRun = live && provider?.configured === true;
     let note = '';
     if (!live) {
-      note = '当前未启用模型。开始任务只会创建会话并保存任务，不会运行模型。';
+      note = 'Models are not enabled. Starting a task only creates and saves a session; models will not run.';
     } else if (provider && !provider.configured) {
-      note = '所选模型服务尚未配置。开始任务只会创建会话，不会自动运行。';
+      note = 'The selected model provider is not configured. Starting a task only creates a session; it will not run automatically.';
     }
     if (note) {
       els.newSessionNotice.hidden = false;
@@ -3130,11 +3184,11 @@
       els.newSessionNotice.textContent = '';
     }
     if (canRun) {
-      els.newSessionCostNote.textContent = '开始任务会创建会话并自动执行，直到任务结束、需要你回复/审批、你点击停止或预算用尽，可能产生模型调用费用。';
+      els.newSessionCostNote.textContent = 'Starting a task creates a session and runs automatically until it finishes, needs your reply or approval, is stopped, or runs out of budget. Model calls may incur charges.';
     } else if (live) {
-      els.newSessionCostNote.textContent = '所选模型服务未配置，开始任务只会创建并保存会话。';
+      els.newSessionCostNote.textContent = 'The selected model provider is not configured; starting a task only creates and saves a session.';
     } else {
-      els.newSessionCostNote.textContent = '当前未启用模型，开始任务只会创建并保存会话。';
+      els.newSessionCostNote.textContent = 'Models are not enabled; starting a task only creates and saves a session.';
     }
     els.createSessionBtn.disabled = state.newSessionBusy ||
       state.newSessionLoading ||
@@ -3172,16 +3226,16 @@
     els.newSessionError.hidden = true;
     const task = els.taskInput.value.trim();
     if (!task) {
-      showNewSessionError('请先填写任务描述。');
+      showNewSessionError('Enter a task description first.');
       els.taskInput.focus();
       return;
     }
     if (!state.newSessionProfile) {
-      showNewSessionError('请选择一个团队模板。');
+      showNewSessionError('Choose a team template.');
       return;
     }
     if (!state.newSessionProvider) {
-      showNewSessionError('请选择一个模型服务。');
+      showNewSessionError('Choose a model provider.');
       return;
     }
     const maxRequests = normalizeBudgetValue();
@@ -3199,7 +3253,7 @@
     state.newSessionBusy = true;
     els.createSessionBtn.disabled = true;
     els.createSessionBtn.classList.add('is-loading');
-    els.createSessionBtn.textContent = '正在创建…';
+    els.createSessionBtn.textContent = 'Creating…';
     els.newSessionCancel.disabled = true;
     els.newSessionClose.disabled = true;
     try {
@@ -3209,20 +3263,20 @@
       closeNewSession();
       await activateSession(snapshot);
       loadSessions({ silent: true });
-      announce('会话已创建。');
+      announce('Session created.');
       const activeSnapshot = state.snapshot;
       if (!state.loadError && shouldAutoRun(activeSnapshot)) {
         const started = await runSession(activeSnapshot.id, { auto: true, source: 'create' });
         if (!started) state.continueVisible = true;
       } else {
         announce(state.config?.allow_live
-          ? '会话已创建。所选模型服务未配置，没有自动运行。'
-          : '会话已创建。当前未启用模型，没有自动运行。');
+          ? 'Session created. The selected model provider is not configured, so it did not run automatically.'
+          : 'Session created. Models are not enabled, so it did not run automatically.');
       }
     } catch (error) {
       state.newSessionBusy = false;
       els.createSessionBtn.classList.remove('is-loading');
-      els.createSessionBtn.textContent = '开始任务';
+      els.createSessionBtn.textContent = 'Start task · 开始任务';
       els.newSessionCancel.disabled = false;
       els.newSessionClose.disabled = false;
       showNewSessionError(friendlyError(error));
@@ -3289,9 +3343,9 @@
     state.fileEpoch += 1;
     const epoch = state.fileEpoch;
     const sessionId = state.sessionId;
-    const role = agentId ? roleName(agentId) : '团队';
+    const role = agentId ? roleName(agentId) : 'Team';
     const filename = String(path || '').split('/').pop() || String(path || '');
-    els.fileDialogTitle.textContent = filename || '文件预览';
+    els.fileDialogTitle.textContent = filename || 'File preview';
     els.fileMeta.textContent = `${role} · ${path}`;
     els.fileContent.textContent = '';
     els.fileContent.scrollTop = 0;

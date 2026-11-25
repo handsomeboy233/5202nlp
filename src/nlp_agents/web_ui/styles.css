@@ -565,3 +565,169 @@
     progress { appearance: auto; }
   }
 }
+
+@layer components {
+  .ui-translation {
+    color: var(--muted);
+    font-size: .76rem;
+    font-weight: 500;
+    line-height: 1.45;
+    letter-spacing: normal;
+    text-transform: none;
+    overflow-wrap: anywhere;
+  }
+  .ui-translation-block {
+    display: block;
+    margin-block-start: .16rem;
+  }
+  .ui-translation-inline {
+    display: inline;
+    margin-inline-start: .12em;
+  }
+  .ui-translation:not(.ui-translation-block)::before {
+    content: "·";
+    margin-inline-end: .32em;
+    opacity: .68;
+  }
+  :where(.rail-new, .btn.primary, .send-btn, .midtest-entry) .ui-translation {
+    color: inherit;
+    opacity: .82;
+  }
+  .skip-link .ui-translation { color: inherit; }
+  .brand-copy { min-inline-size: 0; }
+  .brand-name { overflow-wrap: anywhere; }
+  .brand-cn { margin-block-start: .15rem; font-size: .67rem; line-height: 1.3; }
+  .rail-new-label {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+  .rail-new { justify-content: flex-start; text-align: start; }
+  .rail-section-head h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+
+  .topbar { flex-wrap: nowrap; }
+  .topbar-heading { flex: 1 1 0; }
+  .title-line { flex-wrap: wrap; }
+  .topbar-tools { flex: 0 1 auto; flex-wrap: wrap; justify-content: flex-end; min-inline-size: 0; }
+  .midtest-entry { max-inline-size: 19rem; white-space: normal; line-height: 1.3; }
+  .midtest-entry-label { display: inline-flex; flex-wrap: wrap; align-items: baseline; min-inline-size: 0; }
+  .midtest-entry-label .ui-translation { opacity: .75; }
+  .budget-chip-label { display: inline-flex; flex-wrap: wrap; align-items: baseline; min-inline-size: 0; }
+  .status-pill { white-space: nowrap; line-height: 1.3; }
+  .status-pill-dot { margin-block-start: .08rem; }
+  .topbar .provider-model { display: none; }
+
+  :where(.rail-new, .btn, .send-btn, .jump-latest) {
+    min-inline-size: 0;
+    flex-wrap: wrap;
+    line-height: 1.3;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    text-align: center;
+  }
+  .icon-btn { flex-wrap: nowrap; white-space: nowrap; }
+  .send-label {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: center;
+    min-inline-size: 0;
+    column-gap: .1rem;
+  }
+  .send-btn { padding-inline: .8rem; }
+
+  .channel-bar { scrollbar-gutter: stable; }
+  .channel-pill { max-inline-size: min(18rem, 100%); white-space: normal; text-align: start; line-height: 1.3; overflow-wrap: anywhere; }
+  .channel-label { min-inline-size: 0; overflow-wrap: anywhere; }
+
+  .activity-hint { align-items: flex-start; line-height: 1.5; }
+  .activity-hint .hint-lock { margin-block-start: .16rem; }
+  .activity-hint-copy { min-inline-size: 0; }
+  .empty-state h2 .ui-translation-block { margin-block-start: .4rem; font-size: .92rem; line-height: 1.4; }
+  .empty-state p .ui-translation-block { font-size: .82rem; line-height: 1.55; }
+  .jump-latest { white-space: normal; }
+  .jump-latest .ui-translation { color: inherit; opacity: .78; }
+
+  .composer-top { flex-wrap: wrap; row-gap: .2rem; }
+  .composer-channel { min-inline-size: 0; flex-wrap: wrap; line-height: 1.35; }
+  .composer-hint { text-align: end; overflow-wrap: anywhere; }
+  .composer-box, .composer-actions { min-inline-size: 0; }
+  .composer-actions { flex: 0 1 auto; max-inline-size: 50%; flex-wrap: wrap; justify-content: flex-end; }
+  .composer-status { max-inline-size: 18ch; overflow-wrap: anywhere; text-align: end; }
+  .continue-bar { flex-wrap: wrap; }
+  .continue-copy { min-inline-size: 0; align-items: flex-start; }
+  .continue-icon { margin-block-start: .08rem; }
+  .continue-copy .ui-translation { color: inherit; opacity: .8; }
+
+  .inspector-head { min-inline-size: 0; }
+  .inspector-head h2 { min-inline-size: 0; overflow-wrap: anywhere; }
+  .inspector-card-head, .role-row, .file-row { flex-wrap: wrap; row-gap: .2rem; }
+  .role-info, .file-info { min-inline-size: 0; overflow-wrap: anywhere; }
+  .role-meta { flex-wrap: wrap; column-gap: .3rem; row-gap: 0; }
+  .role-turns { white-space: nowrap; }
+  .meta-row { grid-template-columns: minmax(4.2rem, auto) minmax(0, 1fr); }
+  .role-channel-btn, .file-action {
+    min-inline-size: 0;
+    line-height: 1.25;
+    white-space: normal;
+    text-align: center;
+  }
+  .file-actions { flex: 0 1 auto; justify-content: flex-end; margin-inline-start: auto; }
+
+  .modal-head > div { min-inline-size: 0; }
+  .modal-head h2 .ui-translation-block,
+  .file-title-wrap h2 .ui-translation-block { margin-block-start: .28rem; font-size: .86rem; line-height: 1.4; }
+  .field-label { overflow-wrap: anywhere; }
+  .field-label .ui-translation-block,
+  .section-title-row .ui-translation-block,
+  .form-section legend .ui-translation-block { font-size: .73rem; }
+  .field-help .ui-translation-block,
+  .cost-note .ui-translation-block { font-size: .75rem; line-height: 1.5; }
+  .optional-mark, .required-mark { white-space: normal; }
+  .budget-stepper { flex-wrap: wrap; }
+  .budget-stepper .budget-input { min-inline-size: 4rem; }
+  .modal-foot { flex-wrap: wrap; }
+  .modal-foot-actions { flex-wrap: wrap; margin-inline-start: auto; }
+  .file-title-wrap { flex: 1 1 12rem; }
+  .file-head-actions { flex-wrap: wrap; justify-content: flex-end; }
+  .file-head-actions .btn { min-block-size: 2.75rem; }
+  .file-content { overflow-wrap: anywhere; }
+  .profile-card-head { min-inline-size: 0; }
+  .profile-title-wrap { overflow-wrap: anywhere; }
+  .provider-card-info { overflow-wrap: anywhere; }
+}
+
+@layer responsive {
+  @media (width <= 1280px) {
+    .topbar .mini-meter, .midtest-entry-label .ui-translation { display: none; }
+  }
+  @media (width <= 1100px) {
+    .topbar-tools { gap: .25rem; }
+    .midtest-entry { max-inline-size: 15rem; }
+    .file-title-wrap { flex-basis: 10rem; }
+  }
+  @media (width <= 780px) {
+    .topbar { flex-wrap: nowrap; }
+    .topbar-heading { flex: 1 1 0; }
+    .topbar-tools { flex: 0 0 auto; }
+    .midtest-entry { max-inline-size: none; }
+    .midtest-entry-label { display: none; }
+    .midtest-entry-short { display: inline; }
+    .rail-brand { padding-block: 1rem; }
+    .modal-foot-actions { margin-inline-start: auto; }
+  }
+  @media (width <= 480px) {
+    .topbar { gap: .1rem; padding-inline: .4rem; }
+    .topbar-tools { gap: 0; }
+    .midtest-entry { padding-inline: .4rem; }
+    .status-pill { max-inline-size: 100%; white-space: normal; }
+    .brand-cn { font-size: .64rem; }
+    .modal-foot-actions { inline-size: 100%; }
+    .file-head-actions { inline-size: 100%; }
+    .field-label .ui-translation-block { font-size: .71rem; }
+  }
+  @media (width <= 380px) {
+    .midtest-entry { inline-size: 2.75rem; padding-inline: 0; justify-content: center; }
+    .midtest-entry-short { display: none; }
+    .title-line h1 { font-size: 1rem; }
+  }
+}

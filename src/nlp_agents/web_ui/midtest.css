@@ -209,3 +209,69 @@ a:focus-visible { outline: 2px solid #306ec6; outline-offset: 4px; }
 @media (max-width: 25rem) {
   .topbar-inner { align-items: start; flex-direction: column; justify-content: center; padding-block: 0.45rem; }
 }
+
+/* English-first labels with compact Chinese supporting text. */
+.ui-translation {
+  color: #4f6359;
+  font-size: 0.78rem;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: normal;
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+.ui-translation-block { display: block; margin-top: 0.16rem; }
+.ui-translation-inline { display: inline; margin-inline-start: 0.12em; }
+.ui-translation:not(.ui-translation-block)::before { content: "·"; margin-inline-end: 0.32em; opacity: 0.68; }
+
+.archive-topbar .ui-translation,
+.hero .ui-translation { color: #c2d6ca; }
+.hero h1 .ui-translation-block {
+  margin-top: 0.32rem;
+  color: #cfe0d6;
+  font-size: clamp(0.86rem, 1.4vw, 1rem);
+  font-weight: 560;
+  line-height: 1.4;
+}
+.hero-description .ui-translation-block { max-inline-size: 62ch; color: #c2d6ca; }
+.hero-score .ui-translation { color: #bad0c3; font-size: 0.7rem; line-height: 1.35; }
+.hero-score-copy { display: grid; gap: 0.18rem; min-inline-size: 0; }
+.hero-copy { min-inline-size: 0; }
+.hero-description { max-inline-size: 66ch; }
+
+.scenario h2 .ui-translation { color: var(--muted); }
+.task-card { overflow-wrap: anywhere; }
+.task-card h3 .ui-translation { color: var(--muted); }
+.card-actions a {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  max-inline-size: 100%;
+  column-gap: 0.08rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.button-primary { max-inline-size: 100%; line-height: 1.35; }
+.button-primary .ui-translation { color: #2f5748; opacity: 0.85; }
+.archive-footer p { display: flex; flex-wrap: wrap; align-items: baseline; }
+.archive-footer a { display: inline-flex; flex-wrap: wrap; align-items: baseline; }
+.archive-footer .ui-translation { color: var(--muted); }
+
+.topbar-inner { flex-wrap: wrap; }
+.topbar-inner a { display: inline-flex; flex-wrap: wrap; align-items: baseline; }
+.hero-inner { align-items: flex-start; }
+.hero-score { max-inline-size: 100%; }
+
+@media (max-width: 57rem) {
+  .hero-copy { flex: 1 1 auto; }
+}
+
+@media (max-width: 37rem) {
+  .hero-score { inline-size: 100%; justify-content: flex-start; }
+  .hero-score strong { margin-inline-end: 0.2rem; }
+  .card-actions { gap: 0.5rem 0.75rem; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button-primary { transition: none; }
+}
