@@ -275,9 +275,10 @@
       'activityHint', 'jumpLatest', 'jumpLatestCount', 'pendingRegion', 'composerArea',
       'continueBar', 'continueText', 'continueBtn', 'composerForm', 'composerChannel',
       'composerChannelText', 'composerHint', 'nextTaskHint', 'messageInput', 'sendState', 'stopBtn',
-      'nextTaskBtn', 'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
+      'nextTaskBtn', 'nextTaskSlidesOption', 'nextTaskSlidesInput', 'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
+      'enableWebInput', 'enableHtmlSlidesInput',
       'gitOption', 'enableGitInput', 'gitOptionTarget',
       'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
       'newSessionNotice',
@@ -473,6 +474,39 @@
       source.can_start_next_task === true;
   }
 
+  function resetNewSessionResearchOptions() {
+    if (els.enableWebInput) els.enableWebInput.checked = false;
+    if (els.enableHtmlSlidesInput) els.enableHtmlSlidesInput.checked = false;
+  }
+
+  function controlIsAvailable(input) {
+    if (!input || input.disabled === true || input.isConnected === false) return false;
+    if (input.closest('[hidden], [aria-hidden="true"]')) return false;
+    if (typeof input.checkVisibility === 'function' && input.checkVisibility() === false) return false;
+    return true;
+  }
+
+  function newSessionResearchOptionSelected(input) {
+    if (!input || input.checked !== true) return false;
+    if (!state.newSessionOpen || els.newSessionDialog?.open !== true) return false;
+    if (!els.newSessionFields || els.newSessionFields.hidden) return false;
+    return controlIsAvailable(input);
+  }
+
+  function nextTaskHtmlSlidesRequested(snapshot) {
+    const option = els.nextTaskSlidesOption;
+    const input = els.nextTaskSlidesInput;
+    if (!snapshot || !option || !input) return false;
+    if (state.channel !== 'group' || !canStartNextTask(snapshot)) return false;
+    if (currentTaskId(snapshot) !== '1') return false;
+    if (option.hidden || input.checked !== true) return false;
+    return controlIsAvailable(input);
+  }
+
+  function resetNextTaskHtmlSlides() {
+    if (els.nextTaskSlidesInput) els.nextTaskSlidesInput.checked = false;
+  }
+
   function deriveSessionState(snapshot) {
     if (!snapshot) return null;
     const taskId = currentTaskId(snapshot);
@@ -506,7 +540,6 @@
     }
     if (taskFailed) return { label: 'Run failed · 执行失败', tone: 'error', taskId };
     if (taskDelivered) return { label: 'Delivered · 已交付', tone: 'done', taskId };
-    if (taskStatus === 'running') return { label: 'Running · 运行中', tone: 'running', taskId };
     if (taskStatus === 'waiting_human') return { label: 'Waiting for reply · 等待回复', tone: 'pending', taskId };
     if (taskStatus === 'paused') return { label: 'Paused · 已暂停', tone: 'paused', taskId };
     if (taskStatus === 'stopped') return { label: 'Stopped · 已停止', tone: 'paused', taskId };
@@ -1242,10 +1275,7 @@
         const dot = makeNode('span', 'status-pill-dot');
         dot.setAttribute('aria-hidden', 'true');
         els.topbarStatus.appendChild(dot);
-        const statusText = sessionState.taskId
-          ? `Task ${sessionState.taskId} · ${sessionState.label}`
-          : sessionState.label;
-        els.topbarStatus.appendChild(document.createTextNode(statusText));
+        els.topbarStatus.appendChild(document.createTextNode(sessionState.label));
         if (sessionState.taskId) {
           els.topbarStatus.dataset.taskId = sessionState.taskId;
           els.topbarStatus.setAttribute(
@@ -1446,6 +1476,8 @@
       if (els.continueBar) els.continueBar.hidden = true;
       if (els.nextTaskBtn) els.nextTaskBtn.hidden = true;
       if (els.nextTaskHint) els.nextTaskHint.hidden = true;
+      if (els.nextTaskSlidesOption) els.nextTaskSlidesOption.hidden = true;
+      if (els.nextTaskSlidesInput) els.nextTaskSlidesInput.checked = false;
       return;
     }
     els.composerArea.hidden = false;
@@ -1494,6 +1526,13 @@
       if (showNextTask) {
         els.nextTaskHint.textContent =
           `Ordinary Send revises Task ${taskId}. Use Next task to start a separate task. · 普通发送只会修订当前题；使用“下一题”启动独立任务。`;
+      }
+    }
+    if (els.nextTaskSlidesOption) {
+      const showTask2Slides = showNextTask && taskId === '1';
+      els.nextTaskSlidesOption.hidden = !showTask2Slides;
+      if (!showTask2Slides && els.nextTaskSlidesInput) {
+        els.nextTaskSlidesInput.checked = false;
       }
     }
     if (!els.messageInput || !els.sendBtn) return;
@@ -2431,12 +2470,15 @@
       row.dataset.taskId = taskId;
       row.dataset.currentTask = isCurrent ? 'true' : 'false';
       if (isCurrent) row.setAttribute('aria-current', 'step');
-      const parts = [`Task ${taskId}`, statusLabel(status)];
+      const waitingForWork = isCurrent && status === 'running' && !snapshot.busy;
+      const displayState = waitingForWork ? deriveSessionState(snapshot) : null;
+      const taskLabel = displayState?.label || statusLabel(status);
+      const parts = [`Task ${taskId}`, taskLabel];
       if (isCurrent) parts.push('current');
       else if (status === 'delivered') parts.push('previous');
       row.setAttribute('aria-label', parts.join(', '));
       row.appendChild(makeNode('span', 'task-status-name', `Task ${taskId}`));
-      row.appendChild(makeNode('span', `task-status-value tone-${statusTone(status)}`, statusLabel(status)));
+      row.appendChild(makeNode('span', `task-status-value tone-${displayState?.tone || statusTone(status)}`, taskLabel));
       if (isCurrent) {
         row.appendChild(makeNode('span', 'task-status-current', 'Current · 当前'));
       } else if (status === 'delivered') {
@@ -2894,6 +2936,7 @@
     state.pendingDraftRequest = '';
     state.draftKeyRendered = '';
     state.unread = 0;
+    resetNextTaskHtmlSlides();
     resetTimeline();
     clearError();
     renderAll({ forceBottom: true });
@@ -3086,13 +3129,21 @@
     const channel = state.channel;
     const key = currentDraftKey();
     const expectedTaskId = currentTaskId(snapshot);
+    const htmlSlidesRequested = nextTaskHtmlSlidesRequested(snapshot);
     state.drafts.set(key, raw);
     state.nextTaskBusy = true;
     updateComposerAvailability();
     try {
       const response = await queueWrite(() => request(
         `/sessions/${encodeURIComponent(sessionId)}/next-task`,
-        { method: 'POST', body: { text: raw, expected_task_id: expectedTaskId } }
+        {
+          method: 'POST',
+          body: {
+            text: raw,
+            expected_task_id: expectedTaskId,
+            enable_html_slides: htmlSlidesRequested
+          }
+        }
       ));
       if (currentDraftKey() === key && input && input.value === raw) {
         state.drafts.delete(key);
@@ -3100,6 +3151,7 @@
         state.draftKeyRendered = key;
       }
       const stillSameSession = state.sessionId === sessionId && state.sessionEpoch === sessionEpoch;
+      if (stillSameSession) resetNextTaskHtmlSlides();
       if (stillSameSession) {
         if (state.channel === channel) {
           applySnapshot(response, { source: 'next-task', forceBottom: true });
@@ -3235,6 +3287,8 @@
     if (els.enableGitInput) els.enableGitInput.checked = false;
     if (els.gitOption) els.gitOption.hidden = true;
     if (els.gitOptionTarget) els.gitOptionTarget.textContent = '';
+    resetNewSessionResearchOptions();
+    resetNextTaskHtmlSlides();
     if (els.memorySourceSelect) els.memorySourceSelect.value = '';
     const limits = budgetLimits();
     if (els.budgetInput) {
@@ -3560,7 +3614,9 @@
       profile: state.newSessionProfile,
       provider: state.newSessionProvider,
       task,
-      max_requests: maxRequests
+      max_requests: maxRequests,
+      enable_web: newSessionResearchOptionSelected(els.enableWebInput),
+      enable_html_slides: newSessionResearchOptionSelected(els.enableHtmlSlidesInput)
     };
     if (title) body.title = title;
     const memorySource = els.memorySourceSelect?.value;
@@ -3579,6 +3635,8 @@
       const snapshot = await queueWrite(() => request('/sessions', { method: 'POST', body }));
       state.newSessionBusy = false;
       els.createSessionBtn.classList.remove('is-loading');
+      resetNewSessionResearchOptions();
+      resetNextTaskHtmlSlides();
       closeNewSession();
       await activateSession(snapshot);
       loadSessions({ silent: true });
@@ -3624,6 +3682,7 @@
     state.pendingDraft = '';
     state.pendingDraftRequest = '';
     state.draftKeyRendered = '';
+    resetNextTaskHtmlSlides();
     resetTimeline();
     clearError();
     renderAll({ forceBottom: true });

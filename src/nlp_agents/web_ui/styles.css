@@ -351,6 +351,14 @@
   }
   .next-task-btn { border-color: #b9d0c1; background: var(--tint); color: var(--accent); }
   .next-task-btn:not(:disabled):hover { background: #d6e8dd; border-color: #a9c4b3; }
+  .next-task-slide-option {
+    margin: 0 .75rem .48rem;
+    padding: .5rem .6rem;
+    border: 1px solid var(--line);
+    border-radius: var(--radius);
+    background: var(--surface);
+  }
+  .next-task-slide-option .field-help { margin-block-start: 0; }
   .composer-box { padding: .25rem .48rem .45rem .68rem; align-items: flex-end; }
   #messageInput {
     flex: 1;
@@ -498,6 +506,8 @@
   .modal-foot-actions { flex: none; }
   .form-section { margin-block-end: 1rem; }
   .git-option { padding: .64rem .72rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .option-stack { display: grid; gap: .5rem; }
+  .option-card { padding: .64rem .72rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .checkbox-row { display: flex; align-items: flex-start; gap: .55rem; cursor: pointer; }
   .checkbox-input { flex: none; inline-size: 1.05rem; block-size: 1.05rem; margin-block-start: .18rem; }
   .checkbox-copy { display: grid; min-inline-size: 0; gap: .16rem; }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import shutil
@@ -1235,6 +1236,132 @@ def test_file_bounds_symlinks_origin_host_and_private_config(server_factory):
     assert status == 400
 
 
+def test_registered_html_download_is_complete_but_preview_stays_bounded(server_factory):
+    client, _ = server_factory(allow_live=False)
+    session_id = create_session(client, enable_html_slides=True)["id"]
+    runtime = team_web.TeamRuntime.load(
+        client.sessions_root / session_id / "session.json"
+    )
+    source = "# Large renderer export\n\n" + "Body.\n\n" * 7000
+    runtime.workspaces["lead"].write_text("large-deck.md", source)
+    export = runtime.export_slides(
+        "lead", "1", "large-deck.md", "large-deck.html", "Large deck"
+    )
+    expected = (
+        runtime.workspaces["lead"].agent_dir / "large-deck.html"
+    ).read_bytes()
+    assert len(expected) == export["size_bytes"]
+    assert len(expected) > team_web.MAX_FILE_BYTES
+    assert expected.rstrip().endswith(b"</script>\n</body>\n</html>")
+
+    query = urlencode({"agent_id": "lead", "path": "large-deck.html"})
+    status, _, preview = client.request("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert preview["truncated"] is True
+    preview_bytes = preview["content"].encode("utf-8")
+    assert len(preview_bytes) == team_web.MAX_FILE_BYTES
+    assert not preview_bytes.rstrip().endswith(b"</html>")
+
+    query = urlencode(
+        {"agent_id": "lead", "path": "large-deck.html", "download": "1"}
+    )
+    status, headers, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert raw == expected
+    lowered = {key.lower(): value for key, value in headers.items()}
+    assert lowered["content-type"].startswith("text/plain")
+    assert lowered["content-disposition"].startswith("attachment;")
+    assert lowered["content-length"] == str(len(expected))
+
+    unregistered = (
+        b"<html><body>"
+        + b"u" * (team_web.MAX_FILE_BYTES + 1024)
+        + b"</body></html>"
+    )
+    (runtime.workspaces["lead"].agent_dir / "unregistered.html").write_bytes(
+        unregistered
+    )
+    query = urlencode({"agent_id": "lead", "path": "unregistered.html"})
+    status, _, preview = client.request("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert preview["truncated"] is True
+    query = urlencode(
+        {"agent_id": "lead", "path": "unregistered.html", "download": "1"}
+    )
+    status, _, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert raw == unregistered[: team_web.MAX_FILE_BYTES]
+
+
+def test_registered_html_download_rejects_redacted_export_and_clean_hash_matches(
+    server_factory,
+):
+    sentinel = "sk-SENTINEL-DOWNLOAD-123456"
+    client, _ = server_factory(
+        allow_live=False, private_config={"DEEPSEEK_API_KEY": sentinel}
+    )
+    session_id = create_session(client, enable_html_slides=True)["id"]
+    runtime = team_web.TeamRuntime.load(
+        client.sessions_root / session_id / "session.json"
+    )
+    source = "# Synthetic sentinel deck\n\nCredential: " + sentinel + "\n"
+    runtime.workspaces["lead"].write_text("sentinel-deck.md", source)
+    sentinel_export = runtime.export_slides(
+        "lead", "1", "sentinel-deck.md", "sentinel-deck.html", "Sentinel deck"
+    )
+    sentinel_file = runtime.workspaces["lead"].agent_dir / "sentinel-deck.html"
+    sentinel_bytes = sentinel_file.read_bytes()
+    assert sentinel.encode() in sentinel_bytes
+    assert hashlib.sha256(sentinel_bytes).hexdigest() == sentinel_export["sha256"]
+
+    query = urlencode(
+        {"agent_id": "lead", "path": "sentinel-deck.html", "download": "1"}
+    )
+    status, _, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 409
+    assert sentinel.encode() not in raw
+    assert b"export_redacted" in raw
+
+    ordinary = runtime.workspaces["lead"].agent_dir / "ordinary.md"
+    ordinary.write_text(f"Credential: {sentinel}", encoding="utf-8")
+    query = urlencode({"agent_id": "lead", "path": "ordinary.md"})
+    status, _, preview = client.request(
+        "GET", f"/api/sessions/{session_id}/file?{query}"
+    )
+    assert status == 200
+    assert sentinel not in preview["content"]
+    query = urlencode({"agent_id": "lead", "path": "ordinary.md", "download": "1"})
+    status, _, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert sentinel.encode() not in raw
+
+    runtime.workspaces["lead"].write_text("clean-deck.md", "# Clean deck\n\nAll clear.\n")
+    clean_export = runtime.export_slides(
+        "lead", "1", "clean-deck.md", "clean-deck.html", "Clean deck"
+    )
+    clean_file = runtime.workspaces["lead"].agent_dir / "clean-deck.html"
+    clean_bytes = clean_file.read_bytes()
+    assert hashlib.sha256(clean_bytes).hexdigest() == clean_export["sha256"]
+    query = urlencode(
+        {"agent_id": "lead", "path": "clean-deck.html", "download": "1"}
+    )
+    status, _, raw = client.raw("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200
+    assert raw == clean_bytes
+
+
+def test_truncated_utf8_preview_ends_at_a_character_boundary(server_factory):
+    client, _ = server_factory()
+    session_id = create_session(client)["id"]
+    runtime = client.server.app._load_runtime(client.server.app.records[session_id], with_factory=False)
+    path = runtime.workspaces["lead"].agent_dir / "notice.md"
+    prefix = b"a" * (team_web.MAX_FILE_BYTES - 1)
+    path.write_bytes(prefix + "班次".encode())
+    query = urlencode({"agent_id": "lead", "path": "notice.md"})
+    status, _, body = client.request("GET", f"/api/sessions/{session_id}/file?{query}")
+    assert status == 200 and body["truncated"] and body["content"].encode() == prefix
+
+
 def test_provider_failure_does_not_echo_secret(server_factory):
     secret = "sk-VERYSECRET123456"
     failing = FailingFactory(secret)
@@ -1589,6 +1716,7 @@ def test_headless_lead_render_shows_each_reply_once_without_billing(server_facto
         "--disable-gpu",
         "--disable-dev-shm-usage",
         "--disable-background-networking",
+        "--no-proxy-server",
         "--no-first-run",
         "--host-resolver-rules=MAP * 0.0.0.0",
         f"--user-data-dir={profile}",
@@ -1656,6 +1784,327 @@ def _delivery_calls(name, summary):
             call(f"finish-{name}", "finish_task", summary=summary),
         ]
     )
+
+
+def test_create_session_web_and_html_flags_are_strict_and_independent(server_factory):
+    client, _ = server_factory(allow_live=False)
+
+    omitted = create_session(client)
+    omitted_state = _state(client, omitted["id"])
+    assert omitted_state["config"]["web_enabled"] is False
+    assert omitted_state["config"]["web_max_requests"] == 35
+    assert omitted_state["config"]["web_timeout"] == 6
+    assert omitted_state["config"]["web_dns_mode"] == "public-doh"
+    assert omitted_state["config"]["html_tasks"] == []
+    assert omitted["summary"]["services"]["web"]["enabled"] is False
+    assert omitted["summary"]["services"]["web"]["max_requests"] == 35
+    assert omitted["summary"]["html_tasks"] == []
+
+    disabled = create_session(client, enable_web=False, enable_html_slides=False)
+    disabled_state = _state(client, disabled["id"])
+    assert disabled_state["config"]["web_enabled"] is False
+    assert disabled_state["config"]["html_tasks"] == []
+    assert disabled["summary"]["services"]["web"]["enabled"] is False
+    assert disabled["summary"]["html_tasks"] == []
+
+    enabled = create_session(client, enable_web=True, enable_html_slides=True)
+    enabled_state = _state(client, enabled["id"])
+    assert enabled_state["config"]["web_enabled"] is True
+    assert enabled_state["config"]["web_max_requests"] == 35
+    assert enabled_state["config"]["web_timeout"] == 6
+    assert enabled_state["config"]["web_dns_mode"] == "public-doh"
+    assert enabled_state["config"]["html_tasks"] == ["1"]
+    web_status = enabled["summary"]["services"]["web"]
+    assert web_status["enabled"] is True
+    assert web_status["max_requests"] == 35
+    assert web_status["timeout"] == 6
+    assert web_status["dns_mode"] == "public-doh"
+    assert enabled["summary"]["html_tasks"] == ["1"]
+
+    session_paths = [
+        client.sessions_root / session["id"] / "session.json"
+        for session in (omitted, enabled)
+    ]
+    before_reload = [path.read_bytes() for path in session_paths]
+    reloaded, _ = server_factory(allow_live=False, sessions_root=client.sessions_root)
+    omitted_reloaded = reloaded.request(
+        "GET", f"/api/sessions/{omitted['id']}?channel=group"
+    )[2]
+    assert omitted_reloaded["summary"]["services"]["web"]["enabled"] is False
+    assert omitted_reloaded["summary"]["html_tasks"] == []
+    enabled_reloaded = reloaded.request(
+        "GET", f"/api/sessions/{enabled['id']}?channel=group"
+    )[2]
+    assert enabled_reloaded["summary"]["services"]["web"]["enabled"] is True
+    assert enabled_reloaded["summary"]["services"]["web"]["max_requests"] == 35
+    assert enabled_reloaded["summary"]["services"]["web"]["timeout"] == 6
+    assert enabled_reloaded["summary"]["services"]["web"]["dns_mode"] == "public-doh"
+    assert enabled_reloaded["summary"]["html_tasks"] == ["1"]
+    assert [path.read_bytes() for path in session_paths] == before_reload
+
+    before_invalid = {
+        child.name for child in client.sessions_root.iterdir() if child.is_dir()
+    }
+    base = {
+        "profile": "scenario_1_software_engineering",
+        "provider": "deepseek",
+        "task": "Invalid grant value.",
+    }
+    for field in ("enable_web", "enable_html_slides"):
+        for invalid in (1, "true", None, [], {}):
+            status, _, payload = client.request(
+                "POST", "/api/sessions", {**base, field: invalid}
+            )
+            assert status == 400
+            assert payload["error"]["code"] == f"invalid_{field}"
+    assert before_invalid == {
+        child.name for child in client.sessions_root.iterdir() if child.is_dir()
+    }
+
+
+def test_next_task_html_grant_is_strict_independent_and_atomic(server_factory):
+    client, _ = server_factory(
+        scripts={
+            "lead": [
+                _delivery_calls("first", "FIRST-DELIVERY"),
+                _delivery_calls("second", "SECOND-DELIVERY"),
+            ]
+        }
+    )
+    created = create_session(client, enable_html_slides=True)
+    session_id = created["id"]
+    route = f"/api/sessions/{session_id}"
+    session_path = client.sessions_root / session_id / "session.json"
+    meta_path = client.sessions_root / session_id / "meta.json"
+    assert created["summary"]["html_tasks"] == ["1"]
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"] is True
+    assert _state(client, session_id)["config"]["html_tasks"] == ["1"]
+    before_session = session_path.read_bytes()
+    before_meta = meta_path.read_bytes()
+
+    for invalid in (1, "true", None, [], {}):
+        status, _, payload = client.request(
+            "POST",
+            route + "/next-task",
+            {
+                "text": "Must not start.",
+                "expected_task_id": "1",
+                "enable_html_slides": invalid,
+            },
+        )
+        assert status == 400
+        assert payload["error"]["code"] == "invalid_enable_html_slides"
+        assert session_path.read_bytes() == before_session
+        assert meta_path.read_bytes() == before_meta
+
+    status, _, stale = client.request(
+        "POST",
+        route + "/next-task",
+        {
+            "text": "Stale grant must not persist.",
+            "expected_task_id": "2",
+            "enable_html_slides": True,
+        },
+    )
+    assert status == 409
+    assert stale["error"]["code"] == "stale_task"
+    assert session_path.read_bytes() == before_session
+    assert meta_path.read_bytes() == before_meta
+    assert _state(client, session_id)["config"]["html_tasks"] == ["1"]
+
+    status, _, started = client.request(
+        "POST",
+        route + "/next-task",
+        {"text": "Start task two without an HTML grant.", "expected_task_id": "1"},
+    )
+    assert status == 200, started
+    state = _state(client, session_id)
+    assert state["config"]["html_tasks"] == ["1"]
+    assert started["summary"]["html_tasks"] == ["1"]
+    assert started["summary"]["tasks"]["2"]["status"] == "running"
+
+    second_client, _ = server_factory(
+        scripts={"lead": [_delivery_calls("third", "THIRD-DELIVERY")]}
+    )
+    second_created = create_session(second_client)
+    second_id = second_created["id"]
+    second_route = f"/api/sessions/{second_id}"
+    second_path = second_client.sessions_root / second_id / "session.json"
+    assert second_created["summary"]["html_tasks"] == []
+    assert second_client.request("POST", second_route + "/run", {"steps": 1})[0] == 200
+    assert second_client.wait_job(second_id)["summary"]["tasks"]["1"]["delivered"] is True
+    assert _state(second_client, second_id)["config"]["html_tasks"] == []
+
+    status, _, granted = second_client.request(
+        "POST",
+        second_route + "/next-task",
+        {
+            "text": "Start task two with only its own HTML grant.",
+            "expected_task_id": "1",
+            "enable_html_slides": True,
+        },
+    )
+    assert status == 200, granted
+    granted_state = _state(second_client, second_id)
+    assert granted_state["config"]["html_tasks"] == ["2"]
+    assert granted["summary"]["html_tasks"] == ["2"]
+    assert granted["summary"]["tasks"]["2"]["status"] == "running"
+
+    granted_before = second_path.read_bytes()
+    status, _, rejected = second_client.request(
+        "POST",
+        second_route + "/next-task",
+        {
+            "text": "Repeated grant must not persist.",
+            "expected_task_id": "1",
+            "enable_html_slides": True,
+        },
+    )
+    assert status == 409
+    assert rejected["error"]["code"] == "stale_task"
+    assert second_path.read_bytes() == granted_before
+    assert _state(second_client, second_id)["config"]["html_tasks"] == ["2"]
+
+
+def test_next_task_replaces_pregranted_placeholder_grant_with_explicit_flag(server_factory):
+    client, _ = server_factory(
+        scripts={"lead": [_delivery_calls("first", "FIRST-DELIVERY")]}
+    )
+    for enable_html_slides in (None, False):
+        created = create_session(client, enable_html_slides=True)
+        session_id = created["id"]
+        route = f"/api/sessions/{session_id}"
+        session_path = client.sessions_root / session_id / "session.json"
+        state = _state(client, session_id)
+        assert state["config"]["html_tasks"] == ["1"]
+        state["config"]["html_tasks"] = ["1", "2"]
+        _write_state(client, session_id, state)
+        assert _state(client, session_id)["config"]["html_tasks"] == ["1", "2"]
+
+        before_rejected = session_path.read_bytes()
+        for body, error_code in (
+            (
+                {
+                    "text": "Stale opt-out must not remove the old placeholder grant.",
+                    "expected_task_id": "2",
+                    "enable_html_slides": False,
+                },
+                "stale_task",
+            ),
+            (
+                {
+                    "text": "Invalid flag must not change the old grants.",
+                    "expected_task_id": "1",
+                    "enable_html_slides": "false",
+                },
+                "invalid_enable_html_slides",
+            ),
+        ):
+            status, _, rejected = client.request("POST", route + "/next-task", body)
+            assert status in {400, 409}
+            assert rejected["error"]["code"] == error_code
+            assert session_path.read_bytes() == before_rejected
+            assert _state(client, session_id)["config"]["html_tasks"] == ["1", "2"]
+
+        assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+        assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"] is True
+
+        body = {
+            "text": f"Replace the placeholder grant with explicit {enable_html_slides!r}.",
+            "expected_task_id": "1",
+        }
+        if enable_html_slides is not None:
+            body["enable_html_slides"] = enable_html_slides
+        status, _, started = client.request("POST", route + "/next-task", body)
+        assert status == 200, started
+        assert _state(client, session_id)["config"]["html_tasks"] == ["1"]
+        assert started["summary"]["html_tasks"] == ["1"]
+        assert started["summary"]["tasks"]["2"]["status"] == "running"
+
+
+def test_grants_survive_messages_revisions_and_reload(server_factory):
+    client, _ = server_factory(
+        scripts={
+            "lead": [
+                _delivery_calls("first", "FIRST-DELIVERY"),
+                _delivery_calls("first-revised", "FIRST-REVISED"),
+                _delivery_calls("second", "SECOND-DELIVERY"),
+                _delivery_calls("second-revised", "SECOND-REVISED"),
+            ]
+        }
+    )
+    created = create_session(client, enable_web=True, enable_html_slides=True)
+    session_id = created["id"]
+    route = f"/api/sessions/{session_id}"
+    session_path = client.sessions_root / session_id / "session.json"
+    meta_path = client.sessions_root / session_id / "meta.json"
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"] is True
+
+    status, _, revised = client.request(
+        "POST",
+        route + "/message",
+        {
+            "recipient": "group",
+            "text": "Revise task one.",
+            "enable_web": False,
+            "enable_html_slides": False,
+        },
+    )
+    assert status == 200, revised
+    assert revised["summary"]["services"]["web"]["enabled"] is True
+    assert revised["summary"]["html_tasks"] == ["1"]
+    state = _state(client, session_id)
+    assert state["config"]["web_enabled"] is True
+    assert state["config"]["html_tasks"] == ["1"]
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["1"]["delivered"] is True
+
+    status, _, started = client.request(
+        "POST",
+        route + "/next-task",
+        {"text": "Start a second task without the flag.", "expected_task_id": "1"},
+    )
+    assert status == 200, started
+    assert started["summary"]["html_tasks"] == ["1"]
+    assert started["summary"]["services"]["web"]["enabled"] is True
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["2"]["delivered"] is True
+
+    status, _, messaged = client.request(
+        "POST",
+        route + "/message",
+        {
+            "recipient": "group",
+            "text": "Revise task two.",
+            "enable_web": False,
+            "enable_html_slides": True,
+        },
+    )
+    assert status == 200, messaged
+    assert messaged["summary"]["services"]["web"]["enabled"] is True
+    assert messaged["summary"]["html_tasks"] == ["1"]
+    state = _state(client, session_id)
+    assert state["config"]["web_enabled"] is True
+    assert state["config"]["html_tasks"] == ["1"]
+    assert client.request("POST", route + "/run", {"steps": 1})[0] == 200
+    assert client.wait_job(session_id)["summary"]["tasks"]["2"]["delivered"] is True
+
+    state_before = session_path.read_bytes()
+    meta_before = meta_path.read_bytes()
+    reloaded, _ = server_factory(allow_live=False, sessions_root=client.sessions_root)
+    restored = reloaded.request("GET", route + "?channel=group")[2]
+    assert restored["summary"]["services"]["web"]["enabled"] is True
+    assert restored["summary"]["services"]["web"]["max_requests"] == 35
+    assert restored["summary"]["services"]["web"]["timeout"] == 6
+    assert restored["summary"]["services"]["web"]["dns_mode"] == "public-doh"
+    assert restored["summary"]["html_tasks"] == ["1"]
+    restored_state = _state(client, session_id)
+    assert restored_state["config"]["web_enabled"] is True
+    assert restored_state["config"]["html_tasks"] == ["1"]
+    assert session_path.read_bytes() == state_before
+    assert meta_path.read_bytes() == meta_before
 
 
 def test_next_task_pairs_tasks_preserves_history_and_private_boundaries(server_factory):

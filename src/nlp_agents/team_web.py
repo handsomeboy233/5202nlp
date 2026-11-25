@@ -9,11 +9,15 @@ providers are only constructed when an explicit run/reply needs one.
 from __future__ import annotations
 
 import argparse
+import codecs
 import copy
+import errno
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import threading
 import uuid
 from collections.abc import Callable, Iterator
@@ -26,6 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from markdown_it import MarkdownIt
 
+from nlp_agents import slides
 from nlp_agents.experience import ExperienceError
 from nlp_agents.git_service import (
     TOKEN_ENV,
@@ -57,6 +62,9 @@ MAX_MAX_REQUESTS = 512
 MAX_BATCH_STEPS = 3
 MAX_AUTO_PARALLEL = 3
 WEB_INITIAL_OUTPUT_TOKENS = 4096
+WEB_MAX_REQUESTS = 35
+WEB_TIMEOUT_SECONDS = 6
+WEB_DNS_MODE = "public-doh"
 WEB_AUTO_OUTPUT_CAPS = {2048: 4096, 4096: MAX_RETRY_OUTPUT_TOKENS}
 AUTO_OUTPUT_RETRY_REASON = (
     "Automatic web recovery after provider_output_limit; resume the exact saved "
@@ -805,6 +813,16 @@ class ChatApplication:
         enable_git = body.get("enable_git", False)
         if not isinstance(enable_git, bool):
             raise APIError(400, "invalid_enable_git", "enable_git 必须是布尔值")
+        enable_web = body.get("enable_web", False)
+        if not isinstance(enable_web, bool):
+            raise APIError(400, "invalid_enable_web", "enable_web 必须是布尔值")
+        enable_html_slides = body.get("enable_html_slides", False)
+        if not isinstance(enable_html_slides, bool):
+            raise APIError(
+                400,
+                "invalid_enable_html_slides",
+                "enable_html_slides 必须是布尔值",
+            )
         if enable_git and not self.git_available:
             raise APIError(
                 400,
@@ -849,9 +867,14 @@ class ChatApplication:
                     max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,
                     timeout=30,
                     max_history_messages=128,
+                    allow_web=enable_web,
+                    web_dns_mode=WEB_DNS_MODE,
+                    web_max_requests=WEB_MAX_REQUESTS,
+                    web_timeout=WEB_TIMEOUT_SECONDS,
                     allow_git=enable_git,
                     git_remote_url=self.git_remote_url if enable_git else None,
                     git_branch=git_branch,
+                    allow_html_tasks=["1"] if enable_html_slides else [],
                 )
                 task_title = self._task_title(scenario, "1", raw_task, title)
                 runtime.state["scenario"]["tasks"][0].update(text=raw_task, title=task_title)
@@ -906,6 +929,8 @@ class ChatApplication:
                     status = "running"
                 elif state.get("pending_human") is not None:
                     status = "waiting_human"
+                elif status == "running" and not state["active_item"] and not state["queue"]:
+                    status = "idle"
                 sessions.append(
                     {
                         "id": record.id,
@@ -1354,6 +1379,13 @@ class ChatApplication:
         if not isinstance(expected_task_id, str) or not expected_task_id.strip():
             raise APIError(400, "invalid_expected_task_id", "缺少当前任务 id")
         expected_task_id = expected_task_id.strip()
+        enable_html_slides = body.get("enable_html_slides", False)
+        if not isinstance(enable_html_slides, bool):
+            raise APIError(
+                400,
+                "invalid_enable_html_slides",
+                "enable_html_slides 必须是布尔值",
+            )
         if not record.lock.acquire(blocking=False):
             raise APIError(409, "job_busy", "会话正在写入，请稍后重试")
         try:
@@ -1381,6 +1413,15 @@ class ChatApplication:
             scenario_task["text"] = raw_text
             scenario_task["title"] = title
             next_task["title"] = title
+            html_tasks = state["config"]["html_tasks"]
+            if enable_html_slides:
+                if next_task_id not in html_tasks:
+                    # Persist the task-2 grant in the same atomic save as the start.
+                    html_tasks.append(next_task_id)
+            elif next_task_id in html_tasks:
+                # A pre-granted placeholder must not survive an explicit opt-out;
+                # keep every other task grant and its order unchanged.
+                html_tasks.remove(next_task_id)
             runtime.start_task(next_task_id)
             return self.snapshot(record, "group")
         finally:
@@ -2065,6 +2106,85 @@ class ChatApplication:
         found.sort(key=lambda item: item["path"])
         return found
 
+    @staticmethod
+    def _file_open_error(exc: OSError) -> APIError:
+        if exc.errno == errno.ELOOP:
+            return APIError(400, "symlink_escape", "不允许符号链接")
+        return APIError(404, "not_found", "文件无法读取")
+
+    @staticmethod
+    def _read_file_beneath(
+        root: Path, relative: PurePosixPath, max_bytes: int
+    ) -> bytes:
+        """Read one regular file without following any path-component symlink."""
+        nofollow = getattr(os, "O_NOFOLLOW", 0)
+        directory = getattr(os, "O_DIRECTORY", 0)
+        if not nofollow or os.open not in os.supports_dir_fd:
+            current = root
+            for part in relative.parts:
+                current = current / part
+                try:
+                    if current.is_symlink():
+                        raise APIError(400, "symlink_escape", "不允许符号链接")
+                except OSError as exc:
+                    raise APIError(400, "invalid_path", "路径无法读取") from exc
+            try:
+                resolved = current.resolve(strict=False)
+            except (OSError, RuntimeError) as exc:
+                raise APIError(400, "invalid_path", "路径无法解析") from exc
+            if not resolved.is_relative_to(root):
+                raise APIError(400, "path_escape", "路径超出角色工作区")
+            try:
+                if not resolved.is_file():
+                    raise APIError(404, "not_found", "文件不存在")
+                with resolved.open("rb") as handle:
+                    return handle.read(max_bytes + 1)
+            except OSError as exc:
+                raise APIError(404, "not_found", "文件无法读取") from exc
+
+        base_flags = os.O_RDONLY | getattr(os, "O_CLOEXEC", 0) | nofollow
+        directory_flags = base_flags | directory
+        try:
+            directory_fd = os.open(root, directory_flags)
+        except OSError as exc:
+            raise ChatApplication._file_open_error(exc) from exc
+        try:
+            for part in relative.parts[:-1]:
+                try:
+                    next_fd = os.open(part, directory_flags, dir_fd=directory_fd)
+                except OSError as exc:
+                    raise ChatApplication._file_open_error(exc) from exc
+                os.close(directory_fd)
+                directory_fd = next_fd
+            file_flags = base_flags | getattr(os, "O_NONBLOCK", 0)
+            try:
+                file_fd = os.open(relative.parts[-1], file_flags, dir_fd=directory_fd)
+            except OSError as exc:
+                raise ChatApplication._file_open_error(exc) from exc
+        finally:
+            os.close(directory_fd)
+        try:
+            if not stat.S_ISREG(os.fstat(file_fd).st_mode):
+                raise APIError(404, "not_found", "文件不存在")
+            with os.fdopen(file_fd, "rb") as handle:
+                file_fd = -1
+                return handle.read(max_bytes + 1)
+        finally:
+            if file_fd >= 0:
+                os.close(file_fd)
+
+    @staticmethod
+    def _registered_html_exports(
+        runtime: TeamRuntime, agent_id: str, path: str
+    ) -> list[dict]:
+        # TeamRuntime.load validated descriptor identities, sizes and hashes.
+        allowed_tasks = runtime.state["config"]["html_tasks"]
+        return [
+            entry for entry in runtime.state["exports"]
+            if entry["agent_id"] == agent_id and entry["path"] == path
+            and entry["task_id"] in allowed_tasks
+        ]
+
     def read_file(self, record: _SessionRecord, query: dict[str, list[str]]) -> dict:
         agent_id = (query.get("agent_id") or [""])[0]
         raw_path = (query.get("path") or [""])[0]
@@ -2075,16 +2195,62 @@ class ChatApplication:
         if workspace is None:
             raise APIError(404, "unknown_agent", "未知角色")
         relative = self._file_relative_path(raw_path)
-        resolved = self._file_path(workspace, relative)
-        try:
-            with resolved.open("rb") as handle:
-                data = handle.read(MAX_FILE_BYTES + 1)
-        except OSError as exc:
-            raise APIError(404, "not_found", "文件无法读取") from exc
+        self._file_path(workspace, relative)
+        agent_dir = Path(workspace.agent_dir)  # type: ignore[attr-defined]
+        download_requested = (query.get("download") or ["0"])[0] in {
+            "1",
+            "true",
+            "yes",
+        }
+        descriptors: list[dict] = []
+        if download_requested and relative.suffix.lower() == ".html":
+            descriptors = self._registered_html_exports(
+                runtime, agent_id, relative.as_posix()
+            )
+        if descriptors:
+            data = self._read_file_beneath(
+                agent_dir, relative, slides.DEFAULT_MAX_OUTPUT_BYTES
+            )
+            if len(data) > slides.DEFAULT_MAX_OUTPUT_BYTES:
+                raise APIError(
+                    409,
+                    "export_too_large",
+                    "HTML 导出文件超过允许大小",
+                )
+            digest = hashlib.sha256(data).hexdigest()
+            if not any(
+                entry["size_bytes"] == len(data) and entry["sha256"] == digest
+                for entry in descriptors
+            ):
+                raise APIError(
+                    409,
+                    "export_changed",
+                    "HTML 导出文件已更改或与登记信息不一致",
+                )
+            try:
+                content = data.decode("utf-8")
+            except UnicodeDecodeError as exc:
+                raise APIError(400, "not_text", "文件不是 UTF-8 文本") from exc
+            if self.redact_text(content) != content:
+                raise APIError(
+                    409,
+                    "export_redacted",
+                    "HTML 导出包含敏感内容，请重新生成后下载",
+                )
+            result = {
+                "agent_id": agent_id,
+                "path": relative.as_posix(),
+                "content": content,
+                "truncated": False,
+            }
+            return self.redact_object(result)  # type: ignore[return-value]
+
+        data = self._read_file_beneath(agent_dir, relative, MAX_FILE_BYTES)
         truncated = len(data) > MAX_FILE_BYTES
-        data = data[:MAX_FILE_BYTES]
         try:
-            content = data.decode("utf-8")
+            # The preview boundary can fall inside a valid multibyte character.
+            decoder = codecs.getincrementaldecoder("utf-8")()
+            content = decoder.decode(data[:MAX_FILE_BYTES], final=not truncated)
         except UnicodeDecodeError as exc:
             raise APIError(400, "not_text", "文件不是 UTF-8 文本") from exc
         result = {

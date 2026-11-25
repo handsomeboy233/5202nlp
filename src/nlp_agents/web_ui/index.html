@@ -162,6 +162,13 @@
             <span class="composer-hint" id="composerHint">Enter to send · Shift+Enter for a new line <span class="ui-translation ui-translation-inline" lang="zh-CN">Enter 发送 · Shift+Enter 换行</span></span>
           </div>
           <p class="next-task-hint" id="nextTaskHint" hidden></p>
+          <label class="checkbox-row next-task-slide-option" id="nextTaskSlidesOption" for="nextTaskSlidesInput" hidden>
+            <input class="checkbox-input" id="nextTaskSlidesInput" type="checkbox" aria-describedby="nextTaskSlidesHelp">
+            <span class="checkbox-copy">
+              <span class="checkbox-title">HTML slides for Task 2 <span class="ui-translation ui-translation-inline" lang="zh-CN">为第 2 题生成 HTML 幻灯片</span> <span class="optional-mark">Optional</span></span>
+              <span class="field-help" id="nextTaskSlidesHelp">Applies when you choose Next task. Revisions use the current task’s settings. <span class="ui-translation ui-translation-block" lang="zh-CN">点击“下一题”后生效。修订沿用当前题的设置。</span></span>
+            </span>
+          </label>
           <div class="composer-box">
             <textarea id="messageInput" rows="1" maxlength="8000" placeholder="Write a message…" aria-label="Message"></textarea>
             <div class="composer-actions">
@@ -240,6 +247,26 @@
               </span>
             </label>
           </section>
+
+          <fieldset class="form-section compact session-options">
+            <legend class="section-title-row">Web research and output <span class="ui-translation ui-translation-block" lang="zh-CN">网页研究与输出</span> <span class="optional-mark">Optional</span></legend>
+            <div class="option-stack">
+              <label class="checkbox-row option-card" for="enableWebInput">
+                <input class="checkbox-input" id="enableWebInput" type="checkbox" name="enable_web" data-api-field="enable_web" aria-describedby="enableWebHelp">
+                <span class="checkbox-copy">
+                  <span class="checkbox-title">Public Web research for this session <span class="ui-translation ui-translation-inline" lang="zh-CN">为本会话启用公开网页检索</span></span>
+                  <span class="field-help" id="enableWebHelp">Search and read public web pages. Each session has a budget of 35 network requests and a 6-second timeout per request. <span class="ui-translation ui-translation-block" lang="zh-CN">允许团队检索和读取公开网页。每个会话最多发出 35 次网络请求，每次请求的超时为 6 秒。</span></span>
+                </span>
+              </label>
+              <label class="checkbox-row option-card" for="enableHtmlSlidesInput">
+                <input class="checkbox-input" id="enableHtmlSlidesInput" type="checkbox" name="enable_html_slides" data-api-field="enable_html_slides" aria-describedby="enableHtmlSlidesHelp">
+                <span class="checkbox-copy">
+                  <span class="checkbox-title">HTML slides for Task 1 <span class="ui-translation ui-translation-inline" lang="zh-CN">为第 1 题生成 HTML 幻灯片</span></span>
+                  <span class="field-help" id="enableHtmlSlidesHelp">The team can turn Markdown into a downloadable slide deck for this task. <span class="ui-translation ui-translation-block" lang="zh-CN">团队可以将本题的 Markdown 稿导出为可下载、可翻页的幻灯片。</span></span>
+                </span>
+              </label>
+            </div>
+          </fieldset>
 
           <section class="form-section">
             <label class="field-label" for="taskInput">Task description <span class="required-mark">Required</span> <span class="ui-translation ui-translation-block" lang="zh-CN">任务描述（必填）</span></label>
