@@ -433,6 +433,9 @@
   .task-status-row.is-current { border-color: #c5d8cc; background: var(--tint); }
   .task-status-name { font-weight: 700; }
   .task-status-value { color: var(--state-ink, var(--muted)); font-weight: 680; }
+  .task-status-review { flex-basis: 100%; color: var(--muted); font-size: .74rem; font-weight: 650; }
+  .task-status-review[data-verdict="accepted"] { color: var(--accent); }
+  .task-status-review[data-verdict="rejected"] { color: var(--error); }
   .task-status-current, .task-status-previous { margin-inline-start: auto; color: var(--accent); font-size: .73rem; font-weight: 680; }
   .task-status-previous { color: var(--muted); }
   .task-status-note { margin-block-start: .36rem; line-height: 1.45; overflow-wrap: anywhere; }

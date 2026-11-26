@@ -39,6 +39,12 @@
     stopped: 'Stopped · 已停止'
   };
 
+  const TASK_REVIEW_LABELS = {
+    accepted: 'Human review passed · 人工验收已通过',
+    rejected: 'Human review failed · 人工验收未通过',
+    unreviewed: 'Awaiting human review · 待复核'
+  };
+
   const ROLE_STATUS_LABELS = {
     idle: 'Idle · 空闲',
     ready: 'Ready · 就绪',
@@ -2460,7 +2466,7 @@
     block.appendChild(head);
     const list = makeNode('div', 'task-status-list');
     list.setAttribute('role', 'list');
-    list.setAttribute('aria-label', 'Task delivery status');
+    list.setAttribute('aria-label', 'Task delivery and human review');
     for (const taskId of taskIds) {
       const task = tasks[taskId] || {};
       const status = effectiveTaskStatus(task) || 'pending';
@@ -2476,13 +2482,20 @@
       const parts = [`Task ${taskId}`, taskLabel];
       if (isCurrent) parts.push('current');
       else if (status === 'delivered') parts.push('previous');
-      row.setAttribute('aria-label', parts.join(', '));
       row.appendChild(makeNode('span', 'task-status-name', `Task ${taskId}`));
       row.appendChild(makeNode('span', `task-status-value tone-${displayState?.tone || statusTone(status)}`, taskLabel));
       if (isCurrent) {
         row.appendChild(makeNode('span', 'task-status-current', 'Current · 当前'));
       } else if (status === 'delivered') {
         row.appendChild(makeNode('span', 'task-status-previous', 'Previous · 上一题'));
+      }
+      if (status === 'delivered') {
+        const verdict = ['accepted', 'rejected'].includes(task.verdict) ? task.verdict : 'unreviewed';
+        const reviewLabel = TASK_REVIEW_LABELS[verdict];
+        const review = makeNode('span', 'task-status-review', reviewLabel);
+        review.dataset.verdict = verdict;
+        row.appendChild(review);
+        parts.push(reviewLabel);
       }
       const measured = [];
       if (status !== 'pending' && Number.isInteger(task.requests_used)) {
@@ -2495,15 +2508,16 @@
       if (measured.length) {
         const metrics = measured.join(' · ');
         row.appendChild(makeNode('span', 'task-status-metrics', metrics));
-        row.setAttribute('aria-label', [...parts, metrics].join(', '));
+        parts.push(metrics);
       }
+      row.setAttribute('aria-label', parts.join(', '));
       list.appendChild(row);
     }
     block.appendChild(list);
     block.appendChild(makeNode(
       'p',
       'task-status-note',
-      'Delivery status only; delivery is not a human review decision. · 这里只显示交付状态，交付不代表人工审阅结论。'
+      'Human review is recorded separately after delivery. · 任务交付后，人工验收结论单独登记。'
     ));
     return block;
   }

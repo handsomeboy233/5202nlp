@@ -113,6 +113,7 @@ MIDTEST_ARCHIVE_FILES = {
     "paired-dashboard.md": None,
     "paired-dashboard.png": None,
     "paired-detectors.md": None,
+    "paired-evaluation.md": None,
     "paired-proposal.md": None,
     "paired-semiconductor.html": None,
     "paired-slides.md": None,

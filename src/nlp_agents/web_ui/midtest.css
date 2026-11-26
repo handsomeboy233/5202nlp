@@ -250,9 +250,10 @@ a:focus-visible { outline: 2px solid #306ec6; outline-offset: 4px; }
   font-size: 0.76rem;
   font-weight: 500;
 }
-.paired-col-task { width: 46%; }
+.paired-col-task { width: 34%; }
 .paired-col-elapsed { width: 15%; }
-.paired-col-requests { width: 20%; }
+.paired-col-requests { width: 16%; }
+.paired-col-review { width: 16%; }
 .paired-col-delivery { width: 19%; }
 .paired-note {
   margin-top: 0.5rem;
@@ -421,7 +422,7 @@ a:focus-visible { outline: 2px solid #306ec6; outline-offset: 4px; }
 .archive-document img { display: block; max-inline-size: 100%; block-size: auto; }
 .archive-document p { margin-block: 0.75em; }
 .archive-document pre { overflow: auto; padding: 1rem; background: var(--tint); }
-.archive-document table { display: block; max-width: 100%; overflow: auto; border-collapse: collapse; }
+.archive-document table { display: block; max-width: 100%; overflow: auto; overflow-wrap: normal; border-collapse: collapse; }
 .archive-document th, .archive-document td { padding: 0.48rem 0.65rem; border: 1px solid var(--line); }
 .archive-document th { background: var(--tint); }
 
