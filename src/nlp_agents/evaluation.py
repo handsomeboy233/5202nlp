@@ -363,6 +363,37 @@ def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]
     return manifest
 
 
+def _artifact_checks(sessions: dict[str, dict]) -> dict:
+    """Count observable workspace files and HTML export records, keeping names private."""
+    fields = ("matched", "changed", "missing", "unverified")
+    sources = dict.fromkeys(fields, 0)
+    exports = dict.fromkeys(fields, 0)
+    no_snapshot = 0
+    for session in sessions.values():
+        state = session["state"]
+        no_snapshot += sum(
+            decision["verdict"] == "accepted"
+            and state["tasks"][task_id].get("reviewed_files") is None
+            for task_id, decision in state["acceptance"].items()
+        )
+        for entries in session["artifacts"].values():
+            for row in entries:
+                counts = exports if row["format"] == "html" else sources
+                if not row["exists"]:
+                    counts["missing"] += 1
+                elif row["hash_matches"] is None:
+                    counts["unverified"] += 1
+                elif row["hash_matches"]:
+                    counts["matched"] += 1
+                else:
+                    counts["changed"] += 1
+    return {
+        "accepted_without_snapshot": no_snapshot,
+        "sources": sources,
+        "html_exports": exports,
+    }
+
+
 def _public_failure(error: object) -> dict | None:
     """Raw diagnostic text and arbitrary provider metadata stay in the session."""
     if not isinstance(error, dict) or not error:
@@ -903,6 +934,7 @@ def evaluate(
         "rates": rates,
         "usage": aggregate_usage,
         "aggregate": aggregate,
+        "artifact_checks": _artifact_checks(sessions),
         "memory_usage": _memory_usage(sessions),
         "tool_observations": _tool_observations(sessions),
         "execution_summary": _execution_summary(metrics, sessions),
@@ -1067,6 +1099,19 @@ def render_markdown(report: dict) -> str:
                     "A revision may also have a follow-up message. These categories overlap."
                 ),
             ]
+        )
+    checks = report.get("artifact_checks")
+    if checks:
+        for label, key in (("Source files", "sources"), ("HTML export records", "html_exports")):
+            row = checks[key]
+            lines.append(
+                f"- {label} — {row['matched']} matched, {row['changed']} changed, "
+                f"{row['missing']} missing, {row['unverified']} unverified."
+            )
+        lines.append(
+            f"- Accepted tasks without a source snapshot: {checks['accepted_without_snapshot']}. "
+            "Source files use the last accepted workspace snapshot. HTML uses export hashes. "
+            "These checks leave historical decisions unchanged."
         )
     tools = report.get("tool_observations")
     if tools:
@@ -1305,6 +1350,7 @@ def _summary_metrics(report: dict) -> dict:
         "rates",
         "counts",
         "aggregate",
+        "artifact_checks",
         "execution_summary",
         "tool_observations",
         "subtask_delivery",

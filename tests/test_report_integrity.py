@@ -127,3 +127,46 @@ def test_review_decision_is_consistent_and_dated(delivered, scenario_root, damag
             "no_zone": entry["reviewed_at"].split("+")[0],
         }[damage]
     rejected_session(delivered, scenario_root, state)
+
+
+@pytest.mark.parametrize("export_state", ["matched", "changed", "missing"])
+def test_shareable_artifact_counts_retain_verdict_and_omit_paths(
+    delivered, scenario_root, export_state
+):
+    from nlp_agents.slides import render_slides
+
+    work = delivered.workspaces["lead"]
+    for name in ["deck", "edit", "gone"]:
+        work.write_text(f"PRIVATE_{name}.md", "One")
+    html = "PRIVATE_deck.html"
+    export = render_slides(work, "PRIVATE_deck.md", html, "One", task_id="1", agent_id="lead")
+    delivered.state["exports"].append(export)
+    delivered.accept_task("1", "PRIVATE_acceptance")
+    work.update_text("PRIVATE_edit.md", "Two")
+    work.delete_file("PRIVATE_gone.md")
+    work.write_text("PRIVATE_new.txt", "Draft")
+    if export_state == "missing":
+        (work.agent_dir / html).unlink()
+    elif export_state == "changed":
+        (work.agent_dir / html).write_text("Different")
+    report = evaluation.evaluate(scenario_root, [delivered.session_path])
+    summary = evaluation._summary_metrics(report)
+    assert summary["rates"]["accepted"] == 1
+    assert "PRIVATE_" not in json.dumps(summary)
+    counts = summary["artifact_checks"]
+    assert counts == report["artifact_checks"]
+    assert counts["sources"] == {"matched": 1, "changed": 1, "missing": 1, "unverified": 1}
+    assert counts["html_exports"][export_state] == sum(counts["html_exports"].values()) == 1
+    assert counts["accepted_without_snapshot"] == 0
+    md = evaluation.render_markdown(report)
+    assert "Source files" in md and "1 changed, 1 missing, 1 unverified" in md
+
+
+def test_summary_identifies_legacy_acceptance_without_snapshot(delivered, scenario_root):
+    delivered.accept_task("1", "legacy")
+    delivered.state["tasks"]["1"].pop("reviewed_files")
+    delivered._save()
+    report = evaluation.evaluate(scenario_root, [delivered.session_path])
+    checks = evaluation._summary_metrics(report)["artifact_checks"]
+    assert checks["accepted_without_snapshot"] == 1
+    assert sum(checks["sources"].values()) == 0
