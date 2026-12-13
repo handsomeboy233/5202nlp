@@ -34,6 +34,14 @@ uv run nlp-evaluate --scenario-dir "$SUITE" --session "$SESSION" --output runs/v
 
 检查每题的起止时间、人工介入、成功和失败原因、验收证据、产物存在性和摘要。独立核对工具失败及无法匹配的回执。存在计时缺口时只汇总可计时的部分。报告含本地路径和人工证据，分享前检查是否适合公开。
 
+需要比较多轮结果时，可导出精简统计。每行任务按题库顺序编号，用原题摘要核对同一任务。文件不含题目正文、路径、会话标识、模型名称、人工评语或聊天记录。它保留统计时间、评测代码版本、每题状态、时长、人工介入、工具回执、子任务评审来源和使用量。零次评审或缺少计时的字段可能为 `null`。源摘要可关联同一题库，分享前仍须检查范围。
+
+```bash
+uv run nlp-evaluate --scenario-dir "$SUITE" --session "$SESSION" --summary-json --output runs/verification/metrics.json
+```
+
+评测会拒绝交付标记与任务状态矛盾、证据空白、评审时间缺失或最后一次人工决定不一致的会话。请保留原始文件并查明原因。时间倒置的任务不计入可计时数量，真实的零秒会保留。以上检查只能核对内部记录的一致性。
+
 ## 模型与经验对照
 
 学校网关通过 `school` 适配器配置。HKUST 的 DeepSeek V4 Flash 使用 `https://hkust.azure-api.net/hkust-genai/v1`、模型 `deepseek/deepseek-v4-flash`、`api-key` 和 `max_tokens`，并核验返回的模型名。保持密钥在本机，禁止把本地配置、完整会话和工作区打入提交包。API 未授权、模型不匹配或预算不足时，保留失败记录并检查配置。

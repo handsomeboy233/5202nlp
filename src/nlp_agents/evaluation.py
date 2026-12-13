@@ -1288,10 +1288,53 @@ def _task_requests_text(value: object) -> str:
     return "unavailable"
 
 
+def _summary_metrics(report: dict) -> dict:
+    """Omit free text, identifiers, filenames and paths from a metrics-only export."""
+    fields = (
+        "generated_at",
+        "report_code",
+        "official_quality_benchmark",
+        "rates",
+        "counts",
+        "aggregate",
+        "execution_summary",
+        "tool_observations",
+        "subtask_delivery",
+        "subtask_returns",
+        "subtask_acceptance_rate",
+    )
+    task_fields = (
+        "source_fingerprint",
+        "status",
+        "delivered",
+        "verdict",
+        "wall_seconds",
+        "human_wait_seconds",
+        "ongoing",
+        "requests_used",
+        "failure",
+    )
+    memory_fields = ("prepared", "with_lessons", "lesson_occurrences", "unobserved_requests")
+    modes = {"offline": 0, "live": 0}
+    for row in report["scenarios"]:
+        if row["session"] is not None:
+            modes[row["session"]["mode"]] += 1
+    return {
+        "schema_version": 1,
+        **{key: report[key] for key in fields},
+        "session_modes": modes,
+        "memory_usage": {key: report["memory_usage"][key] for key in memory_fields},
+        "tasks": [
+            {"position": i, **{key: row[key] for key in task_fields}}
+            for i, row in enumerate(report["tasks"], 1)
+        ],
+    }
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="nlp-evaluate",
-        description="Build a Markdown evaluation report from external scenarios",
+        description="Build an evaluation report from external scenarios",
     )
     parser.add_argument("--scenario-dir", required=True)
     parser.add_argument(
@@ -1300,7 +1343,12 @@ def main(argv: list[str] | None = None) -> int:
         default=[],
         help="Saved team session JSON or directory; repeat for more scenarios",
     )
-    parser.add_argument("--output", default=None, help="Write Markdown here; default stdout")
+    parser.add_argument(
+        "--summary-json",
+        action="store_true",
+        help="Write metrics only, without paths, names, review notes or raw dialogue",
+    )
+    parser.add_argument("--output", default=None, help="Write report here; default stdout")
     args = parser.parse_args(argv)
     try:
         target = Path(args.output).expanduser() if args.output else None
@@ -1309,11 +1357,14 @@ def main(argv: list[str] | None = None) -> int:
                 raise EvaluationError("Report output must not be a symlink", "symlink_escape")
             target = target.resolve(strict=False)
         report = evaluate(args.scenario_dir, args.session, output_target=target)
-        text = render_markdown(report)
+        if args.summary_json:
+            text = json.dumps(_summary_metrics(report), indent=2, allow_nan=False) + "\n"
+        else:
+            text = render_markdown(report)
         if target is not None:
             _atomic_write_text(target, text)
         else:
-            print(text)
+            print(text, end="" if text.endswith("\n") else "\n")
         return 0
     except (EvaluationError, ScenarioError, TeamError, OSError, ValueError) as exc:
         print(

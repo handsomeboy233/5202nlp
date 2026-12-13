@@ -566,3 +566,71 @@ def test_report_displays_the_event_times_actually_used_for_fallback(scenario_roo
     assert task["wall_seconds"] == 1
     assert task["started_at"] == "2026-12-12T10:00:00+08:00"
     assert task["terminal_at"] == "2026-12-12T02:00:01+00:00"
+
+
+@pytest.mark.parametrize("to_file", [False, True])
+def test_summary_json_is_shareable_and_matches_full_metrics(
+    scenario_root, delivered, capsys, tmp_path, to_file
+):
+    delivered.accept_task("1", "PRIVATE_REVIEW")
+    delivered.state["provider"]["model"] = "PRIVATE_MODEL"
+    delivered.state["agents"]["lead"]["messages"].append(
+        {"role": "user", "content": "PRIVATE_MESSAGE"}
+    )
+    delivered._save()
+    delivered.workspaces["lead"].write_text("PRIVATE_FILE.md", "PRIVATE_NOTE")
+    report = _report(scenario_root, delivered)
+    output = tmp_path / "stats.json"
+    args = [
+        "--scenario-dir",
+        str(scenario_root),
+        "--session",
+        str(delivered.session_path),
+        "--summary-json",
+    ]
+    if to_file:
+        args.extend(["--output", str(output)])
+    assert evaluation.main(args) == 0
+    captured = capsys.readouterr()
+    if to_file:
+        assert captured.out == ""
+    text = output.read_text() if to_file else captured.out
+    assert "PRIVATE_" not in text and str(tmp_path) not in text
+    assert delivered.state["session_id"] not in text
+    assert "scenario_1_software_engineering" not in text
+    data = json.loads(text)
+    assert data["schema_version"] == 1 and not data["official_quality_benchmark"]
+    assert data["session_modes"] == {"live": 0, "offline": 1}
+    for field in (
+        "rates",
+        "execution_summary",
+        "subtask_returns",
+        "subtask_acceptance_rate",
+        "tool_observations",
+        "counts",
+        "aggregate",
+    ):
+        assert data[field] == report[field]
+    assert "by_scenario" not in data["memory_usage"]
+    assert len(data["tasks"]) == 6
+    assert data["tasks"][0]["wall_seconds"] == report["tasks"][0]["wall_seconds"]
+    assert data["tasks"][0]["status"] == "ACCEPTED"
+    assert data["tasks"][-1]["status"] == "NOT_RUN"
+    assert all("evidence" not in row and "session_path" not in row for row in data["tasks"])
+
+
+def test_summary_json_protects_inputs_and_preserves_empty_denominators(
+    scenario_root, delivered, capsys
+):
+    session = delivered.session_path
+    before = session.read_bytes()
+    args = ["--scenario-dir", str(scenario_root), "--summary-json"]
+    assert evaluation.main(args + ["--session", str(session), "--output", str(session)]) == 1
+    assert json.loads(capsys.readouterr().err)["code"] == "output_conflict"
+    assert session.read_bytes() == before
+    assert evaluation.main(args) == 0
+    data = json.loads(capsys.readouterr().out)
+    assert data["rates"]["denominator"] == data["counts"]["NOT_RUN"] == 6
+    assert data["rates"]["evaluated_only"] is None
+    assert data["execution_summary"]["delivery_seconds_sum"] is None
+    assert data["session_modes"] == {"live": 0, "offline": 0}
