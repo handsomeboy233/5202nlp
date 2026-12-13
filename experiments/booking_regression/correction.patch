@@ -1,25 +1,57 @@
+--- a/bookings/core.py
++++ b/bookings/core.py
+@@ -94,0 +95,7 @@
++def checked_day(value: datetime) -> datetime:
++    """Allow the UTC offset and an exclusive next-midnight range bound."""
++    if not (datetime.min.date() < value.date() < datetime.max.date()):
++        raise BookingError("Choose a day between 0001-01-02 and 9999-12-30.")
++    return value
++
++
+@@ -100 +107 @@
+-            return datetime.strptime(text, fmt).replace(tzinfo=HKT)
++            parsed = datetime.strptime(text, fmt).replace(tzinfo=HKT)
+@@ -102,0 +110 @@
++        return checked_day(parsed)
+@@ -107 +115 @@
+-    return datetime.fromtimestamp(epoch, HKT).strftime("%Y-%m-%d %H:%M")
++    return datetime.fromtimestamp(epoch, HKT).isoformat(" ", timespec="minutes")[:16]
 --- a/bookings/dashboard.py
 +++ b/bookings/dashboard.py
-@@ -88 +88 @@
+@@ -30 +30 @@
+-from .core import DEFAULT_DB, HKT, BookingError, session
++from .core import DEFAULT_DB, HKT, BookingError, checked_day, session
+@@ -60 +60 @@
+-        return datetime.strptime((text or "").strip(), "%Y-%m-%d").replace(tzinfo=HKT)
++        parsed = datetime.strptime((text or "").strip(), "%Y-%m-%d").replace(tzinfo=HKT)
+@@ -62,0 +63 @@
++    return checked_day(parsed)
+@@ -69,0 +71,2 @@
++    if not start and last.toordinal() <= 28:
++        raise BookingError("Choose a later end day or supply an explicit start day.")
+@@ -88 +91 @@
 -    return day.strftime("%Y-%m-%d"), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
 +    return day.date().isoformat(), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
-@@ -136 +136 @@
+@@ -136 +139 @@
 -               FROM bookings WHERE slot_start >= ? AND slot_start < ?
 +               FROM bookings WHERE slot_end > ? AND slot_start < ?
-@@ -149 +149 @@
+@@ -149 +152 @@
 -    by_day = {(_local(rng_start + i * 86400)).strftime("%Y-%m-%d"): bucket()
 +    by_day = {_local(rng_start + i * 86400).date().isoformat(): bucket()
-@@ -160 +160,2 @@
+@@ -160 +163,2 @@
 -        day_key, mins = clipped_minutes(row["slot_start"], row["slot_end"])
 +        # Starts are counted once. Occupancy follows the actual overlap
 +        # with each selected Hong Kong day, including carry-in reservations.
-@@ -161,0 +163,2 @@
+@@ -161,0 +166,2 @@
 +        day_key = start_dt.date().isoformat()
 +        starts_here = row["slot_start"] >= rng_start
-@@ -162,0 +166,2 @@
+@@ -162,0 +169,2 @@
 +            if not starts_here:
 +                continue
-@@ -174,12 +179,17 @@
+@@ -169 +177 @@
+-                "start": start_dt.strftime("%Y-%m-%d %H:%M"),
++                "start": start_dt.isoformat(" ", timespec="minutes")[:16],
+@@ -174,12 +182,17 @@
 -        room["bookings"] += 1
 -        room["minutes"] += mins
 -        room["active_days"].add(day_key)
@@ -49,9 +81,14 @@
 +                by_hour[hour]["bookings"] += 1
 +                by_hour[hour]["minutes"] += hour_mins
 +            cursor = edge
-@@ -251 +261 @@
+@@ -212,2 +225,2 @@
+-        "range": {"start": first.strftime("%Y-%m-%d"),
+-                  "end": last.strftime("%Y-%m-%d"), "days": days},
++        "range": {"start": first.date().isoformat(),
++                  "end": last.date().isoformat(), "days": days},
+@@ -251 +264 @@
 -    idle = [r["room"] for r in rooms if r["minutes"] == 0]
 +    idle = [r["room"] for r in rooms if not r["active_days"]]
-@@ -253 +263 @@
+@@ -253 +266 @@
 -    if not payload["totals"]["bookings"] and not payload["totals"]["cancelled"]:
 +    if not any(r["active_days"] for r in rooms) and not payload["totals"]["cancelled"]:

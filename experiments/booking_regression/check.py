@@ -1,11 +1,16 @@
 """Run against a disposable SQLite database with the release on PYTHONPATH."""
 
+import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import bookings as api
 from bookings.dashboard import build
+from bookings.server import make_server
 
 MON, TUE = "2026-11-23", "2026-11-24"
 
@@ -20,6 +25,43 @@ class DashboardTest(unittest.TestCase):
 
     def report(self, start=MON, end=TUE):
         return build(self.db, start, end, [self.room])
+
+    def test_http_range_boundaries(self):
+        server = make_server(self.db, port=0)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True)
+        thread.start()
+        self.addCleanup(thread.join, 2)
+        self.addCleanup(server.shutdown)
+        base = f"http://127.0.0.1:{server.server_port}/api/summary?"
+        for query in (
+            "start=9999-12-31&end=9999-12-31",
+            "end=0001-01-01",
+            "start=0001-01-01&end=0001-01-01",
+            "start=2026-02-29",
+            f"start={TUE}&end={MON}",
+            "start=2024-01-01&end=2026-01-01",
+            "room=missing",
+        ):
+            with self.subTest(query=query):
+                with self.assertRaises(HTTPError) as caught:
+                    urlopen(base + query, timeout=4)
+                with caught.exception as error:
+                    self.assertEqual(error.code, 400)
+                    self.assertTrue(json.load(error)["error"])
+        for day in ("2024-02-29", "9999-12-30", "0001-01-02"):
+            with urlopen(base + f"start={day}&end={day}", timeout=4) as response:
+                self.assertEqual(json.load(response)["range"]["start"], day)
+        self.assertEqual(self.report("2024-01-01", "2025-12-31")["range"]["days"], 731)
+
+    def test_invalid_calendar_days_do_not_leave_bookings(self):
+        for day in ("9999-12-31", "0001-01-01"):
+            with self.subTest(day=day):
+                with self.assertRaises(api.BookingError):
+                    api.book(self.db, self.room, day + " 23:45", 90, "edge")
+                with self.assertRaises(api.BookingError):
+                    api.availability(self.db, day, self.room)
+        self.assertEqual(api.history(self.db), [])
 
     def test_carry_in_and_working_hours(self):
         api.book(self.db, self.room, MON + " 22:00", 720, "night")
