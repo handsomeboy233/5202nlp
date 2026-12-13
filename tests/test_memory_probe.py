@@ -100,3 +100,8 @@ def test_gateway_error_stops_pairing_and_reports_incomplete(
     outcome = json.loads((tmp_path / "run" / "summary.json").read_text())
     assert not outcome["complete"] and outcome["calls"] == 1
     assert outcome["cases"][0]["conditions"][0]["score"] is None
+
+
+def test_repeated_publication_date_must_not_receive_credit():
+    ambiguous = '{"publication_date":"1999-01-01","publication_date":null,"access_date":"2031-03-18"}'
+    assert probe._score(ambiguous, probe.CASES[0]["expected"]) == (0, "invalid_json")

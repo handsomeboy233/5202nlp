@@ -17,6 +17,7 @@ from typing import Any
 from nlp_agents.experience import ExperienceError
 from nlp_agents.providers import DeepSeekProvider, ProviderError, SchoolProvider
 from nlp_agents.scenario import ScenarioError, inspect_scenario, list_scenarios
+from nlp_agents.strict_json import parse_json
 from nlp_agents.team import (
     DEFAULT_GIT_MAX_FILE_BYTES,
     DEFAULT_GIT_MAX_FILES,
@@ -65,8 +66,8 @@ def _load_script(path: str | Path | None) -> dict[str, list[dict]]:
     except OSError as exc:
         raise TeamError("Script file could not be read", "script_unavailable") from exc
     try:
-        data = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        data = parse_json(raw)
+    except ValueError as exc:
         raise TeamError("Script file is not valid JSON", "invalid_script") from exc
     if not isinstance(data, dict):
         raise TeamError("Script file must be an object", "invalid_script")

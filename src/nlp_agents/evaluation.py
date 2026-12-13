@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import Any
 
 from nlp_agents.scenario import Scenario, ScenarioError, discover_suite
+from nlp_agents.strict_json import parse_json
 from nlp_agents.subtasks import summarize_subtask_returns, summarize_subtask_reviews
 from nlp_agents.team import (
     TeamError,
@@ -182,8 +183,8 @@ def _load_session(path: str | Path) -> tuple[Path, dict]:
     except OSError as exc:
         raise EvaluationError("Session could not be read", "session_unreadable") from exc
     try:
-        state = json.loads(raw)
-    except json.JSONDecodeError as exc:
+        state = parse_json(raw)
+    except ValueError as exc:
         raise EvaluationError("Session is not valid JSON", "invalid_state") from exc
     try:
         _validate_state(state)

@@ -19,18 +19,6 @@ from nlp_agents.workspace import Workspace
 FIXTURE = Path(__file__).parent / "fixtures" / "replay" / "file_tools.json"
 
 
-class FakeResponse:
-    def __init__(self, payload=None, status_code=200, invalid_json=False):
-        self.payload = payload
-        self.status_code = status_code
-        self.invalid_json = invalid_json
-
-    def json(self):
-        if self.invalid_json:
-            raise ValueError("not json")
-        return self.payload
-
-
 def install_client(monkeypatch, payload=None, status_code=200, error=None):
     state = {"calls": [], "client_kwargs": None, "payload": payload, "status": status_code}
 
@@ -48,7 +36,7 @@ def install_client(monkeypatch, payload=None, status_code=200, error=None):
             state["calls"].append({"url": url, "headers": headers, "json": json})
             if error is not None:
                 raise error
-            return FakeResponse(state["payload"], state["status"])
+            return httpx.Response(state["status"], json=state["payload"])
 
     monkeypatch.setattr(providers.httpx, "Client", Client)
     return state

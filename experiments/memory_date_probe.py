@@ -20,6 +20,8 @@ import time
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from nlp_agents.strict_json import parse_json
+
 MEMORY_ID = "mem-c7b29e424a76"
 SEARCH_QUERY = "evidence claims sourcing dates"
 MODEL = "deepseek/deepseek-v4-flash"
@@ -86,8 +88,8 @@ def _score(content: object, expected: dict) -> tuple[int, str | None]:
     if not isinstance(content, str):
         return 0, "invalid_json"
     try:
-        value = json.loads(content)
-    except (json.JSONDecodeError, TypeError):
+        value = parse_json(content)
+    except (ValueError, TypeError):
         return 0, "invalid_json"
     if not isinstance(value, dict) or set(value) != {"publication_date", "access_date"}:
         return 0, "invalid_json"
@@ -121,8 +123,8 @@ def _load_context(session_dir: str | Path) -> tuple[Path, str, str, str]:
     if session_file.is_symlink() or not session_file.is_file():
         raise ProbeError("session.json is missing or is a symlink")
     try:
-        state = json.loads(session_file.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+        state = parse_json(session_file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
         raise ProbeError("session.json could not be read as JSON") from exc
     prompt = state.get("agents", {}).get("reporter", {}).get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():

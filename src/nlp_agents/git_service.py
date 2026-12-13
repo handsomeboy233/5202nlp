@@ -22,6 +22,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
 from nlp_agents.private_io import replace_private
+from nlp_agents.strict_json import parse_json
 from nlp_agents.workspace import Workspace
 
 DEFAULT_BRANCH = "main"
@@ -242,8 +243,8 @@ class GitWorkspaceService:
                 "updated_at": _now(),
             }
         try:
-            payload = json.loads(self.state_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            payload = parse_json(self.state_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
             raise GitServiceError("Git service state is unreadable", "invalid_state") from exc
         if not isinstance(payload, dict) or payload.get("schema_version") != 1:
             raise GitServiceError("Git service state is invalid", "invalid_state")

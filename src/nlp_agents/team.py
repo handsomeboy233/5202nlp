@@ -48,6 +48,7 @@ from nlp_agents.slides import (
     render_slides,
     slides_tool_definition,
 )
+from nlp_agents.strict_json import parse_json
 from nlp_agents.subtasks import REVIEW_VERDICTS, collect_subtasks
 from nlp_agents.tools import execute_tool, tool_definitions
 from nlp_agents.web_research import (
@@ -774,12 +775,13 @@ def _validate_reply(value: object) -> dict:
         json.dumps(reply, ensure_ascii=False).encode("utf-8")
         for call in normalized_calls:
             raw = call["function"]["arguments"]
-            if r"\u" in raw:
-                try:
-                    parsed = json.loads(raw)
-                except json.JSONDecodeError:
-                    continue  # ordinary malformed arguments get tool observations
-                json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+            try:
+                parse_json(raw)
+            except json.JSONDecodeError:
+                continue  # Ordinary syntax errors get recoverable tool observations.
+            except ValueError as exc:
+                # Never choose a destination or verdict from conflicting fields.
+                raise _invalid_model_reply("Unsafe or ambiguous JSON arguments", value) from exc
     except UnicodeEncodeError as exc:
         raise _invalid_model_reply("Model reply contains invalid Unicode", value) from exc
     return reply
@@ -1538,8 +1540,8 @@ class TeamRuntime:
         except OSError as exc:
             raise TeamError("Session could not be read", "session_unreadable") from exc
         try:
-            state = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            state = parse_json(raw)
+        except ValueError as exc:
             raise TeamError("Session is not valid JSON", "invalid_state") from exc
         _validate_state(state)
         return cls(
@@ -1587,7 +1589,7 @@ class TeamRuntime:
                     raise TeamError("Session already exists", "session_exists")
             else:
                 try:
-                    disk = json.loads(self.session_path.read_text(encoding="utf-8"))
+                    disk = parse_json(self.session_path.read_text(encoding="utf-8"))
                 except (OSError, ValueError) as exc:
                     raise TeamError("Cannot check session version", "stale_session") from exc
                 if not isinstance(disk, dict) or self._version != (
@@ -2651,8 +2653,8 @@ class TeamRuntime:
         if not isinstance(raw, str):
             return None, "Tool arguments must be a JSON string"
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            parsed = parse_json(raw)
+        except ValueError:
             return None, "Tool arguments are not valid JSON"
         if not isinstance(parsed, dict):
             return None, "Tool arguments must be a JSON object"

@@ -16,6 +16,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from nlp_agents.private_io import replace_private
+from nlp_agents.strict_json import parse_json
 
 EXPERIENCE_SCHEMA_VERSION = 1
 MEMORY_STATUSES = frozenset({"candidate", "validated", "revoked"})
@@ -161,10 +162,10 @@ class ExperienceStore:
         if not self.path.exists():
             return self._empty()
         try:
-            data = json.loads(self.path.read_text(encoding="utf-8"))
+            data = parse_json(self.path.read_text(encoding="utf-8"))
         except OSError as exc:
             raise ExperienceError("Memory file could not be read", "memory_io_error") from exc
-        except json.JSONDecodeError as exc:
+        except ValueError as exc:
             raise ExperienceError("Memory file is not valid JSON", "invalid_experience") from exc
         return self._validate(data)
 

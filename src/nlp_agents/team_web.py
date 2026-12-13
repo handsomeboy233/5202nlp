@@ -563,8 +563,8 @@ class ChatApplication:
             if meta_path.is_symlink() or session_path.is_symlink():
                 continue
             try:
-                meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                meta = parse_json(meta_path.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
                 continue
             if (
                 not isinstance(meta, dict)
@@ -1108,8 +1108,8 @@ class ChatApplication:
                     preview["tool"] = name
                 if isinstance(arguments, str):
                     try:
-                        parsed = json.loads(arguments)
-                    except json.JSONDecodeError:
+                        parsed = parse_json(arguments)
+                    except ValueError:
                         parsed = None
                     if isinstance(parsed, dict):
                         if name == "execute_python" and isinstance(parsed.get("code"), str):

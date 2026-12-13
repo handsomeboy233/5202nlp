@@ -7,6 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from nlp_agents.sandbox import DockerSandbox, SandboxError
+from nlp_agents.strict_json import parse_json
 from nlp_agents.workspace import Workspace, WorkspaceError
 
 
@@ -299,11 +300,15 @@ def execute_tool(
         if not isinstance(raw_arguments, str):
             raise ToolCallError("Tool arguments must be a JSON string", code="invalid_arguments")
         try:
-            arguments = json.loads(raw_arguments)
+            arguments = parse_json(raw_arguments)
         except json.JSONDecodeError as exc:
             raise ToolCallError(
                 f"Invalid JSON arguments at column {exc.colno}", code="invalid_arguments"
             ) from exc
+        except UnicodeEncodeError as exc:
+            raise ToolCallError("Invalid Unicode content", code="invalid_content") from exc
+        except ValueError as exc:
+            raise ToolCallError("Invalid JSON arguments", code="invalid_arguments") from exc
         _validate_arguments(spec.parameters, arguments)
         result = spec.handler(workspace, arguments)
         if not isinstance(result, dict):

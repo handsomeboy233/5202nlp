@@ -23,6 +23,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 import httpx
 
 from nlp_agents.private_io import replace_private
+from nlp_agents.strict_json import parse_json
 
 DUCKDUCKGO_HTML_URL = "https://html.duckduckgo.com/html/"
 DOH_URL = "https://cloudflare-dns.com/dns-query"
@@ -291,10 +292,10 @@ class WebResearch:
         if self._budget_path.is_symlink():
             raise WebResearchError("Web budget path must not be a symlink", "symlink_escape")
         try:
-            payload = json.loads(self._budget_path.read_text(encoding="utf-8"))
+            payload = parse_json(self._budget_path.read_text(encoding="utf-8"))
         except FileNotFoundError:
             return 0
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        except (OSError, ValueError) as exc:
             raise WebResearchError("Web budget file is unreadable", "invalid_budget") from exc
         value = payload.get("requests_used") if isinstance(payload, dict) else None
         if not isinstance(value, int) or isinstance(value, bool) or value < 0:

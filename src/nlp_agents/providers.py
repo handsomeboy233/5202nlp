@@ -16,6 +16,8 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from nlp_agents.strict_json import parse_json
+
 DEFAULT_MAX_CALLS = 6
 DEFAULT_MAX_OUTPUT_TOKENS = 512
 DEFAULT_TIMEOUT_SECONDS = 60.0
@@ -168,8 +170,8 @@ def _validate_tool_calls(value: object) -> list[dict]:
         if not isinstance(arguments, str):
             raise ReplayFixtureError("Replay response tool arguments must be a JSON string")
         try:
-            parsed = json.loads(arguments)
-        except json.JSONDecodeError as exc:
+            parsed = parse_json(arguments)
+        except ValueError as exc:
             raise ReplayFixtureError("Replay response tool arguments are not valid JSON") from exc
         if not isinstance(parsed, dict):
             raise ReplayFixtureError("Replay response tool arguments must be a JSON object")
@@ -221,8 +223,8 @@ def _load_exchanges(source: str | Path | dict | list) -> list[dict]:
         except OSError as exc:
             raise ReplayFixtureError("Replay fixture could not be read") from exc
         try:
-            data = json.loads(raw)
-        except json.JSONDecodeError as exc:
+            data = parse_json(raw)
+        except ValueError as exc:
             raise ReplayFixtureError("Replay fixture is not valid JSON") from exc
     else:
         data = source
@@ -335,13 +337,13 @@ def _post_chat(
 
     status_code = getattr(response, "status_code", None)
     is_error = getattr(response, "is_error", None)
-    if is_error is True or (isinstance(status_code, int) and status_code >= 400):
+    if is_error is True or not isinstance(status_code, int) or not 200 <= status_code < 300:
         # Do not echo request headers, URLs or provider bodies into public logs.
         budget.record_usage(None)
         label = status_code if status_code is not None else "error"
         raise ProviderError(f"{provider_name} returned HTTP {label}")
     try:
-        payload = response.json()
+        payload = parse_json(response.content.decode("utf-8"))
     except ValueError as exc:
         budget.record_usage(None)
         raise ProviderError(f"{provider_name} returned invalid JSON") from exc
