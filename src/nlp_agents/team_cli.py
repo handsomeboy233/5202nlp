@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -148,6 +149,14 @@ def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRunt
         script_file = getattr(args, "script_file", None) or runtime.state["provider"].get(
             "script_file"
         )
+        saved = runtime.state["provider"]
+        if saved["live"] and saved.get("model"):
+            key = "SCHOOL_MODEL" if saved["name"] == "school" else "DEEPSEEK_MODEL"
+            if os.environ.get(key) != saved["model"]:
+                raise TeamError(
+                    "Model changed. Restore the original model or start a new session.",
+                    "provider_mismatch",
+                )
         runtime.provider_factory = make_provider_factory(
             runtime.state["provider"]["name"], script_file
         )

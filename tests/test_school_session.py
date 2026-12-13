@@ -71,3 +71,68 @@ def test_resumed_job_does_not_switch_models(scenario_root, monkeypatch):
     assert denied.value.code == "provider_mismatch"
     assert rec.session_path.read_bytes() == before
     assert json.loads(before)["budget"]["requests_used"] == 0
+
+
+@pytest.mark.parametrize("provider", ["school", "deepseek"])
+def test_cli_rejects_inconsistent_live_metadata_before_construction(
+    scenario_root, monkeypatch, capsys, provider
+):
+    from nlp_agents import team_cli
+    from nlp_agents.team import TeamRuntime
+
+    rt = TeamRuntime.create(
+        scenario_root.parent / "s.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name=provider,
+    )
+    rt.start_task("1")
+    state = json.loads(rt.session_path.read_text())
+    state["provider"]["live"] = False
+    rt.session_path.write_text(json.dumps(state))
+    before = rt.session_path.read_bytes()
+    monkeypatch.setattr(
+        team_cli,
+        "make_provider_factory",
+        lambda *_: pytest.fail("constructed a live provider without explicit opt-in"),
+    )
+    assert team_cli.main(["step", "--session", str(rt.session_path)]) == 1
+    assert json.loads(capsys.readouterr().err)["code"] == "invalid_state"
+    assert rt.session_path.read_bytes() == before
+
+
+def test_cli_resume_checks_saved_model_before_spending(scenario_root, monkeypatch, capsys):
+    from nlp_agents import team_cli
+    from nlp_agents.team import TeamRuntime
+
+    rt = TeamRuntime.create(
+        scenario_root.parent / "s.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="school",
+    )
+    rt.state["provider"]["model"] = "original"
+    rt.start_task("1")
+    before = rt.session_path.read_bytes()
+    monkeypatch.setenv("SCHOOL_MODEL", "other")
+    monkeypatch.setattr(team_cli, "make_provider_factory", lambda *_: pytest.fail("wrong model"))
+    assert team_cli.main(["step", "--allow-live", "--session", str(rt.session_path)]) == 1
+    assert json.loads(capsys.readouterr().err)["code"] == "provider_mismatch"
+    assert rt.session_path.read_bytes() == before
+
+
+def test_denied_step_does_not_pop_queue(scenario_root):
+    from nlp_agents.team import TeamError, TeamRuntime
+
+    rt = TeamRuntime.create(
+        scenario_root.parent / "s.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="school",
+    )
+    rt.start_task("1")
+    before = json.loads(rt.session_path.read_text())
+    with pytest.raises(TeamError) as exc:
+        rt.step()
+    assert exc.value.code == "live_not_allowed"
+    assert rt.state == before

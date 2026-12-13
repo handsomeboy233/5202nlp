@@ -1237,7 +1237,7 @@ def _validate_state(state: object) -> dict:
     provider = state["provider"]
     if not isinstance(provider, dict) or not isinstance(provider.get("name"), str):
         raise TeamError("Provider configuration is invalid", "invalid_state")
-    if not isinstance(provider.get("live"), bool):
+    if provider.get("live") is not (provider["name"] in LIVE_PROVIDERS):
         raise TeamError("Provider live flag is invalid", "invalid_state")
     if "script_file" in provider and (
         not isinstance(provider["script_file"], str) or not provider["script_file"].strip()
@@ -4036,6 +4036,11 @@ class TeamRuntime:
             return self._outcome(self.state["tasks"][task_id]["status"])
         if self.state["active_item"] is None and not self.state["queue"]:
             return self._outcome("idle" if self.state["active_task_id"] else "no_task")
+        if self.state["provider"]["live"] and not self.allow_live:
+            raise TeamError(
+                "--allow-live is required for a live team provider invocation",
+                "live_not_allowed",
+            )
         if budget["steps_used"] >= budget["max_steps"]:
             self._exhaust_budget("step_budget", resumable=True)
             return self._outcome("budget_exhausted")
@@ -4055,11 +4060,6 @@ class TeamRuntime:
         task_id = item["task_id"]
         task = self.state["tasks"][task_id]
         agent_id = item["recipient"]
-        if self.state["provider"]["live"] and not self.allow_live:
-            raise TeamError(
-                "--allow-live is required for a live team provider invocation",
-                "live_not_allowed",
-            )
         if budget["requests_used"] >= budget["max_requests"]:
             self._exhaust_budget("request_budget", task_id, resumable=True)
             return self._outcome("budget_exhausted")
