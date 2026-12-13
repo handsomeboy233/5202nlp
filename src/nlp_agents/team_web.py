@@ -896,6 +896,10 @@ class ChatApplication:
                     source_runtime = self._load_runtime(memory_source, with_factory=False)
                     try:
                         reuse_validated_memory(source_runtime, runtime)
+                    except TeamError as exc:
+                        if exc.code in {"session_busy", "stale_session"}:
+                            raise APIError(409, exc.code, "来源会话已变化或忙碌，请刷新后重试") from exc
+                        raise
                     except ExperienceError as exc:
                         raise APIError(400, exc.code, str(exc)) from exc
                 created_at = str(runtime.state.get("created_at") or _now())

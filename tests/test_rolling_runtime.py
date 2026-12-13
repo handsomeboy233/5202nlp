@@ -387,3 +387,33 @@ def test_interrupted_batch_keeps_confirmed_results_for_explicit_retry(source, mo
         for name, a in recovered.state["agents"].items()
         if name != "lead"
     )
+
+
+@pytest.mark.parametrize("side", ["source", "target"])
+@pytest.mark.parametrize("operation", ["force", "other_writer", "nested"])
+def test_import_requires_current_exclusive_access_to_both_sessions(source, side, operation):
+    from contextlib import nullcontext
+
+    from nlp_agents.memory_transfer import reuse_validated_memory
+
+    runs = {name: make(source, f"{name}/run.json") for name in ("source", "target")}
+    store = runs["source"].memory_store("lead")
+    record = store.add_candidate(
+        source_task_id="1", lesson="Review hours", keywords=["hours"], evidence=["fixture"]
+    )
+    store.validate(record["id"], "checked")
+    selected = runs[side]
+    if operation == "force":
+        make(source, f"{side}/run.json", force=True)
+        lock = nullcontext()
+        expected = "stale_session"
+    else:
+        owner = TeamRuntime.load(selected.session_path) if operation == "other_writer" else selected
+        lock = owner._writer()
+        expected = "session_busy"
+    with lock, pytest.raises(TeamError) as error:
+        reuse_validated_memory(runs["source"], runs["target"])
+    assert error.value.code == expected
+    assert not runs["target"].memory_store("lead").records()
+    if operation != "force":
+        assert reuse_validated_memory(runs["source"], runs["target"])["lead"] == 1

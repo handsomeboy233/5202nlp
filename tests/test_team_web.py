@@ -741,6 +741,23 @@ def test_create_session_rejects_busy_or_incompatible_memory_source_without_mutat
     assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
 
     state_path = client.sessions_root / source_id / "session.json"
+    from nlp_agents.team import TeamRuntime
+
+    with TeamRuntime.load(state_path).exclusive_operation():
+        status, _, payload = client.request(
+            "POST",
+            "/api/sessions",
+            {
+                "profile": "scenario_1_software_engineering",
+                "provider": "deepseek",
+                "task": "Wait for an external CLI writer.",
+                "memory_source_session_id": source_id,
+            },
+        )
+    assert status == 409
+    assert payload["error"]["code"] == "session_busy"
+    assert before == {child.name for child in client.sessions_root.iterdir() if child.is_dir()}
+
     state = json.loads(state_path.read_text(encoding="utf-8"))
     state["scenario"]["roles"][0]["prompt"] = "An incompatible source prompt."
     state["agents"]["lead"]["prompt"] = "An incompatible source prompt."

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from contextlib import ExitStack
 from typing import TYPE_CHECKING
 
 from nlp_agents.experience import MAX_RECORDS_PER_AGENT, ExperienceError, ExperienceStore
@@ -62,7 +63,14 @@ def reuse_validated_memory(
         raise MemoryTransferError(
             "Source and target must use distinct memory directories", "memory_directory_conflict"
         )
-    roles = _compatible_roles(source, target, agent_id)
+    # Validation and reset also use these locks. Hold both until the last save.
+    with ExitStack() as stack:
+        for runtime in sorted((source, target), key=lambda run: str(run.session_path)):
+            stack.enter_context(runtime.exclusive_operation())
+        return _copy_records(source, target, _compatible_roles(source, target, agent_id))
+
+
+def _copy_records(source: TeamRuntime, target: TeamRuntime, roles: list[str]) -> dict[str, int]:
     counts = dict.fromkeys(roles, 0)
     source_root = source.memory_root
     if not source_root.exists() and not source_root.is_symlink():

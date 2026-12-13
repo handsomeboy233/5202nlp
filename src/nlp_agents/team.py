@@ -371,9 +371,7 @@ def _session_operation(method):
 
     @wraps(method)
     def guarded(self, *args, **kwargs):
-        if self._writer_thread == get_ident():
-            raise TeamError("Already processing this session", "session_busy")
-        with self._writer():
+        with self.exclusive_operation():
             return method(self, *args, **kwargs)
 
     return guarded
@@ -1571,6 +1569,14 @@ class TeamRuntime:
             workspace = Workspace(root, agent_id)
             self.workspaces[agent_id] = workspace
             self.sandboxes[agent_id] = self.sandbox_factory(workspace)
+
+    @contextmanager
+    def exclusive_operation(self):
+        """Reserve this exact session revision, rejecting callbacks into an active writer."""
+        if self._writer_thread == get_ident():
+            raise TeamError("Already processing this session", "session_busy")
+        with self._writer():
+            yield
 
     @contextmanager
     def _writer(self, *, creating: bool = False, force: bool = False):
