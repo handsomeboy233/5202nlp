@@ -471,6 +471,54 @@ def _observation_status(payload: dict) -> str:
     return "ok"
 
 
+# Only use stable, host-generated error classes as retrieval terms. Never
+# index file contents, paths, stderr, human decisions or search results.
+_RECOVERY_TOOLS = frozenset(
+    {
+        "read_text",
+        "write_text",
+        "update_text",
+        "delete_file",
+        "list_files",
+        "read_python",
+        "write_python",
+        "append_python",
+        EXECUTION_TOOL,
+    }
+)
+_RECOVERY_CODES = frozenset(
+    {
+        "not_found",
+        "already_exists",
+        "hash_mismatch",
+        "file_too_large",
+        "chunk_too_large",
+        "invalid_suffix",
+        "not_a_file",
+        "timed_out",
+        "nonzero_exit",
+    }
+)
+
+
+def _recovery_tag(name: str, content: str) -> str | None:
+    try:
+        result = json.loads(content)
+    except ValueError:
+        return None
+    if not isinstance(result, dict):
+        return None
+    code = result.get("code")
+    if name == EXECUTION_TOOL:
+        if result.get("timed_out") is True:
+            code = "timed_out"
+        elif result.get("exit_code") not in (None, 0):
+            code = "nonzero_exit"
+    if isinstance(code, str) and code in _RECOVERY_CODES:
+        return f"{name} {code}"
+    return None
+
+
 def _collab_tool_definitions() -> list[dict]:
     def schema(properties: dict, required: list[str]) -> dict:
         return {
@@ -1863,10 +1911,15 @@ class TeamRuntime:
             ),
             "",
         )
+        query = f"{request}\n{item.get('task', '')}\n{last_user}"
+        if item.get("recipient") == agent_id and item.get("task_id") == task_id:
+            hint = item.get("recovery_tag")
+            if isinstance(hint, str):
+                name, _, code = hint.partition(" ")
+                if name in _RECOVERY_TOOLS and code in _RECOVERY_CODES:
+                    query += f"\n{hint}"
         try:
-            records = self.memory_store(agent_id).search(
-                f"{request}\n{item.get('task', '')}\n{last_user}", 3
-            )
+            records = self.memory_store(agent_id).search(query, 3)
         except ExperienceError as exc:
             raise TeamError(str(exc), exc.code) from exc
         if not records:
@@ -1932,6 +1985,18 @@ class TeamRuntime:
             "content": content,
         }
         self._append_message(agent_id, observation)
+        active = self.state.get("active_item")
+        function = call.get("function") if isinstance(call, dict) else None
+        name = function.get("name") if isinstance(function, dict) else None
+        if (
+            active and active["recipient"] == agent_id
+            and isinstance(name, str) and name in _RECOVERY_TOOLS
+        ):
+            tag = _recovery_tag(name, content)
+            if tag:
+                active["recovery_tag"] = tag
+            elif str(active.get("recovery_tag", "")).startswith(name + " "):
+                active.pop("recovery_tag", None)
         return observation
 
     def _harness_context(self, agent_id: str, item: dict | None) -> str:
@@ -2290,6 +2355,8 @@ class TeamRuntime:
         agent_id = item["recipient"]
         task_id = item["task_id"]
         task = self.state["tasks"][task_id]
+        # Consume a hint only when this exact branch applies a response.
+        item.pop("recovery_tag", None)
         self.state["agents"][agent_id]["turns"] += 1
         self._append_message(agent_id, reply)
         self._event(
