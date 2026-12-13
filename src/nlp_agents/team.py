@@ -1274,7 +1274,12 @@ class TeamRuntime:
         self.state = state
         self.provider_factory = provider_factory
         self.allow_live = allow_live
-        self.sandbox_factory = sandbox_factory or (lambda workspace: DockerSandbox(workspace))
+        # Bind policy to the same validated snapshot as the task queue. A web
+        # session resumed through the CLI must keep its read-only mount.
+        read_only = not state["config"]["require_execution_approval"]
+        self.sandbox_factory = sandbox_factory or (
+            lambda workspace: DockerSandbox(workspace, read_only_workspace=read_only)
+        )
         self.workspaces: dict[str, Workspace] = {}
         self.sandboxes: dict[str, Any] = {}
         self._providers: dict[str, ProviderProtocol] = {}
@@ -1977,8 +1982,12 @@ class TeamRuntime:
             (
                 "finish_task records delivery, not human acceptance. A delegated subtask "
                 "finishes only that subtask; its parent decides top-level delivery. "
-                "Critical operations may require explicit human approval"
-                + ("." if approval else "; approval is not required in this session.")
+                "Git pushes require approval. "
+                + (
+                    "Python execution requires approval."
+                    if approval
+                    else "Unattended Python has a read-only workspace. Use file tools to save."
+                )
             ),
         ]
         task_id = work_item.get("task_id")

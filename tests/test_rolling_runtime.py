@@ -417,3 +417,23 @@ def test_import_requires_current_exclusive_access_to_both_sessions(source, side,
     assert not runs["target"].memory_store("lead").records()
     if operation != "force":
         assert reuse_validated_memory(runs["source"], runs["target"])["lead"] == 1
+
+
+@pytest.mark.parametrize("approval", [False, True])
+def test_unattended_docker_stays_read_only_on_cli_reload(source, approval):
+    run = make(source, require_execution_approval=approval)
+    for runtime in (run, TeamRuntime.load(run.session_path)):
+        for sandbox in runtime.sandboxes.values():
+            assert sandbox.read_only_workspace is (not approval)
+            command = sandbox.build_command("nlp-regression")
+            assert command[command.index("--mount") + 1].endswith(",readonly") is (not approval)
+
+
+def test_web_policy_is_preserved_when_reloading_outside_web(source):
+    from test_audit_regression import app_for
+
+    app, record = app_for(source, {})
+    web = app._load_runtime(record, with_factory=False)
+    assert web.sandboxes["lead"].read_only_workspace
+    cli = TeamRuntime.load(record.session_path)
+    assert cli.sandboxes["lead"].read_only_workspace

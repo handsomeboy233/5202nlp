@@ -40,7 +40,6 @@ from nlp_agents.git_service import (
 )
 from nlp_agents.memory_transfer import reuse_validated_memory
 from nlp_agents.providers import ProviderError
-from nlp_agents.sandbox import DockerSandbox
 from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
@@ -437,32 +436,6 @@ class ChatApplication:
             self._base_factories[provider] = base
         return base
 
-    def _require_execution_approval(self, session_path: Path) -> bool:
-        """Read the persisted approval policy before constructing sandboxes.
-
-        Missing or unreadable config is treated as approval-required, matching the
-        core runtime's safe default. Existing sessions therefore keep their policy.
-        """
-        try:
-            state = json.loads(session_path.read_text(encoding="utf-8"))
-        except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            return True
-        config = state.get("config") if isinstance(state, dict) else None
-        if not isinstance(config, dict):
-            return True
-        return bool(config.get("require_execution_approval", True))
-
-    def _sandbox_factory_for(self, *, require_execution_approval: bool):
-        if self.sandbox_factory is not None:
-            return self.sandbox_factory
-
-        read_only = not require_execution_approval
-
-        def factory(workspace: object):
-            return DockerSandbox(workspace, read_only_workspace=read_only)
-
-        return factory
-
     def _secret_values(self) -> list[str]:
         values = {
             self.private_config.get(key, "")
@@ -599,12 +572,11 @@ class ChatApplication:
 
     def _load_runtime(self, record: _SessionRecord, *, with_factory: bool) -> TeamRuntime:
         provider = str(record.meta["provider"])
-        approval_required = self._require_execution_approval(record.session_path)
         runtime = TeamRuntime.load(
             record.session_path,
             provider_factory=self._factory_for(provider) if with_factory else None,
             allow_live=self.allow_live,
-            sandbox_factory=self._sandbox_factory_for(require_execution_approval=approval_required),
+            sandbox_factory=self.sandbox_factory,
         )
         target = self._persisted_git_target(runtime.state, record.id)
         if target is None:
@@ -855,9 +827,7 @@ class ChatApplication:
                     scenario.scenario_id,
                     provider_name=provider,
                     allow_live=self.allow_live,
-                    sandbox_factory=self._sandbox_factory_for(
-                        require_execution_approval=require_approval
-                    ),
+                    sandbox_factory=self.sandbox_factory,
                     require_execution_approval=require_approval,
                     max_requests=max_requests,
                     max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),

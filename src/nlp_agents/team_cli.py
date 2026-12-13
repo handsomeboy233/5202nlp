@@ -432,7 +432,10 @@ def build_parser() -> argparse.ArgumentParser:
         "--require-execution-approval",
         action=argparse.BooleanOptionalAction,
         default=None,
-        help="Require a human approval before critical Python execution (live default: true)",
+        help=(
+            "Require approval before Python execution (live default: true). "
+            "Unattended team Python has a read-only workspace."
+        ),
     )
     init.add_argument("--force", action="store_true", help="Replace an existing session")
     init.set_defaults(handler=_init)

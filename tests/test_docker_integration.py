@@ -262,3 +262,29 @@ def test_real_timeout_is_cleaned_up(repo_tmp):
         check=False,
     )
     assert inspect.returncode != 0
+
+
+def test_default_team_sandbox_rejects_unattended_file_writes_after_reload(repo_tmp, scenario_root):
+    runtime = TeamRuntime.create(
+        repo_tmp / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        require_execution_approval=False,
+    )
+    runtime.workspaces["lead"].write_text("seed.txt", "unchanged")
+    sandbox = TeamRuntime.load(runtime.session_path).sandboxes["lead"]
+    sandbox.image = IMAGE
+    result = sandbox.run(
+        "from pathlib import Path\n"
+        "data = Path('seed.txt')\n"
+        "assert data.read_text() == 'unchanged'\n"
+        "try:\n"
+        "    data.write_text('changed')\n"
+        "except OSError as exc:\n"
+        "    import errno\n"
+        "    assert exc.errno == errno.EROFS\n"
+        "else:\n"
+        "    raise AssertionError('unexpected write access')\n"
+    )
+    assert result["ok"], result["stderr"]
+    assert (runtime.workspaces["lead"].agent_dir / "seed.txt").read_text() == "unchanged"
