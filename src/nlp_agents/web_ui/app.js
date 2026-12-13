@@ -3384,7 +3384,8 @@
     state.newSessionProfiles = safeArray(config.profiles);
     state.newSessionProviders = safeArray(config.providers);
     state.newSessionProfile = config.profiles[0]?.id || '';
-    const configured = config.providers.find((provider) => provider.configured === true);
+    const configured = config.providers.find((p) => p.id === 'school' && p.configured === true)
+      || config.providers.find((provider) => provider.configured === true);
     state.newSessionProvider = configured?.id || config.providers[0]?.id || '';
     applyGitOption(config);
     renderProfileCards();
@@ -3608,8 +3609,8 @@
     event.preventDefault();
     if (state.newSessionBusy) return;
     els.newSessionError.hidden = true;
-    const task = els.taskInput.value.trim();
-    if (!task) {
+    const task = els.taskInput.value;
+    if (!task.trim()) {
       showNewSessionError('Enter a task description first.');
       els.taskInput.focus();
       return;

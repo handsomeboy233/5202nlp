@@ -43,6 +43,8 @@ packages = ["src/nlp_agents"]
 "docs/evidence/midtest_report.md" = "nlp_agents/web_ui/midtest_artifacts/report.md"
 
 [tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--ignore=runs"
 markers = [
     "docker: opt-in real Docker tests; set NLP_DOCKER_TESTS=1 and cache the image",
     "ui: opt-in headless Chromium local UI render; set NLP_UI_TESTS=1 and install chromium",

@@ -86,7 +86,7 @@ class CallBudget:
         if not isinstance(usage, dict):
             self.usage_unknown_calls += 1
             return
-        found = False
+        found = 0
         for key, attribute, known_attribute in (
             ("prompt_tokens", "prompt_tokens", "_prompt_known"),
             ("completion_tokens", "completion_tokens", "_completion_known"),
@@ -96,8 +96,8 @@ class CallBudget:
             if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
                 setattr(self, attribute, getattr(self, attribute) + value)
                 setattr(self, known_attribute, getattr(self, known_attribute) + 1)
-                found = True
-        if not found:
+                found += 1
+        if found < 3:
             self.usage_unknown_calls += 1
 
     @property

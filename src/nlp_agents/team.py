@@ -20,6 +20,7 @@ import time
 import uuid
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any, Protocol
@@ -69,7 +70,7 @@ from nlp_agents.web_research import (
     WebResearchError,
     web_tool_definitions,
 )
-from nlp_agents.workspace import ARTIFACT_SUFFIXES, Workspace, WorkspaceError
+from nlp_agents.workspace import ARTIFACT_SUFFIXES, Workspace, WorkspaceError, source_manifest
 
 SCHEMA_VERSION = 1
 DEFAULT_MAX_REQUESTS = 12
@@ -332,6 +333,26 @@ def _check_forbidden_keys(value: object, path: str = "state") -> None:
             _check_forbidden_keys(item, f"{path}[{index}]")
 
 
+@contextmanager
+def _session_lock(path: Path):
+    """Serialize compare-and-replace even as the JSON inode changes."""
+    lock_path = path.with_name(f".{path.name}.lock")
+    if lock_path.is_symlink():
+        raise TeamError("Invalid session lock", "symlink_escape")
+    with lock_path.open("a+b") as handle:
+        if os.name == "nt":
+            import msvcrt
+
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        # Closing the file releases the lock, including after interruption.
+        yield
+
+
 def _atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.is_symlink():
@@ -401,11 +422,38 @@ def resolve_session_path(value: str | Path) -> Path:
     return path.resolve(strict=False)
 
 
-def _workspace_name(session_path: Path) -> str:
-    stem = re.sub(r"[^A-Za-z0-9_-]", "_", session_path.stem)
-    if not stem or not stem[0].isalnum():
-        stem = f"team-{stem or 'session'}"
-    return f"{stem}-workspaces"
+def _workspace_name(path: Path, session_id: str) -> str:
+    # Preserve the standard fresh layout. A different file, a forced reset or
+    # an orphaned workspace must never silently adopt another run's data.
+    if (
+        path.name == "session.json"
+        and not path.exists()
+        and not any(
+            (path.parent / name).exists() or (path.parent / name).is_symlink()
+            for name in ("session-workspaces", "session-workspaces-services", "memory")
+        )
+    ):
+        return "session-workspaces"
+    return f"run-{session_id}-workspaces"
+
+
+def _observation_status(payload: dict) -> str:
+    """Inspect both direct service results and the JSON inside tool envelopes."""
+    if payload.get("role") == "tool" and isinstance(payload.get("content"), str):
+        try:
+            payload = json.loads(payload["content"])
+        except ValueError:
+            return "error"
+    if not isinstance(payload, dict):
+        return "error"
+    if (
+        "error" in payload
+        or payload.get("ok") is False
+        or payload.get("timed_out") is True
+        or payload.get("exit_code") not in (None, 0)
+    ):
+        return "error"
+    return "ok"
 
 
 def _collab_tool_definitions() -> list[dict]:
@@ -725,6 +773,31 @@ def _safe_failure(exc: Exception, phase: str) -> dict:
     return diagnostic
 
 
+def _validate_reviewed_files(review: object, roles: set[str]) -> None:
+    if not isinstance(review, dict) or set(review) != roles:
+        raise TeamError("Invalid reviewed workspace", "invalid_state")
+    for entries in review.values():
+        if not isinstance(entries, list):
+            raise TeamError("Invalid reviewed file list", "invalid_state")
+        seen = set()
+        for row in entries:
+            if not isinstance(row, dict):
+                raise TeamError("Invalid reviewed file", "invalid_state")
+            path = _safe_artifact_path(row.get("path"))
+            size = row.get("size_bytes")
+            digest = row.get("sha256")
+            if (
+                path in seen
+                or row.get("format") != ("python" if path.suffix.lower() == ".py" else "text")
+                or type(size) is not int
+                or size < 0
+                or not isinstance(digest, str)
+                or not re.fullmatch(r"[a-f0-9]{64}", digest)
+            ):
+                raise TeamError("Invalid reviewed file metadata", "invalid_state")
+            seen.add(path)
+
+
 def _validate_state(state: object) -> dict:
     if not isinstance(state, dict):
         raise TeamError("Session state must be an object", "invalid_state")
@@ -834,6 +907,8 @@ def _validate_state(state: object) -> dict:
             raise TeamError("Task delivered flag must be boolean", "invalid_state")
         if task.get("human_acceptance") not in {"unverified", "pending"}:
             raise TeamError("Invalid human acceptance state", "invalid_state")
+        if "reviewed_files" in task:
+            _validate_reviewed_files(task["reviewed_files"], set(agents))
         if "requests_used" not in task:
             # Old sessions predate per-task attribution. Only a pristine pending
             # slot may safely begin at zero; an already-started task's historical
@@ -1152,6 +1227,7 @@ class TeamRuntime:
         git_service: GitWorkspaceService | None = None,
     ):
         self.session_path = session_path
+        self._version = (state["session_id"], state.get("revision_id", state["updated_at"]))
         self.state = state
         self.provider_factory = provider_factory
         self.allow_live = allow_live
@@ -1298,12 +1374,15 @@ class TeamRuntime:
         live = provider_name in LIVE_PROVIDERS
         approval = live if require_execution_approval is None else bool(require_execution_approval)
         created = _now()
+        session_id = uuid.uuid4().hex
+        workspace_name = _workspace_name(path, session_id)
         state: dict[str, Any] = {
             "schema_version": SCHEMA_VERSION,
-            "session_id": uuid.uuid4().hex,
+            "session_id": session_id,
             "created_at": created,
             "updated_at": created,
-            "workspace_root": _workspace_name(path),
+            "workspace_root": workspace_name,
+            "isolated_memory": workspace_name != "session-workspaces",
             "scenario": scenario.to_dict(),
             "provider": {"name": provider_name, "live": live},
             "config": {
@@ -1396,7 +1475,7 @@ class TeamRuntime:
             allow_web=allow_web,
             allow_git=allow_git,
         )
-        runtime._save()
+        runtime._save(creating=True, force=force)
         return runtime
 
     @classmethod
@@ -1448,16 +1527,41 @@ class TeamRuntime:
             self.workspaces[agent_id] = workspace
             self.sandboxes[agent_id] = self.sandbox_factory(workspace)
 
-    def _save(self) -> None:
-        self.state["updated_at"] = _now()
-        _validate_state(self.state)
-        text = json.dumps(self.state, ensure_ascii=False, indent=2, sort_keys=True)
-        _atomic_write_text(self.session_path, f"{text}\n")
+    def _save(self, *, creating: bool = False, force: bool = False) -> None:
+        with _session_lock(self.session_path):
+            if self.session_path.is_symlink():
+                raise TeamError("Invalid session path", "symlink_escape")
+            if creating:
+                if self.session_path.exists() and not force:
+                    raise TeamError("Session already exists", "session_exists")
+            else:
+                try:
+                    disk = json.loads(self.session_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError) as exc:
+                    raise TeamError("Cannot check session version", "stale_session") from exc
+                if not isinstance(disk, dict) or self._version != (
+                    disk.get("session_id"),
+                    disk.get("revision_id", disk.get("updated_at")),
+                ):
+                    raise TeamError("Session changed. Reload before retrying.", "stale_session")
+            self.state["updated_at"] = _now()
+            self.state["revision_id"] = uuid.uuid4().hex
+            _validate_state(self.state)
+            text = json.dumps(self.state, ensure_ascii=False, indent=2, sort_keys=True)
+            _atomic_write_text(self.session_path, f"{text}\n")
+            self._version = (self.state["session_id"], self.state["revision_id"])
+
+    @property
+    def memory_root(self) -> Path:
+        # Older sessions keep their recorded layout.
+        if self.state.get("isolated_memory"):
+            return self.session_path.parent / f"{self.state['workspace_root']}-memory"
+        return self.session_path.parent / "memory"
 
     def memory_store(self, agent_id: str) -> ExperienceStore:
         if agent_id not in self.state["agents"]:
             raise TeamError(f"Unknown agent: {agent_id}", "unknown_agent")
-        return ExperienceStore(self.session_path.parent / "memory", agent_id)
+        return ExperienceStore(self.memory_root, agent_id)
 
     def _reviewable_task(self, task_id: str) -> dict:
         task = self.state["tasks"].get(task_id)
@@ -1484,6 +1588,13 @@ class TeamRuntime:
         verdict = "rejected" if field == "reason" else "accepted"
         entry = _unreviewed() | {"verdict": verdict, "reviewed_at": _now(), field: value}
         self.state["acceptance"][task_id] = entry
+        if verdict == "accepted":
+            task["reviewed_files"] = {
+                role: source_manifest(workspace.agent_dir)
+                for role, workspace in self.workspaces.items()
+            }
+        else:
+            task.pop("reviewed_files", None)
         self._event(
             f"task_{verdict}",
             sender="human",
@@ -1857,6 +1968,23 @@ class TeamRuntime:
             )
         return self._providers[agent_id]
 
+    def _note_model(self, provider: object) -> None:
+        """Record the public configured model identifier, never credentials."""
+        info = self.state["provider"]
+        label = getattr(provider, "model", None)
+        if (
+            not info["live"]
+            or not isinstance(label, str)
+            or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,95}", label)
+            or label == getattr(provider, "api_key", None)
+            or label.lower().startswith(("sk-", "ghp_", "github_pat_"))
+        ):
+            return
+        if info.get("model") and info["model"] != label:
+            info["model"] = "multiple-models"
+        else:
+            info["model"] = label
+
     def _record_usage(self, provider: object) -> None:
         budget = getattr(provider, "budget", None)
         if budget is None:
@@ -2218,7 +2346,9 @@ class TeamRuntime:
             "steps_used": self.state["budget"]["steps_used"],
         }
 
-    def _exhaust_budget(self, reason: str, task_id: str | None = None) -> None:
+    def _exhaust_budget(
+        self, reason: str, task_id: str | None = None, *, resumable: bool = False
+    ) -> None:
         budget = self.state["budget"]
         budget["exhausted"] = True
         budget["exhausted_reason"] = reason
@@ -2228,8 +2358,10 @@ class TeamRuntime:
             task = self.state["tasks"][target]
             task["status"] = "budget_exhausted"
             task["error"] = {"code": "budget_exhausted", "message": reason}
-            self._record_subtask_failure(self.state.get("active_item"), target, reason)
-        self.state["active_item"] = None
+            if not resumable:
+                self._record_subtask_failure(self.state.get("active_item"), target, reason)
+        if not resumable:
+            self.state["active_item"] = None
         self._event(
             "budget_exhausted",
             sender="runtime",
@@ -2251,6 +2383,13 @@ class TeamRuntime:
         task = self.state["tasks"][task_id]
         if task["status"] == "delivered":
             raise TeamError("Task was already delivered", "task_delivered")
+        if task["status"] != "pending" or task.get("started_at") is not None:
+            raise TeamError("Use the existing task's resume or retry path", "task_started")
+        for earlier in self.state["scenario"]["tasks"]:
+            if earlier["task_id"] == task_id:
+                break
+            if not self.state["tasks"][earlier["task_id"]]["delivered"]:
+                raise TeamError("Complete earlier tasks in order", "task_out_of_order")
         scenario_task = next(
             item for item in self.state["scenario"]["tasks"] if item["task_id"] == task_id
         )
@@ -2640,6 +2779,11 @@ class TeamRuntime:
         if not isinstance(summary, str) or not summary.strip():
             return {"error": "summary must be non-empty text", "code": "invalid_arguments"}
         item = self.state.get("active_item") or {}
+        if any(self._descends_from(other, item) for other in self.state["queue"]):
+            return {
+                "error": "Wait for outstanding delegations before finishing.",
+                "code": "delegations_pending",
+            }
         if item.get("kind") == "delegation":
             chain = item.get("chain")
             chain = list(chain) if isinstance(chain, list) else []
@@ -3120,7 +3264,7 @@ class TeamRuntime:
                     "tool_observation",
                     sender=agent_id,
                     recipients=[agent_id],
-                    status="ok" if "error" not in payload else "error",
+                    status=_observation_status(payload),
                     task_id=task_id,
                     tool_call_id=call.get("id"),
                     tool=name,
@@ -3146,7 +3290,7 @@ class TeamRuntime:
                     "tool_observation",
                     sender=agent_id,
                     recipients=[agent_id],
-                    status="ok" if "error" not in payload else "error",
+                    status=_observation_status(payload),
                     task_id=task_id,
                     tool_call_id=call.get("id"),
                     tool=name,
@@ -3171,7 +3315,7 @@ class TeamRuntime:
                     "tool_observation",
                     sender=agent_id,
                     recipients=[agent_id],
-                    status="ok" if "error" not in payload else "error",
+                    status=_observation_status(payload),
                     task_id=task_id,
                     tool_call_id=call.get("id"),
                     tool=name,
@@ -3280,7 +3424,7 @@ class TeamRuntime:
                     "tool_observation",
                     sender=agent_id,
                     recipients=[agent_id],
-                    status="ok" if "error" not in payload else "error",
+                    status=_observation_status(payload),
                     task_id=task_id,
                     tool_call_id=call.get("id"),
                     tool=name,
@@ -3314,7 +3458,12 @@ class TeamRuntime:
                     )
             elif name == "finish_task":
                 args, error = self._parse_arguments(call)
-                if error is not None:
+                if index + 1 < len(calls):
+                    payload = {
+                        "error": "Finish must be last. Review remaining results before finishing.",
+                        "code": "premature_finish",
+                    }
+                elif error is not None:
                     payload = {"error": error, "code": "invalid_arguments"}
                 else:
                     assert args is not None
@@ -3375,7 +3524,7 @@ class TeamRuntime:
                 "tool_observation",
                 sender=agent_id,
                 recipients=[agent_id],
-                status="ok" if "error" not in payload else "error",
+                status=_observation_status(payload),
                 task_id=task_id,
                 tool_call_id=call.get("id"),
                 tool=name,
@@ -3655,34 +3804,38 @@ class TeamRuntime:
         )
         return True
 
+    @staticmethod
+    def _descends_from(candidate: dict, parent: dict) -> bool:
+        chain = parent.get("chain", [])
+        other = candidate["chain"]
+        return (
+            candidate["task_id"] == parent.get("task_id")
+            and len(other) > len(chain)
+            and other[: len(chain)] == chain
+        )
+
     def step(self) -> dict:
         if self.state["pending_human"] is not None:
             return self._outcome("waiting_human")
         budget = self.state["budget"]
         if budget["exhausted"]:
             return self._outcome("budget_exhausted")
+        if self.state["active_item"] is None and not self.state["queue"]:
+            return self._outcome("idle" if self.state["active_task_id"] else "no_task")
         if budget["steps_used"] >= budget["max_steps"]:
             self._exhaust_budget("step_budget")
             return self._outcome("budget_exhausted")
         item = self.state["active_item"]
         if item is None:
-            if not self.state["queue"]:
-                status = "idle" if self.state["active_task_id"] else "no_task"
-                return self._outcome(status)
             queue = self.state["queue"]
-            next_index = 0
-            if self.collaborative_mode and queue[0].get("continuation"):
-                parent = queue[0]
-                chain = parent["chain"]
-                for index, candidate in enumerate(queue[1:], 1):
-                    child_chain = candidate["chain"]
-                    if (
-                        candidate["task_id"] == parent["task_id"]
-                        and len(child_chain) > len(chain)
-                        and child_chain[: len(chain)] == chain
-                    ):
-                        next_index = index
-                        break
+            # Resume a parent only once every descendant has returned, in both
+            # serial and collaborative runs, even with nested sibling branches.
+            next_index = next(
+                index
+                for index, entry in enumerate(queue)
+                if not entry.get("continuation")
+                or not any(self._descends_from(other, entry) for other in queue)
+            )
             item = queue.pop(next_index)
             self._activate_item(item)
         task_id = item["task_id"]
@@ -3703,9 +3856,11 @@ class TeamRuntime:
         self._step_accounted = False
         provider: object | None = None
         self._reserve_model_requests(task_id)
+        self._save()
         try:
             provider = self._provider_for(agent_id)
             invocation = self._prepare_invocation(item, isolated=False, provider=provider)
+            self._note_model(provider)
             reply = provider.respond(invocation["messages"], invocation["tools"])
             reply = _validate_reply(reply)
         except Exception as exc:  # noqa: BLE001 - provider failures are diagnostics
@@ -3787,6 +3942,7 @@ class TeamRuntime:
         for invocation in invocations:
             try:
                 prepared = self._prepare_invocation(invocation["item"], isolated=True)
+                self._note_model(prepared["provider"])
                 invocation.update(
                     {
                         "provider": prepared["provider"],
@@ -3905,8 +4061,23 @@ class TeamRuntime:
             results.append(result)
             if result["status"] not in {"continue", "queued", "subtask_completed"}:
                 break
+        status = results[-1]["status"] if results else "no_task"
+        if status in {"continue", "queued", "subtask_completed"} and (
+            self.state["active_item"] is not None or self.state["queue"]
+        ):
+            budget = self.state["budget"]
+            if budget["steps_used"] >= budget["max_steps"] or (
+                budget["requests_used"] >= budget["max_requests"]
+            ):
+                reason = (
+                    "request_budget"
+                    if budget["requests_used"] >= budget["max_requests"]
+                    else "step_budget"
+                )
+                self._exhaust_budget(reason, resumable=True)
+                status = "budget_exhausted"
         return {
-            "status": results[-1]["status"] if results else self._outcome("no_task")["status"],
+            "status": status,
             "steps": len(results),
             "results": results,
             "summary": self.summary(),
@@ -3945,6 +4116,17 @@ class TeamRuntime:
                     "Approval requests require exactly one of --approve or --reject",
                     "invalid_reply",
                 )
+        if kind == "approval" and approve:
+            if pending.get("execution_claimed_at"):
+                raise TeamError(
+                    "Approval already claimed. Reconcile the prior action before rejecting.",
+                    "approval_in_progress",
+                )
+            # Persist a single claim *before* a possibly irreversible side effect.
+            # Stale loaded copies fail the version check. A crash leaves the
+            # outcome unknown, so a fresh process must not blindly replay it.
+            pending["execution_claimed_at"] = _now()
+            self._save()
         agent_id = pending["agent_id"]
         task_id = pending["task_id"]
         resume = copy.deepcopy(pending["resume_action"])
@@ -3982,7 +4164,7 @@ class TeamRuntime:
                     "error": "Approved tool is not supported by this runtime",
                     "code": "unsupported_approval",
                 }
-            event_status = "approved"
+            event_status = _observation_status(payload)
             self._event(
                 "tool_approval",
                 sender="human",
@@ -4161,21 +4343,7 @@ class TeamRuntime:
     def _artifact_manifest(self) -> dict[str, list[dict]]:
         manifest: dict[str, list[dict]] = {}
         for agent_id, workspace in self.workspaces.items():
-            entries = []
-            for item in workspace.list_files()["files"]:
-                try:
-                    content = workspace.read_text(item["path"])["content"]
-                except WorkspaceError:
-                    continue
-                encoded = content.encode("utf-8")
-                entries.append(
-                    {
-                        "path": item["path"],
-                        "format": "text",
-                        "size_bytes": len(encoded),
-                        "sha256": hashlib.sha256(encoded).hexdigest(),
-                    }
-                )
+            entries = source_manifest(workspace.agent_dir)
             for descriptor in self.state.get("exports", []):
                 if descriptor.get("agent_id") != agent_id:
                     continue

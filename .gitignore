@@ -6,6 +6,7 @@ __pycache__/
 .env
 .env.*
 !.env.example
+/env.student.sh.example
 runs/
 *.egg-info/
 # Local application databases (including WAL/SHM sidecars), not arbitrary .db files

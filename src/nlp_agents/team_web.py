@@ -894,6 +894,16 @@ class ChatApplication:
                 task_title = self._task_title(scenario, "1", raw_task, title)
                 runtime.state["scenario"]["tasks"][0].update(text=raw_task, title=task_title)
                 runtime.state["tasks"]["1"]["title"] = task_title
+                # Preserve source identity for a pending second slot when the
+                # first prompt matches the profile exactly. No agent receives
+                # the second prompt until the human starts that task.
+                if raw_task == scenario.tasks[0].text:
+                    second = next((t for t in scenario.tasks if t.task_id == "2"), None)
+                    if second is not None:
+                        runtime.state["scenario"]["tasks"][1].update(
+                            text=second.text, title=second.title
+                        )
+                        runtime.state["tasks"]["2"]["title"] = second.title
                 runtime.start_task("1")
                 if memory_source is not None:
                     source_runtime = self._load_runtime(memory_source, with_factory=False)
@@ -1167,6 +1177,18 @@ class ChatApplication:
                 }
             )
         summary = runtime.summary()
+        # Human review notes are not channel messages. Keep the verdict only.
+        for review in summary["acceptance"].values():
+            review.pop("evidence", None)
+            review.pop("reason", None)
+        summary["artifacts"] = {
+            key: item
+            for key, item in summary["artifacts"].items()
+            if selected == item["owner"] or selected in item["recipients"]
+        }
+        summary["exports"] = [
+            item for item in summary["exports"] if item.get("agent_id") == selected
+        ]
         summary["active_item"] = self._public_active_item(summary.get("active_item"))
         self._hide_private_completions(summary, state, selected)
         pending_matches = isinstance(pending, dict) and pending.get("agent_id") == selected
@@ -1996,6 +2018,11 @@ class ChatApplication:
             )
             if quota <= 0:
                 if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
+                    if not budget.get("exhausted") and (
+                        runtime.state["active_item"] or runtime.state["queue"]
+                    ):
+                        reason = "request_budget" if remaining_requests <= 0 else "step_budget"
+                        runtime._exhaust_budget(reason, resumable=True)
                     return "error", self._job_error_payload(runtime, "budget_exhausted")
                 return "done", None
             outcomes = runtime.step_wave(max_parallel=quota)

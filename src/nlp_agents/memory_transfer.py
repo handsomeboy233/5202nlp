@@ -58,13 +58,13 @@ def reuse_validated_memory(
     source: TeamRuntime, target: TeamRuntime, agent_id: str | None = None
 ) -> dict[str, int]:
     """Copy validated records by role and retain local records on repeated imports."""
-    if source.session_path.parent == target.session_path.parent:
+    if source.memory_root == target.memory_root:
         raise MemoryTransferError(
             "Source and target must use distinct memory directories", "memory_directory_conflict"
         )
     roles = _compatible_roles(source, target, agent_id)
     counts = dict.fromkeys(roles, 0)
-    source_root = source.session_path.parent / "memory"
+    source_root = source.memory_root
     if not source_root.exists() and not source_root.is_symlink():
         return counts
 

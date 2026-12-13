@@ -32,6 +32,45 @@ class WorkspaceError(ValueError):
         self.code = code
 
 
+def source_manifest(agent_dir: Path) -> list[dict]:
+    """Hash regular, in-bounds source files without returning their content."""
+    entries = []
+    if agent_dir.is_symlink() or not agent_dir.is_dir():
+        return entries
+    try:
+        paths = sorted(agent_dir.rglob("*"))
+    except OSError:
+        return entries
+    for path in paths:
+        if (
+            path.suffix.lower() not in ARTIFACT_SUFFIXES
+            or path.is_symlink()
+            or any(
+                part.startswith(".") or "\\" in part for part in path.relative_to(agent_dir).parts
+            )
+        ):
+            continue
+        try:
+            resolved = path.resolve(strict=True)
+            if not resolved.is_relative_to(agent_dir.resolve()) or not resolved.is_file():
+                continue
+            with resolved.open("rb") as handle:
+                data = handle.read(DEFAULT_MAX_FILE_BYTES + 1)
+        except (OSError, RuntimeError):
+            continue
+        if len(data) > DEFAULT_MAX_FILE_BYTES:
+            continue
+        entries.append(
+            {
+                "path": path.relative_to(agent_dir).as_posix(),
+                "format": "python" if path.suffix.lower() == ".py" else "text",
+                "size_bytes": len(data),
+                "sha256": hashlib.sha256(data).hexdigest(),
+            }
+        )
+    return entries
+
+
 class Workspace:
     """A text-only workspace rooted at ``root / agent_id``.
 

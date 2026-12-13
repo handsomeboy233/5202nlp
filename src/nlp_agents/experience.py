@@ -243,14 +243,14 @@ class ExperienceStore:
         if not isinstance(query, str) or not isinstance(limit, int) or limit < 1:
             return []
         terms = set(_TOKEN_RE.findall(query.casefold()))
-        if not terms:
+        if not query.strip():
             return []
         scored = []
         for record in self.load()["records"]:
             if record["status"] == "validated":
                 score = sum(
                     bool(
-                        keyword.casefold() in query.casefold()
+                        (not keyword.isascii() and keyword.casefold() in query.casefold())
                         or set(_TOKEN_RE.findall(keyword.casefold())) & terms
                     )
                     for keyword in record["keywords"]

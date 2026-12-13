@@ -29,11 +29,11 @@ from nlp_agents.team import (
     _validate_state,
     resolve_session_path,
 )
+from nlp_agents.workspace import source_manifest
 
 REPORT_TITLE = "Mid-test Six-Task Report"
 EXPECTED_SCENARIOS = 3
 EXPECTED_TASKS = 6
-TEXT_SUFFIXES = frozenset({".md", ".txt"})
 TERMINAL_STATUSES = frozenset(
     {"ACCEPTED", "REJECTED", "UNREVIEWED", "FAILED", "TIMEOUT", "BUDGET_EXHAUSTED"}
 )
@@ -279,40 +279,39 @@ def _safe_workspace_path(agent_dir: Path, relative: object) -> Path | None:
 def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]:
     root = session_path.parent / state["workspace_root"]
     manifest: dict[str, list[dict]] = {}
+    # The shared workspace can change across tasks. Compare to the most
+    # recent accepted workspace snapshot, not every historical task at once.
+    reviews = [
+        (item.get("reviewed_at") or "", task_id, state["tasks"][task_id].get("reviewed_files"))
+        for task_id, item in state["acceptance"].items()
+        if item["verdict"] == "accepted"
+    ]
+    _, review_id, baseline = max(reviews, default=("", None, None))
     for agent_id in state["agents"]:
         agent_dir = root / agent_id
-        entries: list[dict] = []
-        if agent_dir.is_dir() and not agent_dir.is_symlink():
-            try:
-                candidates = sorted(agent_dir.rglob("*"))
-            except OSError:
-                candidates = []
-            for candidate in candidates:
-                try:
-                    resolved = candidate.resolve(strict=True)
-                except (OSError, RuntimeError):
-                    continue
-                if (
-                    not resolved.is_file()
-                    or not resolved.is_relative_to(agent_dir.resolve(strict=False))
-                    or candidate.suffix.lower() not in TEXT_SUFFIXES
-                    or resolved.suffix.lower() not in TEXT_SUFFIXES
-                ):
-                    continue
-                try:
-                    data = resolved.read_bytes()
-                except OSError:
-                    continue
-                entries.append(
-                    {
-                        "path": candidate.relative_to(agent_dir).as_posix(),
-                        "format": "text",
-                        "size_bytes": len(data),
-                        "sha256": hashlib.sha256(data).hexdigest(),
-                        "exists": True,
-                        "hash_matches": True,
-                    }
-                )
+        entries = [] if root.is_symlink() else source_manifest(agent_dir)
+        previous = {row["path"]: row for row in (baseline or {}).get(agent_id, [])}
+        for current in entries:
+            saved = previous.pop(current["path"], None)
+            expected = saved["sha256"] if saved else None
+            current.update(
+                exists=True,
+                reference_task_id=review_id if saved else None,
+                reviewed_sha256=expected,
+                hash_matches=current["sha256"] == expected if saved else None,
+            )
+        for saved in previous.values():
+            entries.append(
+                {
+                    "path": saved["path"],
+                    "format": saved["format"],
+                    "exists": False,
+                    "reference_task_id": review_id,
+                    "reviewed_sha256": saved["sha256"],
+                    "sha256": None,
+                    "hash_matches": False,
+                }
+            )
         for descriptor in state.get("exports", []):
             if descriptor.get("agent_id") != agent_id:
                 continue
@@ -708,9 +707,15 @@ def _artifact_lines(session: dict | None) -> list[str]:
     lines = []
     for agent_id, entries in session["artifacts"].items():
         text_entries = [entry for entry in entries if entry.get("format") == "text"]
+        python_entries = [entry for entry in entries if entry.get("format") == "python"]
+        sources = text_entries + python_entries
+        changed = sum(row["hash_matches"] is False for row in sources)
+        unknown = sum(row["hash_matches"] is None for row in sources)
         html_entries = [entry for entry in entries if entry.get("format") == "html"]
         lines.append(
-            f"- `{_md(agent_id)}`: text files={len(text_entries)}; HTML exports={len(html_entries)}"
+            f"- `{_md(agent_id)}` text files={len(text_entries)}, HTML exports={len(html_entries)}, "
+            f"Python files={len(python_entries)}, source hashes changed or missing={changed}, "
+            f"source hashes without review baseline={unknown}"
         )
         for entry in html_entries:
             lines.append(
