@@ -74,6 +74,19 @@ uv run python experiments/memory_date_probe.py --self-check
 
 特定历史对照需要具有相应已验证经验的新闻会话。默认只规划三对请求。启用实时模式会发送角色提示词和合成数据，有经验条件还会发送经过验证的经验。该实验只接受指定的学校网关及模型，API 错误会提前停止，输出目录必须是新的。分析时将未完成的对照单列，并标明样本数量和预算。
 
+## 独立审稿与记忆对照
+
+[独立审稿记录](results/hall-04-review.json)保留第 4 号题未交付状态、文件摘要、审稿结果和用量。先按相同题面、相同角色、相同网关和已记录版本复查。原始会话和课堂题面保存在本地。重新运行会产生新结果，不应覆盖原有记录。
+
+以下命令不会访问模型。第一条在临时记忆库中检查候选、验证、角色隔离和撤销。第二条重新计算[四组答复](results/reply-memory.json)的分数与用量，检查实验脚本摘要，并用本地替身验证调用上限与模型不匹配时的处理。
+
+```bash
+uv run --locked python experiments/memory_reply_probe.py
+uv run --locked python -m pytest -q tests/test_reply_memory.py tests/test_peer_review.py
+```
+
+如需另做付费实验，脚本要求显式传入 `--allow-live` 与指向新目录的 `--output`，密钥从宿主的 `SCHOOL_API_KEY` 读取。仅允许预设的 HKUST DeepSeek V4 Flash。至多 8 次请求，每次输出上限 640 token。输入为合成题、通用编辑角色和测试经验，题目和评分项在调用前固定。每次结果只保存该实验的答复和计量数据。
+
 ## 提交材料边界
 
 [预约修正版](../experiments/booking_regression/README.md)单独核验。提交前另外核对正式终测、课程准许的模型、仓库可访问性、实际贡献和最新 Git 历史截图。用工作台查看归档页面，缺少本机会话的机器仍可下载已收录的成果。使用经过筛选的文件清单打包，避免包含密钥和私人历史。
