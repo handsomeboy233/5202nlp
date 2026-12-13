@@ -1,6 +1,6 @@
 # NLP Agent Platform
 
-**2026 年 12 月 13 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。正式终测结果仍待补充。
+**2026 年 12 月 13 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。[期末评测对照](docs/performance_report.md#期末评测对照)暂用课堂第 4 号任务包。课堂与复跑分别耗时 168.32 秒和 28.85 秒，复跑仅主编参与。两次均待人工验收。
 
 [架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md) · [从仓库重建预约修正版](docs/verification.md#从仓库重建预约修正版) · [开发分工与 Git 历史截图](docs/contributions.md)
 
