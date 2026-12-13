@@ -904,6 +904,9 @@ class ChatApplication:
                     if self.redact_text(model) != model:
                         raise APIError(400, "invalid_model", "模型名称配置无效")
                     runtime.state["provider"]["model"] = model
+                    if provider == "school":
+                        checked = SchoolProvider(settings=self.private_config)
+                        runtime.state["provider"]["gateway_sha256"] = checked.gateway_sha256
                 runtime.start_task("1")
                 if memory_source is not None:
                     source_runtime = self._load_runtime(memory_source, with_factory=False)
@@ -1935,6 +1938,16 @@ class ChatApplication:
             raise APIError(
                 409, "provider_mismatch", "模型与已保存的会话不一致，请恢复原模型或新建会话"
             )
+
+        if self.provider_factory is None and saved.get("gateway_sha256"):
+            try:
+                checked = SchoolProvider(settings=self.private_config)
+            except ValueError as exc:
+                raise APIError(409, "provider_not_configured", "学校网关配置无效") from exc
+            if checked.gateway_sha256 != saved["gateway_sha256"]:
+                raise APIError(
+                    409, "provider_mismatch", "网关配置已变化，请恢复原配置或新建会话"
+                )
 
     def start_run(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):

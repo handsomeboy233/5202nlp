@@ -190,3 +190,39 @@ def test_gateway_pin_permits_new_key_and_equivalent_url_without_hashing_secrets(
         )
     )
     assert first.gateway_sha256 == second.gateway_sha256
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_web_cannot_switch_school_gateway_while_a_created_task_is_waiting(
+    tmp_path, scenario_root, monkeypatch, auto
+):
+    import json
+
+    from nlp_agents.team_web import APIError, ChatApplication
+
+    def web(config):
+        return ChatApplication(
+            scenario_root, tmp_path / "web", allow_live=True, private_config=config
+        )
+
+    app = web(settings())
+    created = app.create_session(
+        {"profile": "scenario_1_software_engineering", "provider": "school", "task": "Synthetic"}
+    )
+    current = app.records[created["id"]]
+    before = current.session_path.read_bytes()
+    seen = []
+    monkeypatch.setattr(SchoolProvider, "respond", lambda *_: seen.append("attempt"))
+    reopened = web(settings(base="https://other.invalid/v1"))
+    record = reopened.records[created["id"]]
+    try:
+        with pytest.raises(APIError) as denied:
+            reopened.start_run(record, {"auto": auto})
+        assert denied.value.code == "provider_mismatch"
+    finally:
+        if record.thread is not None:
+            record.thread.join(5)
+    assert not seen and record.session_path.read_bytes() == before
+    assert "gateway_sha256" in json.loads(before)["provider"]
+    assert "gateway_sha256" not in json.dumps(created)
+    assert GATEWAY.encode() not in before and b"dummy-local-value" not in before
