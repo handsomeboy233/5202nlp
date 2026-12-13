@@ -52,8 +52,8 @@ def latest(state: dict, task_id: str) -> dict | None:
     return None
 
 
-def assigned(state: dict, item: dict) -> bool:
-    if item.get("kind") != "delegation" or not item.get("delegation_chain"):
+def assigned(state: dict, item: dict | None) -> bool:
+    if not item or item.get("kind") != "delegation" or not item.get("delegation_chain"):
         return False
     request = latest(state, item["task_id"])
     return bool(
@@ -114,7 +114,9 @@ def add_tools(tools: list[dict], state: dict, item: dict) -> None:
     if not peers:
         return
     if assigned(state, item):
-        finish = next(t["function"] for t in tools if t["function"]["name"] == "finish_task")
+        # A draft decision is read-only. General delegations keep the full tool set.
+        tools[:] = [t for t in tools if t["function"]["name"] == "finish_task"]
+        finish = tools[0]["function"]
         params = finish["parameters"]
         params["properties"]["review_decision"] = {
             "type": "string",

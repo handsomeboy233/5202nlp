@@ -3586,11 +3586,19 @@ class TeamRuntime:
             call = calls[index]
             function = call.get("function") if isinstance(call, dict) else None
             name = function.get("name") if isinstance(function, dict) else None
-            if not isinstance(name, str):
+            restricted = name != "finish_task" and peer_review.assigned(
+                self.state, self.state["active_item"]
+            )
+            if not isinstance(name, str) or restricted:
                 payload = {
                     "error": "Tool call is missing a function name",
                     "code": "invalid_tool_call",
                 }
+                if restricted:
+                    payload = {
+                        "error": "Review the supplied text directly. Only finish_task is available.",
+                        "code": "review_only",
+                    }
                 self._append_observation(agent_id, call, payload)
                 self._event(
                     "tool_observation",

@@ -344,7 +344,7 @@ def test_short_history_retains_review_inputs_and_evaluation_counts(source):
     for actor in ("checker", "editor"):
         assert len(captured[actor]) == 2
         for i, (messages, tools) in enumerate(captured[actor]):
-            assert "request_review" not in tools
+            assert set(tools) == {"finish_task"}
             assert "review_decision" in tools["finish_task"]["required"]
             content = json.dumps(messages)
             assert "Library test 1" in content and "Library test 2" not in content
@@ -405,3 +405,36 @@ def test_empty_oversized_and_excess_files_reject_before_sending(source):
         assert run.step()["status"] == "continue"
         assert "invalid_review_files" in run.state["agents"]["lead"]["messages"][-1]["content"]
     assert run.state["counters"]["delegation_hops"] == 0
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        delegate("clerk"),
+        call("list_files"),
+        call("write_text", path="copy.md", content="duplicate"),
+        call("ask_human", question="Who checks?"),
+        call("execute_python", code="print(1)"),
+        call("send_message", recipient="group", content="review content"),
+    ],
+)
+def test_draft_review_has_no_side_effect_tools_even_if_called(source, extra):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [batch(request()), batch(done())],
+            "checker": [batch(extra), decision()],
+            "editor": [decision()],
+        },
+        require_execution_approval=True,
+    )
+    run.step()
+    assert run.step()["status"] == "continue"
+    assert run.state["counters"]["delegation_hops"] == 2
+    assert not run.state["pending_human"]
+    assert "review_only" in run.state["agents"]["checker"]["messages"][-1]["content"]
+    assert len(run.state["queue"]) == 1
+    assert not (run.workspaces["checker"].agent_dir / "copy.md").exists()
+    for _ in range(3):
+        run.step()
+    assert run.state["tasks"]["1"]["delivered"]
