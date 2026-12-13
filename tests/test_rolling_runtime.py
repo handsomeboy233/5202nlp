@@ -437,3 +437,42 @@ def test_web_policy_is_preserved_when_reloading_outside_web(source):
     assert web.sandboxes["lead"].read_only_workspace
     cli = TeamRuntime.load(record.session_path)
     assert cli.sandboxes["lead"].read_only_workspace
+
+
+def test_live_provider_factory_cannot_switch_models_within_a_session(source):
+    sent = []
+
+    class Substitute:
+        model = "different"
+
+        def respond(self, messages, tools):
+            sent.append(1)
+            return batch(done())
+
+    run = make(source, provider_name="school", allow_live=True)
+    run.state["provider"]["model"] = "original"
+    run.provider_factory = lambda *_: Substitute()
+    run.start_task("1")
+    outcome = run.step()
+    assert not sent
+    assert outcome["status"] == "failed"
+    assert run.state["tasks"]["1"]["error"]["code"] == "provider_mismatch"
+    assert run.state["provider"]["model"] == "original"
+
+
+def test_first_live_model_is_saved_before_the_transport_runs(source):
+    seen = []
+
+    class SyntheticGateway:
+        model = "chosen-model"
+
+        def respond(self, messages, tools):
+            saved = TeamRuntime.load(run.session_path)
+            seen.append(saved.state["provider"].get("model"))
+            return batch(done())
+
+    run = make(source, provider_name="school", allow_live=True)
+    run.provider_factory = lambda *_: SyntheticGateway()
+    run.start_task("1")
+    run.step()
+    assert seen == ["chosen-model"]

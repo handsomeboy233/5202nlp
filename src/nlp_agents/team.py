@@ -2074,18 +2074,22 @@ class TeamRuntime:
         """Record the public configured model identifier, never credentials."""
         info = self.state["provider"]
         label = getattr(provider, "model", None)
+        if not info["live"]:
+            return
+        if info.get("model") and info["model"] != label:
+            raise TeamError("Session model does not match this provider", "provider_mismatch")
         if (
-            not info["live"]
-            or not isinstance(label, str)
+            not isinstance(label, str)
             or not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,95}", label)
             or label == getattr(provider, "api_key", None)
             or label.lower().startswith(("sk-", "ghp_", "github_pat_"))
         ):
             return
-        if info.get("model") and info["model"] != label:
-            info["model"] = "multiple-models"
-        else:
+        if not info.get("model"):
             info["model"] = label
+            # Persist the first selection before sending even if the process
+            # exits before the provider returns. Preparation runs on one thread.
+            self._save()
 
     def _record_usage(self, provider: object) -> None:
         budget = getattr(provider, "budget", None)

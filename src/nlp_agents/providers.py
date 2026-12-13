@@ -420,8 +420,13 @@ class SchoolProvider:
         self.model = env.get("SCHOOL_MODEL")
         if not base_url or not self.api_key or not self.model:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
-        self.verify_response_model = verify_response_model
         self.endpoint = _validate_school_base_url(base_url)
+        # This gateway echoes the full model identifier. Other adapters may
+        # report deployment aliases, so their strict check stays opt-in.
+        self.verify_response_model = verify_response_model or (
+            urlsplit(self.endpoint).hostname == "hkust.azure-api.net"
+            and self.model == "deepseek/deepseek-v4-flash"
+        )
         auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
         if auth_mode not in SCHOOL_AUTH_MODES:
             raise ValueError("SCHOOL_AUTH_MODE must be api-key or bearer")

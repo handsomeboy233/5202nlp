@@ -508,3 +508,24 @@ def test_normal_stop_and_tool_call_finish_reasons_keep_portable_shape(monkeypatc
         "content": None,
         "tool_calls": [tool_call],
     }
+
+
+@pytest.mark.parametrize("answer_model", [None, "unexpected", "deepseek/deepseek-v4-flash"])
+def test_course_gateway_only_accepts_the_configured_flash_identity(monkeypatch, answer_model):
+    model = "deepseek/deepseek-v4-flash"
+    set_school_env(
+        monkeypatch,
+        SCHOOL_API_BASE_URL="https://hkust.azure-api.net/hkust-genai/v1",
+        SCHOOL_MODEL=model,
+    )
+    response = assistant()
+    if answer_model:
+        response["model"] = answer_model
+    state = install_client(monkeypatch, payload=response)
+    provider = SchoolProvider()
+    if answer_model == model:
+        assert provider.respond([], [])["content"] == "ok"
+    else:
+        with pytest.raises(ProviderError, match="confirm"):
+            provider.respond([], [])
+    assert provider.budget.request_count == len(state["calls"]) == 1

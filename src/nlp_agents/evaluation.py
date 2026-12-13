@@ -348,6 +348,7 @@ def _public_failure(error: object) -> dict | None:
             "interrupted_batch",
             "budget_exhausted",
             "model_mismatch",
+            "provider_mismatch",
             "invalid_arguments",
             "invalid_state",
         },
