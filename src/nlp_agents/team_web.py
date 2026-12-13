@@ -48,6 +48,7 @@ from nlp_agents.scenario import (
     discover_scenarios,
 )
 from nlp_agents.slides import RESPONSIVE_SLIDE_STYLE
+from nlp_agents.strict_json import parse_json
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
     MAX_RETRY_OUTPUT_TOKENS,
@@ -235,8 +236,8 @@ def _read_private_json(source: object, label: str) -> object:
     if len(raw_bytes) > MAX_BODY_BYTES:
         raise ValueError(f"{label} is too large")
     try:
-        return json.loads(raw_bytes.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return parse_json(raw_bytes.decode("utf-8"))
+    except ValueError as exc:
         raise ValueError(f"{label} is not valid JSON") from exc
 
 
@@ -1526,14 +1527,14 @@ class ChatApplication:
         if not isinstance(text, str):
             raise APIError(400, "invalid_reply", "回复必须是文本")
         decision = body.get("decision")
-        if decision is not None and decision not in {"approve", "reject"}:
+        if decision is not None and decision not in ("approve", "reject"):
             raise APIError(400, "invalid_decision", "decision 只能是 approve 或 reject")
         self._require_writable(record)
         try:
             runtime = self._load_runtime(record, with_factory=True)
             pending = runtime.state.get("pending_human")
             if isinstance(pending, dict) and pending.get("kind") == "approval":
-                if decision not in {"approve", "reject"}:
+                if decision not in ("approve", "reject"):
                     raise APIError(400, "invalid_decision", "审批请求必须选择批准或拒绝")
                 if decision == "approve" and not self.allow_live:
                     raise APIError(409, "live_not_allowed", "当前服务未启用执行审批")
@@ -2721,8 +2722,8 @@ class _ChatHandler(BaseHTTPRequestHandler):
         if len(data) != length:
             raise APIError(400, "invalid_body", "请求体不完整")
         try:
-            value = json.loads(data.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            value = parse_json(data.decode("utf-8"))
+        except ValueError as exc:
             raise APIError(400, "invalid_json", "请求体不是有效 JSON") from exc
         if not isinstance(value, dict):
             raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")

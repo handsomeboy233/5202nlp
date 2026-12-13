@@ -2608,3 +2608,48 @@ def test_decks_fit_narrow_viewports_and_keep_navigation_and_original_bytes(
     ).stdout
     marker = html.partition("<body")[2].split(">")[0]
     assert 'data-test="passed"' in marker, marker[:250]
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    [
+        b'"task":"First","task":"Second"',
+        b'"task":"Draft","enable_web":false,"enable_web":true',
+        b'"task":"Draft","extra":{"nested":"One","nested":"Two"}',
+        b'"task":"Draft","extra":NaN',
+        b'"task":"Draft","extra":1e500',
+        br'"task":"\ud800"',
+        b'"task":"Draft","extra":' + b"[" * 1400 + b"]" * 1400,
+    ],
+    ids=["repeat", "grant", "nested", "nan", "overflow", "unicode", "depth"],
+)
+def test_invalid_json_cannot_start_a_web_session(server_factory, fragment):
+    client, factory = server_factory()
+    body = b'{"profile":"scenario_1_software_engineering","provider":"school",' + fragment + b"}"
+    status, _, raw = client.raw("POST", "/api/sessions", body, {"Content-Type": "application/json"})
+    assert status == 400
+    assert json.loads(raw)["error"]["code"] == "invalid_json"
+    assert not list(client.sessions_root.iterdir())
+    assert not factory.calls
+
+
+@pytest.mark.parametrize("decision", [[], {}])
+def test_nontext_approval_is_a_client_error_with_no_state_change(server_factory, decision):
+    client, _ = server_factory()
+    sid = create_session(client, provider="school")["id"]
+    session = client.sessions_root / sid / "session.json"
+    before = session.read_bytes()
+    status, _, payload = client.request(
+        "POST", f"/api/sessions/{sid}/reply", {"request_id": "human-0001", "decision": decision}
+    )
+    assert status == 400
+    assert payload["error"]["code"] == "invalid_decision"
+    assert session.read_bytes() == before
+
+
+def test_private_file_with_ambiguous_school_config_fails_without_echoing_values(tmp_path):
+    path = tmp_path / "private.json"
+    path.write_text('{"SCHOOL_MODEL":"correct","SCHOOL_MODEL":"unexpected"}')
+    with pytest.raises(ValueError) as caught:
+        team_web._load_private_config(path)
+    assert "unexpected" not in str(caught.value)
