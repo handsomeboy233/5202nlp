@@ -78,16 +78,18 @@ def _load_script(path: str | Path | None) -> dict[str, list[dict]]:
     return agents
 
 
-def make_provider_factory(provider_name: str, script_file: str | Path | None):
+def make_provider_factory(
+    provider_name: str, script_file: str | Path | None, *, settings: dict[str, str] | None = None
+):
     if provider_name not in PROVIDERS:
         raise TeamError(f"Unknown provider: {provider_name}", "unknown_provider")
     scripts = _load_script(script_file) if provider_name == "scripted" else {}
 
     def factory(agent_id: str, provider_state: dict, budget: Any):
         if provider_name == "school":
-            return SchoolProvider(budget=budget)
+            return SchoolProvider(budget=budget, settings=settings)
         if provider_name == "deepseek":
-            return DeepSeekProvider(budget=budget)
+            return DeepSeekProvider(budget=budget, settings=settings)
         responses = scripts.get(agent_id)
         if responses is None:
             return NeutralScriptedProvider()

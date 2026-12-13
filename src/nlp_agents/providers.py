@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -354,9 +355,12 @@ class DeepSeekProvider:
 
     ENDPOINT = "https://api.deepseek.com/chat/completions"
 
-    def __init__(self, budget: CallBudget | None = None):
-        self.api_key = os.environ.get("DEEPSEEK_API_KEY")
-        self.model = os.environ.get("DEEPSEEK_MODEL")
+    def __init__(
+        self, budget: CallBudget | None = None, *, settings: Mapping[str, str] | None = None
+    ):
+        env = os.environ if settings is None else settings
+        self.api_key = env.get("DEEPSEEK_API_KEY")
+        self.model = env.get("DEEPSEEK_MODEL")
         if not self.api_key or not self.model:
             raise ValueError("Set DEEPSEEK_API_KEY and DEEPSEEK_MODEL first")
         self.budget = budget or CallBudget()
@@ -399,18 +403,21 @@ class SchoolProvider:
     The model must be supplied explicitly; this adapter has no fallback model.
     """
 
-    def __init__(self, budget: CallBudget | None = None):
-        base_url = os.environ.get("SCHOOL_API_BASE_URL")
-        self.api_key = os.environ.get("SCHOOL_API_KEY")
-        self.model = os.environ.get("SCHOOL_MODEL")
+    def __init__(
+        self, budget: CallBudget | None = None, *, settings: Mapping[str, str] | None = None
+    ):
+        env = os.environ if settings is None else settings
+        base_url = env.get("SCHOOL_API_BASE_URL")
+        self.api_key = env.get("SCHOOL_API_KEY")
+        self.model = env.get("SCHOOL_MODEL")
         if not base_url or not self.api_key or not self.model:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
         self.endpoint = _validate_school_base_url(base_url)
-        auth_mode = os.environ.get("SCHOOL_AUTH_MODE") or "api-key"
+        auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
         if auth_mode not in SCHOOL_AUTH_MODES:
             raise ValueError("SCHOOL_AUTH_MODE must be api-key or bearer")
         self.auth_mode = auth_mode
-        token_parameter = os.environ.get("SCHOOL_TOKEN_PARAMETER") or "max_tokens"
+        token_parameter = env.get("SCHOOL_TOKEN_PARAMETER") or "max_tokens"
         if token_parameter not in SCHOOL_TOKEN_PARAMETERS:
             raise ValueError("SCHOOL_TOKEN_PARAMETER must be max_tokens or max_completion_tokens")
         self.token_parameter = token_parameter

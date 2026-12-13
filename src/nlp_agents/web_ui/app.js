@@ -165,7 +165,7 @@
 
   const PROVIDER_LABEL_OVERRIDES = {
     deepseek: 'DeepSeek',
-    school: 'HKGAI School Gateway'
+    school: 'School Gateway'
   };
 
   function normalizeProviderLabel(id, label) {
@@ -924,7 +924,7 @@
     if (code === 'invalid_state') return 'The session state is invalid. Start a new session.';
     if (code === 'interrupted_batch') return jobErrorText(error);
     if (code === 'retry_channel_mismatch') return 'Send your clarification in the role channel that failed. · 请向失败的角色发送补充说明';
-    if (code === 'provider_mismatch') return 'The saved provider differs from the session configuration. Model calls were blocked. · 模型配置不一致，已停止调用';
+    if (code === 'provider_mismatch') return 'Model or provider changed. Restore the original settings or start a new session. · 模型配置不一致，已停止调用';
     if (code === 'provider_not_configured') return 'The selected model provider is not configured, so this cannot run. · 模型服务未配置';
     if (code === 'approval_in_progress') return 'This approval may already have run. Check its outcome before rejecting. · 此审批可能已执行，请先核对结果';
     if (code === 'stale_task') {

@@ -20,8 +20,7 @@ import shutil
 import stat
 import threading
 import uuid
-from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from collections.abc import Callable
 from datetime import UTC, datetime
 from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -132,7 +131,7 @@ MIDTEST_DECK_POLICY = (
 SESSION_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
 LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
 PROVIDER_IDS = ("deepseek", "school")
-PROVIDER_LABELS = {"deepseek": "DeepSeek", "school": "HKGAI 学校网关"}
+PROVIDER_LABELS = {"deepseek": "DeepSeek", "school": "学校模型网关"}
 PUBLIC_FILE_SUFFIXES = frozenset({".md", ".txt", ".py", ".html"})
 PRIVATE_CONFIG_KEYS = (
     "DEEPSEEK_API_KEY",
@@ -141,6 +140,7 @@ PRIVATE_CONFIG_KEYS = (
     "SCHOOL_API_BASE_URL",
     "SCHOOL_MODEL",
     "SCHOOL_AUTH_MODE",
+    "SCHOOL_TOKEN_PARAMETER",
 )
 PUBLIC_MESSAGE_TYPES = frozenset(
     {"task_started", "group_message", "finish_task", "session_revision"}
@@ -157,7 +157,6 @@ _SECRET_PATTERN = re.compile(
     r")",
     re.IGNORECASE,
 )
-_ENV_LOCK = threading.Lock()
 
 
 class APIError(Exception):
@@ -271,27 +270,6 @@ def _load_git_token(source: object) -> str | None:
     return _valid_git_token(raw.get(TOKEN_ENV))
 
 
-@contextmanager
-def _env_overlay(values: dict[str, str]) -> Iterator[None]:
-    """Temporarily expose allowlisted config to existing provider constructors."""
-    with _ENV_LOCK:
-        previous: dict[str, str | None] = {}
-        try:
-            for key, value in values.items():
-                previous[key] = os.environ.get(key)
-                if value:
-                    os.environ[key] = value
-                else:
-                    os.environ.pop(key, None)
-            yield
-        finally:
-            for key, old in previous.items():
-                if old is None:
-                    os.environ.pop(key, None)
-                else:
-                    os.environ[key] = old
-
-
 def _loopback_host(value: object) -> str:
     if not isinstance(value, str) or not value.strip():
         raise ValueError("host must be a loopback host name")
@@ -399,7 +377,10 @@ class ChatApplication:
         if not self.sessions_root.is_dir():
             raise ValueError("Sessions root is not a directory")
         self.allow_live = bool(allow_live)
-        self.private_config = _load_private_config(private_config)
+        # Explicit empty settings disable inherited values. Never export the
+        # private file to process-wide state or concurrently started jobs.
+        self.private_config = {k: os.environ[k] for k in PRIVATE_CONFIG_KEYS if k in os.environ}
+        self.private_config.update(_load_private_config(private_config))
         try:
             self.git_remote_url = validate_remote_url(git_remote_url)
         except GitServiceError as exc:
@@ -424,10 +405,7 @@ class ChatApplication:
     # Configuration and provider helpers
     # ------------------------------------------------------------------
     def _effective(self, key: str) -> str:
-        value = self.private_config.get(key)
-        if isinstance(value, str) and value:
-            return value
-        return os.environ.get(key, "")
+        return self.private_config.get(key, "")
 
     def _provider_configured(self, provider: str) -> bool:
         if self.provider_factory is not None:
@@ -455,14 +433,9 @@ class ChatApplication:
             return self.provider_factory
         base = self._base_factories.get(provider)
         if base is None:
-            base = make_provider_factory(provider, None)
+            base = make_provider_factory(provider, None, settings=self.private_config.copy())
             self._base_factories[provider] = base
-
-        def factory(agent_id: str, provider_state: dict, budget: object):
-            with _env_overlay(self.private_config):
-                return base(agent_id, provider_state, budget)
-
-        return factory
+        return base
 
     def _require_execution_approval(self, session_path: Path) -> bool:
         """Read the persisted approval policy before constructing sandboxes.
@@ -913,6 +886,11 @@ class ChatApplication:
                             text=second.text, title=second.title
                         )
                         runtime.state["tasks"]["2"]["title"] = second.title
+                if self.provider_factory is None and self._provider_configured(provider):
+                    model = self._provider_model(provider)
+                    if self.redact_text(model) != model:
+                        raise APIError(400, "invalid_model", "模型名称配置无效")
+                    runtime.state["provider"]["model"] = model
                 runtime.start_task("1")
                 if memory_source is not None:
                     source_runtime = self._load_runtime(memory_source, with_factory=False)
@@ -1245,7 +1223,8 @@ class ChatApplication:
             "title": str(record.meta.get("title", "新会话")),
             "profile": str(record.meta["profile"]),
             "provider": str(record.meta["provider"]),
-            "model": self._provider_model(str(record.meta["provider"])),
+            "model": state["provider"].get("model")
+            or self._provider_model(str(record.meta["provider"])),
             "summary": summary,
             "current_task_id": current_task_id,
             "can_start_next_task": can_start_next_task,
@@ -1924,10 +1903,19 @@ class ChatApplication:
             runtime._exhaust_budget(reason, resumable=True)
         return True
 
-    @staticmethod
-    def _check_provider(record: _SessionRecord, runtime: TeamRuntime) -> None:
-        if record.meta["provider"] != runtime.state["provider"]["name"]:
+    def _check_provider(self, record: _SessionRecord, runtime: TeamRuntime) -> None:
+        saved = runtime.state["provider"]
+        if record.meta["provider"] != saved["name"]:
             raise APIError(409, "provider_mismatch", "会话与运行配置的模型提供方不一致，已停止调用")
+
+        if (
+            self.provider_factory is None
+            and saved.get("model")
+            and self._provider_model(saved["name"]) != saved["model"]
+        ):
+            raise APIError(
+                409, "provider_mismatch", "模型与已保存的会话不一致，请恢复原模型或新建会话"
+            )
 
     def start_run(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):
