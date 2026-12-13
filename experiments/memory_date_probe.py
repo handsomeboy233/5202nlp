@@ -2,9 +2,12 @@
 """Synthetic date diagnostic for validated newsroom reporter memory.
 
 Dry run is the default: it loads the session, retrieves the lesson, prints a plan,
-and never constructs a provider or reads DEEPSEEK_API_KEY. --allow-live sends at
-most six DeepSeek calls. Lesson text, history and credentials are not exported.
+and never constructs a provider or reads credentials. With explicit permission,
+the live mode uses one configured HKUST model for at most three synthetic pairs.
+It sends the role prompt and, in one condition, the validated lesson. Only
+scoring details are saved. The first API or model identity error stops the run.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -19,7 +22,8 @@ from pathlib import Path
 
 MEMORY_ID = "mem-c7b29e424a76"
 SEARCH_QUERY = "evidence claims sourcing dates"
-MODEL = "deepseek-flash"
+MODEL = "deepseek/deepseek-v4-flash"
+GATEWAY = "https://hkust.azure-api.net/hkust-genai/v1"
 MAX_CALLS, MAX_OUTPUT_TOKENS, TIMEOUT = 6, 512, 30
 DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}\Z")
 CASES = (
@@ -122,17 +126,29 @@ def _load_context(session_dir: str | Path) -> tuple[Path, str, str, str]:
         raise ProbeError("session.json could not be read as JSON") from exc
     prompt = state.get("agents", {}).get("reporter", {}).get("prompt")
     if not isinstance(prompt, str) or not prompt.strip():
-        prompt = next((r.get("prompt") for r in state.get("scenario", {}).get("roles", [])
-                       if r.get("agent_id") == "reporter"), None)
+        prompt = next(
+            (
+                r.get("prompt")
+                for r in state.get("scenario", {}).get("roles", [])
+                if r.get("agent_id") == "reporter"
+            ),
+            None,
+        )
     if not isinstance(prompt, str) or not prompt.strip():
         raise ProbeError("reporter role prompt is missing from session.json")
-    memory_file = directory / "memory" / "reporter.json"
+    memory_root = directory / "memory"
+    if state.get("isolated_memory"):
+        name = state.get("workspace_root")
+        if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9_-]+", name):
+            raise ProbeError("invalid private memory location")
+        memory_root = directory / f"{name}-memory"
+    memory_file = memory_root / "reporter.json"
     if memory_file.is_symlink() or not memory_file.is_file():
         raise ProbeError("reporter memory is missing or is a symlink")
     try:
         from nlp_agents.experience import ExperienceError, ExperienceStore
 
-        records = ExperienceStore(directory / "memory", "reporter").search(SEARCH_QUERY)
+        records = ExperienceStore(memory_root, "reporter").search(SEARCH_QUERY)
     except (ExperienceError, ValueError) as exc:
         raise ProbeError("reporter memory could not be searched") from exc
     lesson = next((item for item in records if item.get("id") == MEMORY_ID), None)
@@ -169,69 +185,108 @@ def _write_json(path: Path, payload: dict, mode: int) -> None:
 
 
 def _plan(output: Path, lesson_sha: str) -> dict:
-    orders = [["without_memory", "with_memory"] if i % 2 == 0 else ["with_memory", "without_memory"]
-              for i in range(len(CASES))]
+    orders = [
+        ["without_memory", "with_memory"] if i % 2 == 0 else ["with_memory", "without_memory"]
+        for i in range(len(CASES))
+    ]
     return {
-        "mode": "dryrun", "provider_calls": 0, "synthetic_cases": True, "model": MODEL,
-        "max_calls": MAX_CALLS, "planned_calls": MAX_CALLS,
+        "mode": "dryrun",
+        "provider_calls": 0,
+        "synthetic_cases": True,
+        "model": MODEL,
+        "max_calls": MAX_CALLS,
+        "planned_calls": MAX_CALLS,
         "memory": {"memory_id": MEMORY_ID, "lesson_sha256": lesson_sha},
-        "cases": [{"case_id": c["case_id"], "kind": c["kind"], "condition_order": orders[i]}
-                  for i, c in enumerate(CASES)],
+        "cases": [
+            {"case_id": c["case_id"], "kind": c["kind"], "condition_order": orders[i]}
+            for i, c in enumerate(CASES)
+        ],
         "output": str(output),
         "note": "No provider was instantiated, no key was read, and no request was sent.",
     }
 
 
 def _live(base_prompt: str, lesson: str, lesson_sha: str, output: Path) -> None:
-    if not os.environ.get("DEEPSEEK_API_KEY"):
-        raise ProbeError("DEEPSEEK_API_KEY is required for --allow-live")
-    os.environ["DEEPSEEK_MODEL"] = MODEL
-    from nlp_agents.providers import CallBudget, DeepSeekProvider, ProviderError
+    from nlp_agents.providers import CallBudget, ProviderError, SchoolProvider
 
+    key = os.environ.get("SCHOOL_API_KEY", "").strip()
+    if (
+        not key
+        or os.environ.get("SCHOOL_MODEL") != MODEL
+        or os.environ.get("SCHOOL_API_BASE_URL", "").rstrip("/")
+        not in {GATEWAY, GATEWAY + "/chat/completions"}
+    ):
+        raise ProbeError("Configure the approved HKUST gateway, school key and model first")
     budget = CallBudget(max_calls=MAX_CALLS, max_output_tokens=MAX_OUTPUT_TOKENS, timeout=TIMEOUT)
+    gateway = SchoolProvider(
+        budget=budget,
+        settings={"SCHOOL_API_BASE_URL": GATEWAY, "SCHOOL_MODEL": MODEL, "SCHOOL_API_KEY": key},
+        verify_response_model=True,
+    )
+    try:
+        output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    except OSError as exc:
+        raise ProbeError("Choose a new writable output directory") from exc
+    stopped = False
     started, clock = datetime.now(UTC).isoformat(), time.monotonic()
-    raw_entries, case_summaries = [], []
+    case_summaries = []
     for index, case in enumerate(CASES):
-        order = ["without_memory", "with_memory"] if index % 2 == 0 else [
-            "with_memory", "without_memory"]
+        order = (
+            ["without_memory", "with_memory"]
+            if index % 2 == 0
+            else ["with_memory", "without_memory"]
+        )
         conditions = []
         for condition in order:
             system = base_prompt
             if condition == "with_memory":
                 system += "\n\nValidated reporter lesson to apply:\n" + lesson
-            messages = [{"role": "system", "content": system},
-                        {"role": "user", "content": _task(case)}]
+            messages = [
+                {"role": "system", "content": system},
+                {"role": "user", "content": _task(case)},
+            ]
             try:
-                reply = DeepSeekProvider(budget=budget).respond(messages, [])
+                reply = gateway.respond(messages, [])
             except ProviderError:
-                conditions.append({"condition": condition, "score": 0, "error_type": "api_error"})
-                continue
-            raw_entries.append({"case_id": case["case_id"], "condition": condition,
-                                "response": reply})
+                conditions.append(
+                    {"condition": condition, "score": None, "error_type": "api_error"}
+                )
+                stopped = True
+                break
             if reply.get("tool_calls"):
                 score, error = 0, "tool_calls"
             else:
                 score, error = _score(reply.get("content"), case["expected"])
             conditions.append({"condition": condition, "score": score, "error_type": error})
-        case_summaries.append({"case_id": case["case_id"], "kind": case["kind"],
-                               "conditions": conditions})
+        case_summaries.append(
+            {"case_id": case["case_id"], "kind": case["kind"], "conditions": conditions}
+        )
+        if stopped:
+            break
     summary = {
-        "diagnostic": "memory_date_probe", "synthetic_cases": True, "model": MODEL,
-        "started_at": started, "elapsed_seconds": round(time.monotonic() - clock, 3),
-        "calls": budget.request_count, "max_calls": budget.max_calls, "usage": budget.usage,
-        "memory_id": MEMORY_ID, "lesson_sha256": lesson_sha, "cases": case_summaries,
+        "complete": not stopped,
+        "diagnostic": "memory_date_probe",
+        "synthetic_cases": True,
+        "model": MODEL,
+        "started_at": started,
+        "elapsed_seconds": round(time.monotonic() - clock, 3),
+        "calls": budget.request_count,
+        "max_calls": budget.max_calls,
+        "usage": budget.usage,
+        "memory_id": MEMORY_ID,
+        "lesson_sha256": lesson_sha,
+        "cases": case_summaries,
     }
-    _write_json(output / "raw.json", {"diagnostic": "memory_date_probe", "model": MODEL,
-                                     "responses": raw_entries}, 0o600)
-    _write_json(output / "summary.json", summary, 0o644)
-    print(f"raw responses: {output / 'raw.json'}")
-    print(f"sanitized summary: {output / 'summary.json'}")
+    _write_json(output / "summary.json", summary, 0o600)
+    if stopped:
+        raise ProbeError("Gateway failed or model unconfirmed. Partial summary saved.")
+    print(f"Summary saved to {output / 'summary.json'}")
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--session", help="newsroom session directory")
-    parser.add_argument("--output", help="directory for raw.json and summary.json")
+    parser.add_argument("--output", help="new directory for summary.json")
     parser.add_argument("--allow-live", action="store_true", help="send up to six requests")
     parser.add_argument("--self-check", action="store_true", help="run local scoring checks")
     args = parser.parse_args(argv)

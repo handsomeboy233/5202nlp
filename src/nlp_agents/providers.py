@@ -321,6 +321,8 @@ def _post_chat(
     headers: dict,
     body: dict,
     budget: CallBudget,
+    *,
+    expected_model: str | None = None,
 ) -> dict:
     budget.start_request()
     try:
@@ -347,6 +349,8 @@ def _post_chat(
         budget.record_usage(None)
         raise ProviderError(f"{provider_name} returned a non-object JSON response")
     budget.record_usage(payload.get("usage"))
+    if expected_model is not None and payload.get("model") != expected_model:
+        raise ProviderError("The gateway did not confirm the requested model")
     return _portable_reply(payload, provider_name)
 
 
@@ -404,7 +408,11 @@ class SchoolProvider:
     """
 
     def __init__(
-        self, budget: CallBudget | None = None, *, settings: Mapping[str, str] | None = None
+        self,
+        budget: CallBudget | None = None,
+        *,
+        settings: Mapping[str, str] | None = None,
+        verify_response_model: bool = False,
     ):
         env = os.environ if settings is None else settings
         base_url = env.get("SCHOOL_API_BASE_URL")
@@ -412,6 +420,7 @@ class SchoolProvider:
         self.model = env.get("SCHOOL_MODEL")
         if not base_url or not self.api_key or not self.model:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
+        self.verify_response_model = verify_response_model
         self.endpoint = _validate_school_base_url(base_url)
         auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
         if auth_mode not in SCHOOL_AUTH_MODES:
@@ -439,4 +448,5 @@ class SchoolProvider:
                 self.token_parameter: self.budget.max_output_tokens,
             },
             self.budget,
+            expected_model=self.model if self.verify_response_model else None,
         )
