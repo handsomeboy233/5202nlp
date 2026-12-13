@@ -1,0 +1,185 @@
+{
+  "synthetic": true,
+  "model": "deepseek/deepseek-v4-flash",
+  "stages": {
+    "candidate": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "validated": [
+      1,
+      1,
+      1,
+      1
+    ],
+    "other_role": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "revoked": [
+      0,
+      0,
+      0,
+      0
+    ]
+  },
+  "script_sha256": "6b67efccc7449d235d59e77c856d1f2147fe8de34547e708c734a9bdd09664fa",
+  "started_at": "2026-12-13T15:53:43.651290+00:00",
+  "rows": [
+    {
+      "case": "workshops",
+      "memory": false,
+      "text": "No, not all 80 applicants received an offer. According to the simulated ledger, only 32 were offered seats.",
+      "checks": {
+        "label": true,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 2.3319,
+      "usage": {
+        "prompt_tokens": 172,
+        "completion_tokens": 218,
+        "total_tokens": 390,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "workshops",
+      "memory": true,
+      "text": "No, not all 80 received an offer. Based on the simulated workshop ledger, only 32 out of the 80 applicants were offered seats.",
+      "checks": {
+        "label": true,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 0.9311,
+      "usage": {
+        "prompt_tokens": 168,
+        "completion_tokens": 31,
+        "total_tokens": 199,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "vouchers",
+      "memory": true,
+      "text": "No, not every household received an offer. According to the simulated bulletin, out of 125 applicants, only 75 households were offered vouchers.",
+      "checks": {
+        "label": true,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 3.1158,
+      "usage": {
+        "prompt_tokens": 169,
+        "completion_tokens": 258,
+        "total_tokens": 427,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "vouchers",
+      "memory": false,
+      "text": "No, not every household received an offer. Only 75 of the 125 applicants were offered vouchers.",
+      "checks": {
+        "label": false,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 2.7267,
+      "usage": {
+        "prompt_tokens": 173,
+        "completion_tokens": 363,
+        "total_tokens": 536,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "gallery",
+      "memory": false,
+      "text": "48 artists were invited. Invitations went to 48 of the 60 shortlisted artists.",
+      "checks": {
+        "label": false,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 1.3553,
+      "usage": {
+        "prompt_tokens": 75,
+        "completion_tokens": 72,
+        "total_tokens": 147,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "gallery",
+      "memory": true,
+      "text": "Based on the mock gallery bulletin, invitations were sent to 48 of the 60 shortlisted artists. No check-in figures were released.",
+      "checks": {
+        "label": true,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 1.9486,
+      "usage": {
+        "prompt_tokens": 163,
+        "completion_tokens": 157,
+        "total_tokens": 320,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "garden",
+      "memory": true,
+      "text": "According to the official garden register's final sign-in sheet, 26 of the 40 registered volunteers were present. This mock record indicates 26 volunteers actually attended.",
+      "checks": {
+        "label": false,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 0.8362,
+      "usage": {
+        "prompt_tokens": 157,
+        "completion_tokens": 34,
+        "total_tokens": 191,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "garden",
+      "memory": false,
+      "text": "The final sign-in sheet shows 26 of the 40 registered volunteers were present. So, 26 volunteers actually attended.",
+      "checks": {
+        "label": true,
+        "number": true,
+        "term": true,
+        "length": true
+      },
+      "seconds": 2.6293,
+      "usage": {
+        "prompt_tokens": 161,
+        "completion_tokens": 315,
+        "total_tokens": 476,
+        "unknown_calls": 0
+      }
+    }
+  ],
+  "calls": 8,
+  "usage": {
+    "prompt_tokens": 1238,
+    "completion_tokens": 1448,
+    "total_tokens": 2686,
+    "unknown_calls": 0
+  }
+}
