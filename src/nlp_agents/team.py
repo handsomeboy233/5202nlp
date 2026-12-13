@@ -1993,7 +1993,9 @@ class TeamRuntime:
             (role for role in roles if role.get("agent_id") == agent_id),
             {"agent_id": agent_id, "role": "unknown role"},
         )
-        roster = "\n".join(f"- {role['agent_id']} — {role.get('role', 'role')}" for role in roles)
+        roster = "\n".join(
+            f"- {role['agent_id']} — {_bounded_text(role.get('role'), 48)}" for role in roles
+        )
         work_item = item if isinstance(item, dict) else {}
         assigned = _bounded_text(work_item.get("task"), HARNESS_ITEM_MAX_CHARS) or "(none yet)"
         sender = work_item.get("sender")
@@ -2006,55 +2008,56 @@ class TeamRuntime:
         remaining_calls = max(0, budget["max_requests"] - budget["requests_used"])
         output_cap = self.state["config"]["requested_output_tokens"]
         approval = self.state["config"]["require_execution_approval"]
+        # Place mandatory guidance ahead of variable-length lists and excerpts.
+        # The original task and returned work are also in the role's own history.
+        task_id = work_item.get("task_id")
         lines = [
-            "[HARNESS CONTEXT — generic coordination guidance, not task content]",
-            "Roles in this team (role_id — role name):",
-            roster,
-            f"Current agent: {current['agent_id']} — {current.get('role', 'role')}",
-            f"Assigned work item ({kind} from {sender}, depth {depth}): {assigned}",
+            "[HARNESS CONTEXT]",
+            f"Current agent: {current['agent_id']} — {_bounded_text(current.get('role'), 48)}",
             (
                 f"Global model calls remaining: {remaining_calls}; "
                 f"per-response output cap: {output_cap} tokens."
             ),
-            (
-                "Private workspaces: your files are visible only to you. Other roles' "
-                "messages, files and memories are private; do not assume access to them."
+            "finish_task records delivery, not human acceptance. A child returns to its parent. "
+            "Git pushes require approval. "
+            + (
+                "Python execution requires approval."
+                if approval
+                else "Unattended Python has a read-only workspace. Use file tools to save."
             ),
             (
-                "To share one .py/.md/.txt file, publish_artifact returns an artifact_id; "
-                "send that id to an authorized role, who imports it with import_artifact "
-                "into its own workspace. Transfer never executes code."
+                "Use ask_human only for blocking ambiguity. Use list_files to inspect your workspace. "
+                "Messages, files and memories are private. Share a snapshot with publish_artifact, "
+                "send its artifact_id to authorized recipients for import_artifact."
             ),
             (
-                "Work style: take one small tool action per turn. Use delegate_task for "
-                "suitable specialist work, ask_human only for blocking ambiguity, and "
-                "list_files for a read-only workspace listing instead of execute_python. "
-                "Do not output long analysis or your entire plan."
+                "For source-only work, verify each claim, quote, figure and qualification against "
+                "the supplied material. Check each standalone output for required disclosures. "
+                "Verify saved word_count or use count_words for the requested section. Revise if needed."
             ),
             (
-                "For a word limit, verify the saved file's word_count or use count_words "
-                "on the required section. Revise before delivery if outside the range. "
-                "For source-only work, check each factual claim against the supplied text. "
-                "Omit unsupported details, especially inferred rules or consequences."
+                "Coding: start with the smallest usable program. Use write_python/append_python in "
+                "small chunks, test in Docker and never claim tests passed without tool evidence."
             ),
-            (
-                "Coding: start with the smallest usable program, then add Python in small "
-                "chunks with write_python/append_python (at most about 40 lines or 4096 "
-                "bytes per call). Test with the existing Docker execution tool and never "
-                "claim tests passed without tool evidence."
-            ),
-            (
-                "finish_task records delivery, not human acceptance. A delegated subtask "
-                "finishes only that subtask; its parent decides top-level delivery. "
-                "Git pushes require approval. "
-                + (
-                    "Python execution requires approval."
-                    if approval
-                    else "Unattended Python has a read-only workspace. Use file tools to save."
-                )
-            ),
+            "Roles in this team (role_id — role name):",
+            roster,
         ]
-        task_id = work_item.get("task_id")
+        if depth == 0:
+            lines.append(
+                "For substantive multi-part tasks, delegate_task to suitable specialists early. "
+                "Seek independent fact checks against the sources and an editorial check of "
+                "the actual draft where applicable. Integrate findings before delivery."
+            )
+        else:
+            lines.append(
+                "Complete your assignment, use delegate_task for further specialist work if "
+                "needed, and return specific findings or authorized artifact IDs to your parent."
+            )
+        if self.collaborative_mode:
+            lines.append(
+                "[WEB COLLABORATION] Issue independent delegate_task calls together. "
+                "send_message does not schedule work. Write large outputs in small chunks."
+            )
         if task_id in self.state["tasks"]:
             reviewable = [
                 subtask
@@ -2062,40 +2065,13 @@ class TeamRuntime:
                 if subtask["parent"] == agent_id and subtask["result"] and not subtask["review"]
             ]
             if reviewable:
-                lines[6:6] = [
-                    "Returned work you delegated. Review with review_subtasks when you have evidence:",
-                    *(
-                        f"- {subtask['delegation_id']} ({subtask['child']}): "
-                        f"{_bounded_text(subtask['assignment'], 85)}"
-                        for subtask in reviewable[-5:]
-                    ),
-                ]
-        if getattr(self, "collaborative_mode", False):
-            lines[6:6] = [
-                (
-                    "[WEB COLLABORATION] When several genuinely independent specialist "
-                    "tasks are ready, issue all of their delegate_task calls in the same "
-                    "turn so their model inference can overlap. Do not serialize them or "
-                    "ask the human to confirm routine, reversible delegation."
-                ),
-                (
-                    "Coordinators: integrate the specialists' returned results after they "
-                    "return. Specialists: put the actionable result in your return, or "
-                    "publish the file to your parent and include the artifact ID. "
-                    "send_message only records a message. When you need a response or "
-                    "additional work, use delegate_task instead of sending a message "
-                    "and going idle. Use finish_task after delivering the requested work."
-                ),
-                (
-                    "[WEB COLLABORATION] For large deliverables, write the content to "
-                    "files in small chunks with the existing file tools, respecting "
-                    "their limits, then use finish_task after the work is complete."
-                ),
-            ]
-        context = "\n".join(lines)
-        if len(context) > HARNESS_CONTEXT_MAX_CHARS:
-            context = context[: HARNESS_CONTEXT_MAX_CHARS - 3].rstrip() + "..."
-        return context
+                lines.append("Returned work: review_subtasks with evidence for these IDs:")
+                lines.extend(
+                    f"- {row['delegation_id']} ({row['child']}): "
+                    f"{_bounded_text(row['assignment'], 48)}" for row in reviewable[-5:]
+                )
+        lines.append(f"Assigned work item ({kind} from {sender}, depth {depth}): {assigned}")
+        return _bounded_text("\n".join(lines), HARNESS_CONTEXT_MAX_CHARS - 2)
 
     def _provider_messages(
         self,
