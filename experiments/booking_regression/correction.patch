@@ -1,0 +1,57 @@
+--- a/bookings/dashboard.py
++++ b/bookings/dashboard.py
+@@ -88 +88 @@
+-    return day.strftime("%Y-%m-%d"), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
++    return day.date().isoformat(), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
+@@ -136 +136 @@
+-               FROM bookings WHERE slot_start >= ? AND slot_start < ?
++               FROM bookings WHERE slot_end > ? AND slot_start < ?
+@@ -149 +149 @@
+-    by_day = {(_local(rng_start + i * 86400)).strftime("%Y-%m-%d"): bucket()
++    by_day = {_local(rng_start + i * 86400).date().isoformat(): bucket()
+@@ -160 +160,2 @@
+-        day_key, mins = clipped_minutes(row["slot_start"], row["slot_end"])
++        # Starts are counted once. Occupancy follows the actual overlap
++        # with each selected Hong Kong day, including carry-in reservations.
+@@ -161,0 +163,2 @@
++        day_key = start_dt.date().isoformat()
++        starts_here = row["slot_start"] >= rng_start
+@@ -162,0 +166,2 @@
++            if not starts_here:
++                continue
+@@ -174,12 +179,17 @@
+-        room["bookings"] += 1
+-        room["minutes"] += mins
+-        room["active_days"].add(day_key)
+-        totals["bookings"] += 1
+-        totals["minutes"] += mins
+-        by_day[day_key]["bookings"] += 1
+-        by_day[day_key]["minutes"] += mins
+-        by_dow[start_dt.weekday()]["bookings"] += 1
+-        by_dow[start_dt.weekday()]["minutes"] += mins
+-        for hour, hour_mins in hour_overlap(row["slot_start"], row["slot_end"]):
+-            by_hour[hour]["bookings"] += 1
+-            by_hour[hour]["minutes"] += hour_mins
++        if starts_here:
++            for group in (room, totals, by_day[day_key], by_dow[start_dt.weekday()]):
++                group["bookings"] += 1
++        cursor = max(rng_start, row["slot_start"])
++        stop = min(rng_end, row["slot_end"])
++        while cursor < stop:
++            local = _local(cursor)
++            midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
++            edge = min(stop, int(midnight.timestamp()) + 86400)
++            date, mins = clipped_minutes(cursor, edge)
++            room["active_days"].add(date)
++            for group in (room, totals, by_day[date], by_dow[local.weekday()]):
++                group["minutes"] += mins
++            for hour, hour_mins in hour_overlap(cursor, edge):
++                by_hour[hour]["bookings"] += 1
++                by_hour[hour]["minutes"] += hour_mins
++            cursor = edge
+@@ -251 +261 @@
+-    idle = [r["room"] for r in rooms if r["minutes"] == 0]
++    idle = [r["room"] for r in rooms if not r["active_days"]]
+@@ -253 +263 @@
+-    if not payload["totals"]["bookings"] and not payload["totals"]["cancelled"]:
++    if not any(r["active_days"] for r in rooms) and not payload["totals"]["cancelled"]:
