@@ -412,3 +412,88 @@ def test_browser_scopes_next_html_grant_after_task_two(scenario_root, tmp_path):
     });
     """.replace("FIXTURE", fixture)
     _exercise_web_page(app, rec, tmp_path, harness, "group")
+
+
+@pytest.mark.parametrize(
+    "peers", [None, "qa", ["lead"], ["qa", "qa"], ["checker"], ["dev", "qa", "release"]]
+)
+def test_reject_invalid_reviewers_before_creating_storage(scenario_root, peers):
+    with pytest.raises(APIError) as problem:
+        _session(scenario_root, [], reviewers=peers)
+    assert problem.value.code in {"invalid_reviewers", "review_budget"}
+    assert not list((scenario_root.parent / "web").rglob("session.json"))
+
+
+def test_workbench_reviews_survive_reload_and_reset_on_revision(scenario_root):
+    scripts = {
+        "lead": [
+            _call("write_text", path="story.md", content="DRAFT BODY"),
+            _call("request_review", paths=["story.md"]),
+            _call("finish_task", summary="Delivered"),
+        ],
+        "qa": [_call("finish_task", summary="PRIVATE FEEDBACK", review_decision="approve")],
+    }
+    app, rec = _session(scenario_root, scripts, reviewers=["qa"], max_requests=8)
+    _run(app, rec, steps=3)
+    _run(app, rec, steps=1)
+    snap = app.snapshot(rec, "group")
+    assert snap["summary"]["peer_review"] == {
+        "status": "approved",
+        "reviewers": ["qa"],
+        "decisions": {"qa": "approve"},
+        "file_count": 1,
+    }
+    for channel in ("group", "dev"):
+        public = json.dumps(app.snapshot(rec, channel))
+        assert "DRAFT BODY" not in public
+        assert "PRIVATE FEEDBACK" not in public
+    assert snap["summary"]["tasks"]["1"]["delivered"]
+    changed = app.send_message(rec, {"recipient": "group", "text": "Please update the draft."})
+    assert changed["summary"]["peer_review"]["status"] == "required"
+    assert changed["summary"]["peer_review"]["decisions"] == {}
+
+
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_browser_switching_profiles_resets_reviewers(scenario_root, tmp_path):
+    app, rec = _session(scenario_root, [], reviewers=["qa"])
+    snap = app.snapshot(rec, "group")
+    config = app.config_payload()
+    for p in config["providers"]:
+        p["model"] = "synthetic"
+    fixture = json.dumps({"config": config, "snapshot": snap}).replace("<", "\\u003c")
+    harness = """
+    const {config, snapshot}=FIXTURE;
+    window.fetch=async (url, options) => {
+      if(options.method!=='GET'){
+        const body=JSON.parse(options.body);
+        if(url==='/api/sessions' && body.profile==='scenario_2_newsroom' &&
+            body.reviewers.join(',')==='fact_checker,editor' && body.max_requests===64) {
+          document.body.dataset.passed='yes';
+        }
+        throw new Error('mock request intercepted');
+      }
+      if(url==='/api/config') return Response.json(config);
+      if(url==='/api/sessions') return Response.json({sessions:[snapshot]});
+      return Response.json(snapshot);
+    };
+    window.addEventListener('load',async()=>{
+      const wait=()=>new Promise(resolve=>setTimeout(resolve,150));
+      const get=id=>document.getElementById(id);
+      await wait();
+      if(!document.querySelector('.review-status')?.textContent.includes('qa')) return;
+      get('newSessionBtn').click();
+      await wait();
+      const choices=()=>Array.from(document.querySelectorAll('input[name=reviewers]'));
+      if(choices().length!==3 || choices().some(c=>c.checked || c.value==='lead')) return;
+      choices()[0].click();
+      document.querySelector('input[value=scenario_2_newsroom]').click();
+      if(choices().some(c=>c.checked || c.value==='chief_editor')) return;
+      for(const c of choices()) if(c.value!=='reporter') c.click();
+      get('taskInput').value='Offline review';
+      get('createSessionBtn').click();
+    });
+    """.replace("FIXTURE", fixture)
+    _exercise_web_page(app, rec, tmp_path, harness, "group")

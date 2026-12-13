@@ -284,7 +284,7 @@
       'nextTaskBtn', 'nextTaskSlidesOption', 'nextTaskSlidesInput', 'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
-      'enableWebInput', 'enableHtmlSlidesInput', 'requireApprovalInput',
+      'enableWebInput', 'enableHtmlSlidesInput', 'requireApprovalInput', 'reviewerOptions', 'reviewerChoices',
       'gitOption', 'enableGitInput', 'gitOptionTarget',
       'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
       'newSessionNotice',
@@ -2592,6 +2592,17 @@
     appendBudgetIncrease(budget, snapshot, stats);
     card.appendChild(budget);
 
+    const review = snapshot.summary?.peer_review;
+    if (safeArray(review?.reviewers).length) {
+      const roles = review.reviewers.map((id) => {
+        const decision = review.decisions?.[id];
+        return decision ? id + ' (' + humanizeIdentifier(decision) + ')' : id;
+      });
+      const status = humanizeIdentifier(review.status, 'Required');
+      card.appendChild(makeNode('p', 'inspector-note review-status',
+        'Draft review · ' + status + ' · ' + roles.join(', ')));
+    }
+
     const policy = snapshot.execution_policy || null;
     if (policy) {
       const policyNote = policy.require_execution_approval
@@ -3316,6 +3327,8 @@
     state.newSessionGitEnabled = false;
     state.pendingSignature = '';
     els.newSessionForm.reset();
+    els.reviewerChoices.replaceChildren();
+    els.reviewerOptions.hidden = true;
     els.taskInput.value = '';
     els.sessionTitle.value = '';
     if (els.enableGitInput) els.enableGitInput.checked = false;
@@ -3482,6 +3495,20 @@
   }
 
   function updateProfileSelection() {
+    const profile = state.newSessionProfiles.find((p) => p.id === state.newSessionProfile);
+    const peers = safeArray(profile?.roles).slice(1);
+    els.reviewerChoices.replaceChildren();
+    els.reviewerOptions.hidden = !peers.length;
+    for (const role of peers) {
+      const label = makeNode('label', 'checkbox-row option-card');
+      const input = makeNode('input', 'checkbox-input');
+      input.type = 'checkbox';
+      input.name = 'reviewers';
+      input.value = role.agent_id;
+      input.setAttribute('aria-describedby', 'reviewerHelp');
+      label.append(input, makeNode('span', 'checkbox-title', roleDisplayLabel(role.agent_id, role.role)));
+      els.reviewerChoices.appendChild(label);
+    }
     for (const card of els.profileCards.querySelectorAll('.profile-card')) {
       const input = card.querySelector('input[type="radio"]');
       card.classList.toggle('is-selected', Boolean(input?.checked));
@@ -3655,6 +3682,15 @@
       enable_web: newSessionResearchOptionSelected(els.enableWebInput),
       enable_html_slides: newSessionResearchOptionSelected(els.enableHtmlSlidesInput)
     };
+    const reviewers = Array.from(els.reviewerChoices.querySelectorAll('input:checked'), (el) => el.value);
+    if (reviewers.length) {
+      if (maxRequests < reviewers.length + 2) {
+        showNewSessionError('Reserve at least ' + (reviewers.length + 2) + ' requests for review and delivery.');
+        els.budgetInput.focus();
+        return;
+      }
+      body.reviewers = reviewers;
+    }
     if (title) body.title = title;
     const memorySource = els.memorySourceSelect?.value;
     if (memorySource) body.memory_source_session_id = memorySource;

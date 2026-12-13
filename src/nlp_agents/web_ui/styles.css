@@ -509,6 +509,8 @@
   .modal-foot-actions { flex: none; }
   .form-section { margin-block-end: 1rem; }
   .git-option { padding: .64rem .72rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .reviewer-choices { display: flex; gap: .5rem; flex-wrap: wrap; margin-block-start: .5rem; }
+  .reviewer-choices label { min-inline-size: 0; overflow-wrap: anywhere; }
   .option-stack { display: grid; gap: .5rem; }
   .option-card { padding: .64rem .72rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .checkbox-row { display: flex; align-items: flex-start; gap: .55rem; cursor: pointer; }

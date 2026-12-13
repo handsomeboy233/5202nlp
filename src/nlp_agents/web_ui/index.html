@@ -229,6 +229,14 @@
             <p class="inline-empty" id="profileEmpty" hidden>No team templates available. <span class="ui-translation ui-translation-inline" lang="zh-CN">暂无可用团队模板。</span></p>
           </fieldset>
 
+          <fieldset class="form-section compact" id="reviewerOptions" hidden>
+            <legend class="section-title-row">Draft reviewers <span class="ui-translation ui-translation-inline" lang="zh-CN">稿件复核</span> <span class="optional-mark">Optional</span></legend>
+            <p class="field-help" id="reviewerHelp">For every task, the lead privately sends selected text files to these roles. All must approve before delivery. Each reviewer uses at least one model request per round.
+              <span class="ui-translation ui-translation-block" lang="zh-CN">每项任务交付前，负责人须将选定的文本私下送审，并获得所有勾选角色的批准。每轮每人至少消耗一次模型请求。</span>
+            </p>
+            <div class="reviewer-choices" id="reviewerChoices"></div>
+          </fieldset>
+
           <section class="form-section compact">
             <label class="field-label" for="memorySourceSelect">Reuse verified memory <span class="optional-mark">Optional</span> <span class="ui-translation ui-translation-block" lang="zh-CN">复用已验证记忆（可选）</span></label>
             <select class="field-input" id="memorySourceSelect">
