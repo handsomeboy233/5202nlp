@@ -170,3 +170,31 @@ def test_summary_identifies_legacy_acceptance_without_snapshot(delivered, scenar
     checks = evaluation._summary_metrics(report)["artifact_checks"]
     assert checks["accepted_without_snapshot"] == 1
     assert sum(checks["sources"].values()) == 0
+
+
+def test_paired_summary_detects_changed_role_with_identical_task_text(scenario_root):
+    before = evaluation._summary_metrics(evaluation.evaluate(scenario_root))
+    path = next(scenario_root.glob("*/01_role_initialization.md"))
+    path.write_text(path.read_text().replace("Synthetic role prompt", "PRIVATE_PROMPT", 1))
+    report = evaluation.evaluate(scenario_root)
+    after = evaluation._summary_metrics(report)
+    assert before["tasks"] == after["tasks"]
+    assert before["suite_fingerprint"] != after["suite_fingerprint"]
+    assert after["suite_fingerprint"] in evaluation.render_markdown(report)
+    assert "PRIVATE_PROMPT" not in json.dumps(after)
+
+
+def test_suite_digest_preserves_manifest_order_and_ignores_label(scenario_root, delivered):
+    initial = evaluation._summary_metrics(evaluation.evaluate(scenario_root))
+    sessions = evaluation.evaluate(scenario_root, [delivered.session_path])
+    assert initial["suite_fingerprint"] == sessions["suite_fingerprint"]
+    ids = [scenario["scenario_id"] for scenario in sessions["scenarios"]]
+    for values in (ids, list(reversed(ids))):
+        suite = {
+            "name": "Relabelled",
+            "scenarios": {key: ["02_task_1.md", "03_task_2.md"] for key in values},
+        }
+        (scenario_root / "evaluation_suite.json").write_text(json.dumps(suite))
+        digest = evaluation.evaluate(scenario_root)["suite_fingerprint"]
+        assert len(digest) == 64
+        assert (digest == initial["suite_fingerprint"]) == (values == ids)

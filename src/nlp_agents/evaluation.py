@@ -925,6 +925,9 @@ def evaluate(
         "title": _report_title(suite.name),
         "suite_name": suite.name,
         "suite_manifest": suite.from_manifest,
+        "suite_fingerprint": _canonical_hash(
+            [row["source_fingerprint"] for row in scenario_rows]
+        ),
         "generated_at": generated.isoformat(),
         "scenario_dir": str(Path(scenario_dir).expanduser().resolve(strict=False)),
         "report_code": {"commit": report_commit, "source": report_commit_source},
@@ -1036,6 +1039,7 @@ def render_markdown(report: dict) -> str:
         f"# {_md(report.get('title') or REPORT_TITLE)}",
         "",
         f"Generated: `{report['generated_at']}`",
+        f"Ordered scenario fingerprint (SHA-256) `{report['suite_fingerprint']}`",
         f"External scenario directory: `{_md(report['scenario_dir'])}` (read-only).",
         (
             f"Report code: `{_md(report['report_code']['commit'] or 'unavailable')}` "
@@ -1345,6 +1349,7 @@ def _summary_metrics(report: dict) -> dict:
     """Omit free text, identifiers, filenames and paths from a metrics-only export."""
     fields = (
         "generated_at",
+        "suite_fingerprint",
         "report_code",
         "official_quality_benchmark",
         "rates",
