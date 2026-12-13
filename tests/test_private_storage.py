@@ -65,3 +65,41 @@ def test_direct_workspace_and_session_lock_are_owner_only(tmp_path, private_path
     assert session.with_name(f".{session.name}.lock").stat().st_mode & 0o777 == 0o600
     assert workspace.root.stat().st_mode & 0o777 == 0o700
     assert workspace.agent_dir.stat().st_mode & 0o777 == 0o700
+
+
+@pytest.mark.parametrize("action", ["write_text", "update_text"])
+@pytest.mark.parametrize("fault", ["fsync", "replace"])
+def test_text_save_fault_keeps_the_previous_draft(tmp_path, monkeypatch, action, fault):
+    from nlp_agents.workspace import Workspace, WorkspaceError
+
+    workspace = Workspace(tmp_path, "editor")
+    workspace.write_text("draft.md", "previous\n")
+
+    def fail(*args):
+        raise OSError("synthetic storage failure")
+
+    monkeypatch.setattr(os, fault, fail)
+    with pytest.raises(WorkspaceError) as caught:
+        getattr(workspace, action)("draft.md", "new text\n")
+    assert caught.value.code == "io_error"
+    assert workspace.read_text("draft.md")["content"] == "previous\n"
+    assert [p.name for p in workspace.agent_dir.iterdir()] == ["draft.md"]
+
+
+@pytest.mark.parametrize("action", ["write_text", "update_text"])
+def test_private_text_saves_do_not_alter_another_link_to_the_previous_version(tmp_path, action):
+    from nlp_agents.workspace import Workspace
+
+    workspace = Workspace(tmp_path, "editor")
+    previous = os.umask(0o022)
+    try:
+        workspace.write_text("draft.md", "v1")
+        draft = workspace.agent_dir / "draft.md"
+        backup = tmp_path / "backup.md"
+        backup.hardlink_to(draft)
+        getattr(workspace, action)("draft.md", "改稿\n")
+        assert backup.read_text() == "v1"
+        assert draft.read_bytes() == "改稿\n".encode()
+        assert draft.stat().st_mode & 0o777 == 0o600
+    finally:
+        os.umask(previous)

@@ -10,8 +10,9 @@ from __future__ import annotations
 import hashlib
 import os
 import re
-import tempfile
 from pathlib import Path, PurePosixPath
+
+from nlp_agents.private_io import replace_private
 
 TEXT_SUFFIXES = frozenset({".md", ".txt"})
 PYTHON_SUFFIX = ".py"
@@ -326,27 +327,14 @@ class Workspace:
                 f"File is not valid UTF-8 text: {path.as_posix()}", code="not_text"
             ) from exc
 
-    def _atomic_python_write(self, path: PurePosixPath, resolved: Path, data: bytes) -> None:
-        temporary_name: str | None = None
+    @staticmethod
+    def _save_file(path: PurePosixPath, resolved: Path, data: bytes) -> None:
+        """Keep the last complete version visible until all bytes are durable."""
         try:
-            resolved.parent.mkdir(parents=True, exist_ok=True)
-            descriptor, temporary_name = tempfile.mkstemp(
-                prefix=".nlp-python-", suffix=".tmp", dir=resolved.parent
-            )
-            with os.fdopen(descriptor, "wb") as handle:
-                handle.write(data)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(temporary_name, resolved)
-            temporary_name = None
+            resolved.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+            replace_private(resolved, data)
         except OSError as exc:
             raise WorkspaceError(f"Cannot write file: {path.as_posix()}", code="io_error") from exc
-        finally:
-            if temporary_name is not None:
-                try:
-                    os.unlink(temporary_name)
-                except OSError:
-                    pass
 
     def read_python(self, path: str) -> dict:
         """Return bounded source content plus the SHA-256 of the exact bytes read."""
@@ -381,7 +369,7 @@ class Workspace:
         elif expected is not None:
             raise WorkspaceError(f"File does not exist: {relative.as_posix()}", code="not_found")
 
-        self._atomic_python_write(relative, resolved, data)
+        self._save_file(relative, resolved, data)
         return {
             "path": relative.as_posix(),
             "sha256": hashlib.sha256(data).hexdigest(),
@@ -405,7 +393,7 @@ class Workspace:
             raise WorkspaceError(
                 f"File exceeds {PYTHON_SOURCE_MAX_BYTES} bytes", code="file_too_large"
             )
-        self._atomic_python_write(relative, resolved, combined)
+        self._save_file(relative, resolved, combined)
         return {
             "path": relative.as_posix(),
             "sha256": hashlib.sha256(combined).hexdigest(),
@@ -436,13 +424,9 @@ class Workspace:
         existed = resolved.exists()
         if existed and not resolved.is_file():
             raise WorkspaceError(f"Not a regular file: {relative.as_posix()}", code="not_a_file")
-        try:
-            resolved.parent.mkdir(parents=True, exist_ok=True)
-            resolved.write_text(content, encoding="utf-8")
-        except OSError as exc:
-            raise WorkspaceError(
-                f"Cannot write file: {relative.as_posix()}", code="io_error"
-            ) from exc
+        if existed and not resolved.is_file():
+            raise WorkspaceError(f"Not a regular file: {relative.as_posix()}", code="not_a_file")
+        self._save_file(relative, resolved, data)
         return {
             "path": relative.as_posix(),
             "size_bytes": len(data),
@@ -453,12 +437,7 @@ class Workspace:
         relative = self._relative_path(path)
         data = self._validated_content(content)
         resolved = self._existing_file(relative, self._resolve(relative))
-        try:
-            resolved.write_text(content, encoding="utf-8")
-        except OSError as exc:
-            raise WorkspaceError(
-                f"Cannot update file: {relative.as_posix()}", code="io_error"
-            ) from exc
+        self._save_file(relative, resolved, data)
         return {"path": relative.as_posix(), "size_bytes": len(data), "updated": True}
 
     def delete_file(self, path: str) -> dict:
