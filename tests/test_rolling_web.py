@@ -284,3 +284,70 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
         timeout=30,
     )
     assert 'data-passed="yes"' in rendered.stdout
+
+
+def test_last_truncated_request_uses_larger_cap_once_then_stops(scenario_root):
+    script = [_call("count_words", text="abc")] * 3 + [{"finish_reason": "length"}] * 2
+    app, rec = _session(scenario_root, script)
+    _run(app, rec, auto=True)
+    raised = app.raise_budget(rec, {"max_requests": 5})
+    assert raised["budget_change"]["requeued"]
+    runtime = app._load_runtime(rec, with_factory=False)
+    assert runtime.state["config"]["requested_output_tokens"] == 8192
+    stopped = _run(app, rec, auto=True)
+    assert stopped["summary"]["budget"]["requests_used"] == 5
+    raised = app.raise_budget(rec, {"max_requests": 6})
+    assert not raised["budget_change"]["requeued"]
+    assert raised["summary"]["tasks"]["1"]["error"]["code"] == "provider_output_limit"
+    assert _run(app, rec, auto=True)["summary"]["budget"]["requests_used"] == 5
+
+
+@pytest.mark.parametrize("limit", [4, 8])
+def test_interruption_never_replays_on_raise_or_followup(scenario_root, monkeypatch, limit):
+    from nlp_agents.team import TeamError
+
+    def interrupted(self, messages, tools):
+        raise TeamError("Interrupted action", "interrupted_batch")
+
+    app, rec = _session(scenario_root, [_call("count_words", text="abc")] * 3, max_requests=limit)
+    _run(app, rec, steps=3)
+    monkeypatch.setattr(ScriptedTeamProvider, "respond", interrupted)
+    failed = _run(app, rec, auto=True)
+    assert failed["job"]["error"]["code"] == "interrupted_batch"
+    raised = app.raise_budget(rec, {"max_requests": limit + 1})
+    assert not raised["budget_change"]["requeued"]
+    assert raised["summary"]["tasks"]["1"]["error"]["code"] == "interrupted_batch"
+    for method, body in [
+        (app.start_run, {"auto": True}),
+        (app.send_message, {"recipient": "lead", "text": "Check status"}),
+    ]:
+        with pytest.raises(APIError) as exc:
+            method(rec, body)
+        assert exc.value.code == "interrupted_batch"
+    assert app.snapshot(rec)["summary"]["budget"]["requests_used"] == 4
+
+
+@pytest.mark.parametrize("with_sibling", [False, True])
+def test_clarification_retries_delegation_without_promoting_it_to_root(scenario_root, with_sibling):
+    batch = _call("delegate_task", recipient="dev", task="Read draft")
+    if with_sibling:
+        second = _call("delegate_task", recipient="qa", task="Review test")["tool_calls"][0]
+        batch["tool_calls"].append({**second, "id": "second-delegation"})
+    app, rec = _session(
+        scenario_root,
+        {
+            "lead": [batch, _call("finish_task", summary="Consolidated")],
+            "dev": [{}, _call("finish_task", summary="Repaired")],
+            "qa": [_call("finish_task", summary="Checked")],
+        },
+        max_requests=8,
+    )
+    assert _run(app, rec, steps=2)["summary"]["tasks"]["1"]["status"] == "failed"
+    sent = app.send_message(rec, {"recipient": "dev", "text": "Clarify the original draft."})
+    assert sent["summary"]["queue"][0]["recipient"] == "dev"
+    assert _run(app, rec, auto=True)["summary"]["tasks"]["1"]["summary"] == "Consolidated"
+    runtime = app._load_runtime(rec, with_factory=False)
+    assert [e["sender"] for e in runtime.state["event_log"] if e["type"] == "finish_task"] == [
+        "lead"
+    ]
+    assert all(row["returned_at"] for row in runtime.list_subtasks())

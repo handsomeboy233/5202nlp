@@ -66,6 +66,7 @@ WEB_MAX_REQUESTS = 35
 WEB_TIMEOUT_SECONDS = 6
 WEB_DNS_MODE = "public-doh"
 WEB_AUTO_OUTPUT_CAPS = {2048: 4096, 4096: MAX_RETRY_OUTPUT_TOKENS}
+INTERRUPTED_BATCH_MESSAGE = "工具执行被中断，先核对已产生的结果，再从命令行显式重试。"
 AUTO_OUTPUT_RETRY_REASON = (
     "Automatic web recovery after provider_output_limit; resume the exact saved "
     "work item without replaying tools or a partial reply."
@@ -718,11 +719,19 @@ class ChatApplication:
         if state["active_item"] is not None or state["queue"]:
             return "task_busy", "当前任务仍有进行中的工作"
         budget = state["budget"]
-        if (budget["exhausted"] or budget["requests_used"] >= budget["max_requests"]
-                or budget["steps_used"] >= budget["max_steps"]):
+        if (
+            budget["exhausted"]
+            or budget["requests_used"] >= budget["max_requests"]
+            or budget["steps_used"] >= budget["max_steps"]
+        ):
             return "budget_exhausted", "会话预算已用尽"
         second = state["tasks"].get("2")
-        if current_id != "1" or not second or second["status"] != "pending" or second.get("started_at"):
+        if (
+            current_id != "1"
+            or not second
+            or second["status"] != "pending"
+            or second.get("started_at")
+        ):
             return "task_delivered", "没有可开始的下一题"
         return None
 
@@ -1322,6 +1331,12 @@ class ChatApplication:
         )
         runtime._save()
 
+    @staticmethod
+    def _check_interruption(state: dict) -> None:
+        task = state["tasks"][ChatApplication._current_task_id(state)]
+        if (task.get("error") or {}).get("code") == "interrupted_batch":
+            raise APIError(409, "interrupted_batch", INTERRUPTED_BATCH_MESSAGE)
+
     def send_message(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):
             raise APIError(400, "invalid_body", "请求体必须是 JSON 对象")
@@ -1350,6 +1365,7 @@ class ChatApplication:
                 raise APIError(400, "invalid_recipient", "未知的收件人")
             if state.get("pending_human") is not None:
                 raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
+            self._check_interruption(state)
             budget = state["budget"]
             if (
                 budget.get("exhausted")
@@ -1361,6 +1377,27 @@ class ChatApplication:
             task = state["tasks"].get(task_id)
             if not isinstance(task, dict):
                 raise APIError(500, "invalid_state", "会话缺少当前任务")
+            if task["status"] == "failed" and self._retry_context_available(state, task_id, task):
+                # A private correction belongs to the failed delegation. Reuse
+                # its parent and siblings instead of starting a new root turn.
+                item = task["retry_item"]
+                if channel != "group" and channel != item["recipient"]:
+                    raise APIError(409, "retry_channel_mismatch", "请在失败角色的频道提供补充说明")
+                if state["acceptance"][task_id]["verdict"] != "unreviewed":
+                    raise APIError(409, "task_reviewed", "已审阅任务不能自动重试")
+                runtime.send_human_message(text, runtime_recipient)
+                if not item["depth"]:
+                    runtime._event(
+                        "ui_chat_turn",
+                        sender="runtime",
+                        recipients=[],
+                        status="queued",
+                        channel=channel,
+                        private=True,
+                    )
+                runtime.retry_task(task_id, "Retry the saved assignment after human clarification.")
+                self._write_meta(record)
+                return self.snapshot(record, channel)
             previous_delivered = bool(task.get("delivered")) or task.get("status") == "delivered"
             archive_name = None
             if previous_delivered:
@@ -1454,9 +1491,13 @@ class ChatApplication:
                 raise APIError(409, *conflict)
             next_task_id = "2"
             next_task = state["tasks"][next_task_id]
-            scenario_task = next(s for s in state["scenario"]["tasks"] if s["task_id"] == next_task_id)
+            scenario_task = next(
+                s for s in state["scenario"]["tasks"] if s["task_id"] == next_task_id
+            )
             title = self._task_title(
-                self.scenarios[record.meta["profile"]], next_task_id, raw_text,
+                self.scenarios[record.meta["profile"]],
+                next_task_id,
+                raw_text,
                 _one_line(raw_text, MAX_TITLE_CHARS),
             )
             scenario_task["text"] = raw_text
@@ -1632,16 +1673,25 @@ class ChatApplication:
             queue_pending = bool(state.get("queue"))
             active_pending = state.get("active_item") is not None
             human_pending = state.get("pending_human") is not None
+            error_code = task_error.get("code") if isinstance(task_error, dict) else None
+            truncated = error_code == "provider_output_limit"
+            retry_cap = (
+                WEB_AUTO_OUTPUT_CAPS.get(state["config"]["requested_output_tokens"])
+                if truncated
+                else None
+            )
+            blocked = error_code == "interrupted_batch" or (truncated and retry_cap is None)
             can_retry = bool(
                 needs_retry
                 and failed_step
+                and not blocked
                 and not active_pending
                 and not human_pending
                 and verdict in {None, "unreviewed"}
                 and self._retry_context_available(state, task_id, task)
             )
             if needs_retry and task is not None:
-                if can_retry:
+                if can_retry or blocked:
                     task["status"] = "failed"
                 elif not failed_step and (active_pending or queue_pending):
                     task["status"] = "running"
@@ -1678,6 +1728,7 @@ class ChatApplication:
                     runtime.retry_task(
                         task_id,
                         "Explicit budget raise requeues the saved retry context.",
+                        max_output_tokens=retry_cap,
                     )
                 except TeamError as exc:
                     raise APIError(
@@ -1692,6 +1743,10 @@ class ChatApplication:
                 notice = (
                     f"预算上限已从 {current} 提高到 {target}；"
                     "已恢复保存的失败上下文并重新排队，累计用量保持不变。"
+                )
+            elif blocked:
+                notice = (
+                    self._output_limit_message(runtime) if truncated else INTERRUPTED_BATCH_MESSAGE
                 )
             elif human_pending:
                 notice = f"预算上限已从 {current} 提高到 {target}；当前待处理回复保持不变。"
@@ -1792,9 +1847,7 @@ class ChatApplication:
             "工作进度与累计用量已保留，请新建会话或缩短单次输出后重试。"
         )
 
-    def _output_limit_recovery(
-        self, runtime: TeamRuntime, *, task_id: str | None = None
-    ) -> dict:
+    def _output_limit_recovery(self, runtime: TeamRuntime, *, task_id: str | None = None) -> dict:
         """Check whether a saved truncated turn can resume without mutating it."""
         state = runtime.state
         if state.get("pending_human") is not None:
@@ -1909,6 +1962,7 @@ class ChatApplication:
                 raise APIError(409, "invalid_state", "会话状态无法读取") from exc
             self._check_provider(record, runtime)
             state = runtime.state
+            self._check_interruption(state)
             if state["pending_human"] is not None:
                 raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
             if self._settle_budget(runtime):
@@ -1947,6 +2001,8 @@ class ChatApplication:
         code = "job_failed"
         if isinstance(last_error, dict) and isinstance(last_error.get("code"), str):
             code = last_error["code"]
+        if code == "interrupted_batch":
+            return {"code": code, "message": INTERRUPTED_BATCH_MESSAGE}
         budget = runtime.state["budget"]
         if (
             status == "budget_exhausted"
@@ -2018,7 +2074,9 @@ class ChatApplication:
                     return "paused", None
             status = runtime.step()["status"]
             with record.job_lock:
-                record.job["steps_completed"] = runtime.state["budget"]["steps_used"] - initial_steps
+                record.job["steps_completed"] = (
+                    runtime.state["budget"]["steps_used"] - initial_steps
+                )
             if status == "waiting_human":
                 return "paused", None
             if status in _FINISHED_STEP_STATUSES:
@@ -2195,9 +2253,7 @@ class ChatApplication:
         return APIError(404, "not_found", "文件无法读取")
 
     @staticmethod
-    def _read_file_beneath(
-        root: Path, relative: PurePosixPath, max_bytes: int
-    ) -> bytes:
+    def _read_file_beneath(root: Path, relative: PurePosixPath, max_bytes: int) -> bytes:
         """Read one regular file without following any path-component symlink."""
         nofollow = getattr(os, "O_NOFOLLOW", 0)
         directory = getattr(os, "O_DIRECTORY", 0)
@@ -2256,14 +2312,14 @@ class ChatApplication:
                 os.close(file_fd)
 
     @staticmethod
-    def _registered_html_exports(
-        runtime: TeamRuntime, agent_id: str, path: str
-    ) -> list[dict]:
+    def _registered_html_exports(runtime: TeamRuntime, agent_id: str, path: str) -> list[dict]:
         # TeamRuntime.load validated descriptor identities, sizes and hashes.
         allowed_tasks = runtime.state["config"]["html_tasks"]
         return [
-            entry for entry in runtime.state["exports"]
-            if entry["agent_id"] == agent_id and entry["path"] == path
+            entry
+            for entry in runtime.state["exports"]
+            if entry["agent_id"] == agent_id
+            and entry["path"] == path
             and entry["task_id"] in allowed_tasks
         ]
 
@@ -2286,13 +2342,9 @@ class ChatApplication:
         }
         descriptors: list[dict] = []
         if download_requested and relative.suffix.lower() == ".html":
-            descriptors = self._registered_html_exports(
-                runtime, agent_id, relative.as_posix()
-            )
+            descriptors = self._registered_html_exports(runtime, agent_id, relative.as_posix())
         if descriptors:
-            data = self._read_file_beneath(
-                agent_dir, relative, slides.DEFAULT_MAX_OUTPUT_BYTES
-            )
+            data = self._read_file_beneath(agent_dir, relative, slides.DEFAULT_MAX_OUTPUT_BYTES)
             if len(data) > slides.DEFAULT_MAX_OUTPUT_BYTES:
                 raise APIError(
                     409,

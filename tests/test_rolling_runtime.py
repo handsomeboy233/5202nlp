@@ -147,3 +147,176 @@ def test_runtime_does_not_verify_symlinked_html_export(source):
     ]
     entry = next(e for e in r._artifact_manifest()["lead"] if e["path"] == "alias.html")
     assert not entry["hash_matches"]
+
+
+def test_failed_update_blocks_finish_even_after_confirmation(source):
+    scripts = {
+        "lead": [
+            batch(
+                call("update_text", path="missing.txt", content="v1"),
+                call("ask_human", question="Next?"),
+                done(),
+            ),
+            batch(call("write_text", path="missing.txt", content="v2"), done()),
+        ]
+    }
+    r = make(source, scripts=scripts)
+    r.start_task("1")
+    rid = r.step()["pending_request_id"]
+    fresh = TeamRuntime.load(r.session_path, provider_factory=provider(scripts))
+    assert fresh.reply(rid, "Continue")["status"] == "continue"
+    assert not fresh.state["tasks"]["1"]["delivered"]
+    assert fresh.step()["status"] == "delivered"
+    assert (fresh.workspaces["lead"].agent_dir / "missing.txt").read_text() == "v2"
+
+
+@pytest.mark.parametrize("approve", [True, False])
+def test_failed_or_rejected_execution_requires_another_turn(source, approve):
+    class Sandbox:
+        image = "fake"
+
+        def __init__(self, workspace):
+            pass
+
+        def run(self, code):
+            return {"ok": False, "exit_code": 1, "timed_out": False}
+
+    scripts = {
+        "lead": [
+            batch(
+                call("execute_python", code="print(1)"), call("ask_human", question="Next?"), done()
+            ),
+            batch(done("Execution unavailable.")),
+        ]
+    }
+    r = make(source, scripts=scripts, sandbox_factory=Sandbox, require_execution_approval=True)
+    r.start_task("1")
+    rid = r.step()["pending_request_id"]
+    assert r.reply(rid, approve=approve, reject=not approve)["status"] == "waiting_human"
+    fresh = TeamRuntime.load(r.session_path, provider_factory=provider(scripts))
+    assert (
+        fresh.reply(fresh.state["pending_human"]["request_id"], "Continue")["status"] == "continue"
+    )
+    assert fresh.step()["status"] == "delivered"
+
+
+@pytest.mark.parametrize("fault", ["duplicate", "unicode"])
+def test_invalid_batch_has_no_side_effects(source, fault):
+    invalid = batch(
+        call("write_text", path="invalid.txt", content="1"),
+        done("bad" + chr(0xD800) if fault == "unicode" else "done"),
+    )
+    if fault == "duplicate":
+        invalid["tool_calls"][1]["id"] = invalid["tool_calls"][0]["id"]
+    r = make(source, scripts={"lead": [invalid]})
+    r.start_task("1")
+    assert r.step()["status"] == "failed"
+    assert not (r.workspaces["lead"].agent_dir / "invalid.txt").exists()
+
+
+def test_invalid_question_recorded_as_failed_tool(source):
+    r = make(source, scripts={"lead": [batch(call("ask_human", question=""), done())]})
+    r.start_task("1")
+    assert r.step()["status"] == "continue"
+    assert [
+        (e.get("tool"), e["status"])
+        for e in r.state["event_log"]
+        if e["type"] == "tool_observation"
+    ] == [("ask_human", "error"), ("finish_task", "error")]
+
+
+@pytest.mark.parametrize("siblings", [True, False])
+def test_blank_delegation_result_does_not_lose_work(source, siblings):
+    jobs = [delegate(), delegate("editor")] if siblings else [delegate()]
+    scripts = {
+        "lead": [batch(*jobs), batch(done())],
+        "checker": [{"role": "assistant", "content": "   "}, batch(done())],
+        "editor": [batch(done())],
+    }
+    r = make(source, scripts=scripts)
+    r.start_task("1")
+    assert r.run()["status"] == ("failed" if siblings else "idle")
+    fresh = TeamRuntime.load(r.session_path, provider_factory=provider(scripts))
+    if siblings:
+        fresh.retry_task("1", "Empty response")
+    assert fresh.run()["status"] == "delivered"
+    assert all(row["returned_at"] for row in fresh.list_subtasks())
+
+
+@pytest.mark.parametrize("mode", ["direct", "after_question", "approval"])
+def test_interrupted_execution_not_replayed_or_silently_skipped(source, mode):
+    attempts = []
+
+    class Interrupted:
+        image = "fake"
+
+        def __init__(self, workspace):
+            pass
+
+        def run(self, code):
+            attempts.append(code)
+            raise KeyboardInterrupt
+
+    calls = [call("execute_python", code="print(1)"), done()]
+    if mode == "after_question":
+        calls.insert(0, call("ask_human", question="Proceed?"))
+    scripts = {"lead": [batch(*calls), batch(done("should not run"))]}
+    r = make(
+        source,
+        scripts=scripts,
+        require_execution_approval=mode == "approval",
+        sandbox_factory=Interrupted,
+    )
+    r.start_task("1")
+    with pytest.raises(KeyboardInterrupt):
+        if mode == "direct":
+            r.step()
+        else:
+            rid = r.step()["pending_request_id"]
+            r.reply(rid, "Proceed", approve=mode == "approval")
+    with pytest.raises(TeamError) as err:
+        r.send_human_message("unrelated message")
+    assert err.value.code == "stale_session"
+    fresh = TeamRuntime.load(
+        r.session_path, provider_factory=provider(scripts), sandbox_factory=Interrupted
+    )
+    if mode == "approval":
+        assert fresh.step()["status"] == "waiting_human"
+        assert fresh.state["pending_human"]["execution_claimed_at"]
+    else:
+        assert fresh.step()["status"] == "failed"
+        assert fresh.state["last_error"]["code"] == "interrupted_batch"
+    assert attempts == ["print(1)"]
+    assert fresh.state["budget"]["requests_used"] == 1
+
+
+def test_provider_cannot_step_same_session_recursively(source):
+    r = make(source)
+
+    class Recursive:
+        def respond(self, messages, tools):
+            with pytest.raises(TeamError) as err:
+                r.step()
+            assert err.value.code == "session_busy"
+            return batch(done())
+
+    r.provider_factory = lambda *_: Recursive()
+    r.start_task("1")
+    assert r.step()["status"] == "delivered"
+    assert r.state["budget"]["requests_used"] == 1
+
+
+def test_recovered_wave_advances_own_failed_position(source):
+    scripts = {
+        "lead": [batch(delegate(), delegate("editor")), batch(done())],
+        "checker": [{"finish_reason": "length"}, batch(done("checker recovered"))],
+        "editor": [batch(done("editor done"))],
+    }
+    r = make(source, scripts=scripts, max_requests=8)
+    r.start_task("1")
+    r.step()
+    assert r.step_wave()[0]["status"] == "failed"
+    fresh = TeamRuntime.load(r.session_path, provider_factory=provider(scripts))
+    fresh.retry_task("1", "Retry with larger cap", max_output_tokens=1024)
+    assert [e["status"] for e in fresh.step_wave()] == ["subtask_completed", "subtask_completed"]
+    assert fresh.step()["status"] == "delivered"

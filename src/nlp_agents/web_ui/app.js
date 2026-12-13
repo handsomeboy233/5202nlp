@@ -812,6 +812,7 @@
     if (snapshot.pending || waitingHumanRoles(snapshot).length > 0) return false;
     if (snapshot.busy || snapshot.job?.status === 'running') return false;
     if (budgetStats(snapshot).exhausted) return false;
+    if (effectiveTaskStatus(currentTaskRecord(snapshot)) === 'failed') return false;
     if (!hasQueuedWork(snapshot)) return false;
     return true;
   }
@@ -891,6 +892,9 @@
 
   function jobErrorText(error) {
     const code = String(error?.code || '').toLowerCase();
+    if (code === 'interrupted_batch') {
+      return 'Tool execution was interrupted. Check prior results before retrying from the command line. · 执行中断，请核对结果后再手动重试';
+    }
     if (code === 'provider_output_limit') {
       return 'The model reply reached the single-response output limit. Work progress was saved.';
     }
@@ -918,6 +922,8 @@
       return safeErrorMessage(error.message, 'No safe recovery context was found. Start a new session or send a new message in the role channel.');
     }
     if (code === 'invalid_state') return 'The session state is invalid. Start a new session.';
+    if (code === 'interrupted_batch') return jobErrorText(error);
+    if (code === 'retry_channel_mismatch') return 'Send your clarification in the role channel that failed. · 请向失败的角色发送补充说明';
     if (code === 'provider_mismatch') return 'The saved provider differs from the session configuration. Model calls were blocked. · 模型配置不一致，已停止调用';
     if (code === 'provider_not_configured') return 'The selected model provider is not configured, so this cannot run. · 模型服务未配置';
     if (code === 'approval_in_progress') return 'This approval may already have run. Check its outcome before rejecting. · 此审批可能已执行，请先核对结果';

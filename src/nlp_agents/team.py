@@ -371,6 +371,8 @@ def _session_operation(method):
 
     @wraps(method)
     def guarded(self, *args, **kwargs):
+        if self._writer_thread == get_ident():
+            raise TeamError("Already processing this session", "session_busy")
         with self._writer():
             return method(self, *args, **kwargs)
 
@@ -750,12 +752,16 @@ def _validate_reply(value: object) -> dict:
     if content is None and not tool_calls:
         raise _invalid_model_reply("Model reply had neither content nor tool calls", value)
     normalized_calls: list[dict] = []
+    seen_ids: set[str] = set()
     for call in tool_calls:
         if not isinstance(call, dict):
             raise _invalid_model_reply("Model reply contained a malformed tool call", value)
         call_id = call.get("id")
-        if not isinstance(call_id, str) or not call_id:
+        if not isinstance(call_id, str) or not call_id.strip():
             raise _invalid_model_reply("Model reply tool call had no id", value)
+        if call_id in seen_ids:
+            raise _invalid_model_reply("Model reply repeated a tool call id", value)
+        seen_ids.add(call_id)
         function = call.get("function")
         if not isinstance(function, dict):
             raise _invalid_model_reply("Model reply tool call had no function", value)
@@ -775,6 +781,20 @@ def _validate_reply(value: object) -> dict:
     reply = {"role": "assistant", "content": content}
     if normalized_calls:
         reply["tool_calls"] = normalized_calls
+    try:
+        # Raw strings and decoded JSON arguments must both survive a UTF-8
+        # save. Reject lone surrogate code points before running any tools.
+        json.dumps(reply, ensure_ascii=False).encode("utf-8")
+        for call in normalized_calls:
+            raw = call["function"]["arguments"]
+            if r"\u" in raw:
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    continue  # ordinary malformed arguments get tool observations
+                json.dumps(parsed, ensure_ascii=False).encode("utf-8")
+    except UnicodeEncodeError as exc:
+        raise _invalid_model_reply("Model reply contains invalid Unicode", value) from exc
     return reply
 
 
@@ -1578,6 +1598,12 @@ class TeamRuntime:
             self._writer_thread = get_ident()
             try:
                 yield
+            except BaseException:
+                # A partially applied action must not overwrite its durable
+                # checkpoint on a later call through this same instance.
+                if not creating and self.state != disk:
+                    self._version = None
+                raise
             finally:
                 self._writer_thread = None
 
@@ -2220,7 +2246,31 @@ class TeamRuntime:
         calls = reply.get("tool_calls") or []
         if not calls:
             content = reply.get("content")
-            if item.get("kind") == "delegation" and isinstance(content, str) and content.strip():
+            if item.get("kind") == "delegation" and not (content or "").strip():
+                # Never let another branch complete the task around a missing
+                # result. A lone, idle child remains resumable in its own role.
+                if self.state["queue"]:
+                    self._failure(
+                        task_id,
+                        _invalid_model_reply("Empty delegation result", reply),
+                        "provider",
+                        item=item,
+                        agent_id=agent_id,
+                    )
+                    return task["status"]
+                self.state["queue"].append(item)
+                self.state["active_item"] = None
+                self.state["agents"][agent_id]["status"] = "available"
+                self._event(
+                    "turn_complete",
+                    sender=agent_id,
+                    recipients=[agent_id],
+                    status="idle",
+                    task_id=task_id,
+                    private=True,
+                )
+                return "idle"
+            if item.get("kind") == "delegation":
                 self._return_child_text(agent_id, task_id, item, content)
             elif self._artifact_reply_finishes_task(agent_id, task_id, item, content):
                 self._handle_finish(agent_id, task_id, {"summary": content})
@@ -2248,7 +2298,7 @@ class TeamRuntime:
                 agent_id=agent_id,
             )
             return self.state["tasks"][task_id]["status"]
-        outcome = self._process_batch(agent_id, task_id, calls)
+        outcome = self._run_batch(agent_id, task_id, calls)
         if outcome == "delivered":
             self.state["active_item"] = None
             self.state["agents"][agent_id]["status"] = "available"
@@ -3136,6 +3186,11 @@ class TeamRuntime:
         title: str,
     ) -> dict:
         """Render and persist one task-scoped HTML slide export descriptor."""
+        return self._export_slides(agent_id, task_id, source_path, output_path, title)
+
+    def _export_slides(
+        self, agent_id: str, task_id: str, source_path: str, output_path: str, title: str
+    ) -> dict:
         task_id = str(task_id)
         if agent_id not in self.state["agents"]:
             raise TeamError(f"Unknown agent: {agent_id}", "unknown_agent")
@@ -3194,7 +3249,7 @@ class TeamRuntime:
 
     def _handle_render_slides(self, agent_id: str, task_id: str, args: dict) -> dict:
         try:
-            return self.export_slides(
+            return self._export_slides(
                 agent_id,
                 task_id,
                 args.get("source_path"),
@@ -3230,6 +3285,46 @@ class TeamRuntime:
         except (OSError, TypeError, ValueError) as exc:
             return {"error": str(exc), "code": "git_error"}
 
+    def _run_batch(self, agent_id: str, task_id: str, calls: list[dict]) -> str:
+        # Both a fresh response and the tail following a human answer can
+        # perform external actions. Never replay an ambiguous batch on restart.
+        item = self.state["active_item"]
+        item["batch_in_progress"] = True
+        self._save()
+        outcome = self._process_batch(agent_id, task_id, calls)
+        del item["batch_in_progress"]
+        return outcome
+
+    def _failed_batch_action(self, agent_id: str) -> bool:
+        # Human replies may cross process boundaries. The previous assistant
+        # event delimits this exact batch, even if tool IDs repeat on a new turn.
+        for event in reversed(self.state["event_log"]):
+            if event["sender"] != agent_id:
+                continue
+            if event["type"] == "assistant_response":
+                break
+            if (
+                event["type"] == "tool_observation"
+                and event["status"] in {"error", "rejected"}
+                and event.get("tool")
+                in {
+                    "write_text",
+                    "update_text",
+                    "delete_file",
+                    "write_python",
+                    "append_python",
+                    EXECUTION_TOOL,
+                    GIT_PUSH_TOOL,
+                    GIT_SNAPSHOT_TOOL,
+                    HTML_SLIDES_TOOL,
+                    PUBLISH_ARTIFACT_TOOL,
+                    IMPORT_ARTIFACT_TOOL,
+                    "ask_human",
+                }
+            ):
+                return True
+        return False
+
     def _process_batch(
         self,
         agent_id: str,
@@ -3262,21 +3357,24 @@ class TeamRuntime:
 
             if name == "ask_human":
                 args, error = self._parse_arguments(call)
-                if (
-                    error is not None
-                    or not isinstance(args.get("question"), str)
-                    or not args["question"].strip()
-                ):
-                    payload = {
-                        "error": error or "question must be non-empty text",
-                        "code": "invalid_arguments",
-                    }
-                    self._append_observation(agent_id, call, payload)
-                    continue
-                extra = self._reject_extra_arguments(args, {"question"})
-                if extra:
+                if error is None:
+                    assert args is not None
+                    error = self._reject_extra_arguments(args, {"question"})
+                    if not isinstance(args.get("question"), str) or not args["question"].strip():
+                        error = "question must be non-empty text"
+                if error:
                     self._append_observation(
-                        agent_id, call, {"error": extra, "code": "invalid_arguments"}
+                        agent_id, call, {"error": error, "code": "invalid_arguments"}
+                    )
+                    self._event(
+                        "tool_observation",
+                        sender=agent_id,
+                        recipients=[agent_id],
+                        status="error",
+                        task_id=task_id,
+                        tool_call_id=call.get("id"),
+                        tool=name,
+                        private=True,
                     )
                     continue
                 self._begin_human_request(
@@ -3510,6 +3608,11 @@ class TeamRuntime:
                     payload = {
                         "error": "Finish must be last. Review remaining results before finishing.",
                         "code": "premature_finish",
+                    }
+                elif self._failed_batch_action(agent_id):
+                    payload = {
+                        "error": "Review the failed or rejected action before finishing.",
+                        "code": "batch_action_failed",
                     }
                 elif error is not None:
                     payload = {"error": error, "code": "invalid_arguments"}
@@ -3875,6 +3978,9 @@ class TeamRuntime:
 
     @_session_operation
     def step(self) -> dict:
+        return self._step()
+
+    def _step(self) -> dict:
         if self.state["pending_human"] is not None:
             return self._outcome("waiting_human")
         budget = self.state["budget"]
@@ -3882,6 +3988,19 @@ class TeamRuntime:
             return self._outcome("budget_exhausted")
         if self._active_task_failed():
             return self._outcome("failed")
+        current = self.state["active_item"]
+        if current and current.pop("batch_in_progress", False):
+            task_id = current["task_id"]
+            self._failure(
+                task_id,
+                TeamError(
+                    "Tool batch interrupted. Inspect prior effects before an explicit retry.",
+                    "interrupted_batch",
+                ),
+                "tool_batch",
+            )
+            self._save()
+            return self._outcome(self.state["tasks"][task_id]["status"])
         if self.state["active_item"] is None and not self.state["queue"]:
             return self._outcome("idle" if self.state["active_task_id"] else "no_task")
         if budget["steps_used"] >= budget["max_steps"]:
@@ -3954,16 +4073,16 @@ class TeamRuntime:
         _positive_int("max_parallel", max_parallel)
         budget = self.state["budget"]
         if budget["exhausted"] or self._active_task_failed():
-            return [self.step()]
+            return [self._step()]
         candidates = self._wave_candidates(max_parallel)
         if not candidates:
-            return [self.step()]
+            return [self._step()]
         remaining_requests = max(0, budget["max_requests"] - budget["requests_used"])
         remaining_steps = max(0, budget["max_steps"] - budget["steps_used"])
         limit = min(len(candidates), remaining_requests, remaining_steps)
         candidates = candidates[: max(0, limit)]
         if len(candidates) < 2 or (self.state["provider"]["live"] and not self.allow_live):
-            return [self.step()]
+            return [self._step()]
 
         # Reserve every attempted call before any inference starts.  A crash or
         # partial failure therefore cannot make the global budget under-count.
@@ -4077,6 +4196,9 @@ class TeamRuntime:
                 continue
             self.state["queue"].remove(item)
             self._activate_item(item)
+            # A failed response still consumed its provider turn. Discarded
+            # siblings never reach this point and keep their original cursor.
+            self._merge_provider_state(agent_id, invocation["provider"])
             if invocation["error"] is not None:
                 self._failure(
                     task_id,
@@ -4087,7 +4209,6 @@ class TeamRuntime:
                 )
                 outcome = self.state["tasks"][task_id]["status"]
             else:
-                self._merge_provider_state(agent_id, invocation["provider"])
                 self._set_wave_attempt_status(invocation["attempt_event_id"], "applied")
                 outcome = self._apply_step_response(item, invocation["reply"])
             results.append(self._outcome(outcome, agent_id=agent_id))
@@ -4268,8 +4389,7 @@ class TeamRuntime:
             tool=(call.get("function") or {}).get("name"),
             private=True,
         )
-        self._save()
-        outcome = self._process_batch(agent_id, task_id, remaining) if remaining else "continue"
+        outcome = self._run_batch(agent_id, task_id, remaining) if remaining else "continue"
         if outcome == "delivered":
             self.state["active_item"] = None
             self.state["agents"][agent_id]["status"] = "available"
