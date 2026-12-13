@@ -158,8 +158,18 @@ def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRunt
                     "Model changed. Restore the original model or start a new session.",
                     "provider_mismatch",
                 )
+        settings = None
+        if saved["name"] == "school":
+            # Preflight and use the same immutable selection before reserving a turn.
+            settings = {k: v for k, v in os.environ.items() if k.startswith("SCHOOL_")}
+            try:
+                SchoolProvider(settings=settings)
+            except ValueError as exc:
+                raise TeamError(
+                    "Check the school gateway, model and credentials.", "provider_not_configured"
+                ) from exc
         runtime.provider_factory = make_provider_factory(
-            runtime.state["provider"]["name"], script_file
+            saved["name"], script_file, settings=settings
         )
     return runtime
 

@@ -394,7 +394,13 @@ def _validate_school_base_url(value: str) -> str:
         raise ValueError("SCHOOL_API_BASE_URL must use HTTPS")
     if not parsed.hostname:
         raise ValueError("SCHOOL_API_BASE_URL must include a host")
-    if parsed.username or parsed.password:
+    try:
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("Invalid school gateway port") from exc
+    if port == 0 or any(c.isspace() for c in value) or "\\" in value:
+        raise ValueError("Invalid school gateway URL")
+    if parsed.username is not None or parsed.password is not None:
         raise ValueError("SCHOOL_API_BASE_URL must not contain credentials")
     if parsed.query or parsed.fragment:
         raise ValueError("SCHOOL_API_BASE_URL must not contain a query or fragment")

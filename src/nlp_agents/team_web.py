@@ -40,7 +40,7 @@ from nlp_agents.git_service import (
     validate_remote_url,
 )
 from nlp_agents.memory_transfer import reuse_validated_memory
-from nlp_agents.providers import ProviderError
+from nlp_agents.providers import ProviderError, SchoolProvider
 from nlp_agents.scenario import (
     EVALUATION_SUITE_FILENAME,
     Scenario,
@@ -450,18 +450,18 @@ class ChatApplication:
         if provider == "deepseek":
             return bool(self._effective("DEEPSEEK_API_KEY") and self._effective("DEEPSEEK_MODEL"))
         if provider == "school":
-            return bool(
-                self._effective("SCHOOL_API_KEY")
-                and self._effective("SCHOOL_MODEL")
-                and self._effective("SCHOOL_API_BASE_URL")
-            )
+            try:
+                SchoolProvider(settings=self.private_config)
+            except ValueError:
+                return False
+            return True
         return False
 
     def _provider_model(self, provider: str) -> str:
         if provider == "deepseek":
             return self._effective("DEEPSEEK_MODEL") or "deepseek-chat"
         if provider == "school":
-            return self._effective("SCHOOL_MODEL") or ""
+            return self._effective("SCHOOL_MODEL") if self._provider_configured(provider) else ""
         return ""
 
     def _factory_for(self, provider: str) -> ProviderFactory:
@@ -836,7 +836,7 @@ class ChatApplication:
                 "宿主尚未配置可用的 Git 远端与凭据",
             )
         if self.allow_live and not self._provider_configured(provider):
-            raise APIError(400, "provider_not_configured", "该模型提供方尚未配置凭据")
+            raise APIError(400, "provider_not_configured", "模型、网关或凭据配置无效，请检查宿主配置")
         memory_source = self._memory_source_record(body.get("memory_source_session_id"), profile)
         source_locked = False
         if memory_source is not None:
@@ -1956,7 +1956,7 @@ class ChatApplication:
             raise APIError(409, "live_not_allowed", "当前服务未启用模型执行")
         provider = str(record.meta["provider"])
         if not self._provider_configured(provider):
-            raise APIError(409, "provider_not_configured", "该模型提供方尚未配置凭据")
+            raise APIError(409, "provider_not_configured", "模型、网关或凭据配置无效，请检查宿主配置")
         if not record.lock.acquire(blocking=False):
             raise APIError(409, "job_busy", "会话正在执行任务")
         try:
