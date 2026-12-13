@@ -139,6 +139,17 @@ def _render_lines(lines: list[str]) -> str:
     return "\n".join(output)
 
 
+# Shared by new decks and the local presentation view of frozen HTML.
+RESPONSIVE_SLIDE_STYLE = """main { overflow-wrap: anywhere; }
+.controls { flex-wrap: wrap; }
+@media (max-width: 480px) {
+  body { padding: 1rem 0.75rem 2rem; }
+  .slide { padding: 1rem; }
+  .slide ul { padding-left: 1.125rem; }
+  .controls button { padding: 0.5rem 0.75rem; }
+}"""
+
+
 _TEMPLATE = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -177,6 +188,7 @@ body.js .controls {{ display: flex; }}
 .controls button:disabled {{ opacity: 0.45; cursor: default; }}
 .slide-count {{ margin-left: auto; font-variant-numeric: tabular-nums; }}
 .noscript-note {{ margin: 0 0 1rem; padding: 0.75rem; background: #fff8e1; }}
+{responsive}
 </style>
 </head>
 <body>
@@ -253,7 +265,9 @@ def build_slides_html(
             f'<section class="slide" data-slide="{number}" aria-label="Slide {number}">\n'
             f"{body}\n</section>"
         )
-    document = _TEMPLATE.format(title=html.escape(title), slides="\n".join(sections))
+    document = _TEMPLATE.format(
+        title=html.escape(title), slides="\n".join(sections), responsive=RESPONSIVE_SLIDE_STYLE
+    )
     encoded = document.encode("utf-8")
     if len(encoded) > max_output_bytes:
         raise SlidesError(f"HTML output exceeds {max_output_bytes} bytes", "output_too_large")

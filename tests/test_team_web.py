@@ -2533,3 +2533,78 @@ def test_archive_has_no_dangling_local_links_and_preserves_downloads(server_fact
     assert team_web._archive_session_links(link, client.server.app.records) == link
     record.session_path.unlink()
     assert marker in team_web._archive_session_links(link, client.server.app.records)
+
+
+@pytest.mark.ui
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_decks_fit_narrow_viewports_and_keep_navigation_and_original_bytes(
+    server_factory, tmp_path
+):
+    from html import escape
+
+    from nlp_agents.slides import build_slides_html
+
+    client, _ = server_factory()
+    route = "/midtest/artifacts/paired-semiconductor.html"
+    _, headers, served = client.raw("GET", route)
+    _, _, raw = client.raw("GET", route + "?raw=1")
+    expected = client.server.app.web_ui_dir / "midtest_artifacts" / "paired-semiconductor.html"
+    assert expected.read_bytes() == raw
+    policy = headers["Content-Security-Policy"]
+    assert "unsafe-inline" not in policy
+    meta = f'<meta http-equiv="Content-Security-Policy" content="{escape(policy)}">'
+    archived = served.decode().replace("<head>", "<head>" + meta)
+    example, _ = build_slides_html("A" * 180 + "\n---\n- " + "B" * 220, "Title" * 14)
+    frames = [
+        f'<iframe width="{width}" height="844" srcdoc="{escape(deck)}"></iframe>'
+        for width in (390, 320, 1280)
+        for deck in (archived, example)
+    ]
+    harness = """
+    <script>
+    window.addEventListener('load', () => {
+      const errors = [];
+      for (const frame of document.querySelectorAll('iframe')) {
+        const d = frame.contentDocument;
+        const n = d.querySelectorAll('section.slide').length;
+        if (![16, 2].includes(n)) errors.push('count');
+        for (let i = 1; i <= n; ++i) {
+          if (d.documentElement.scrollWidth > d.documentElement.clientWidth)
+            errors.push(frame.width + '/' + n + '/' + i);
+          const slide = d.querySelector('.slide.active');
+          if (Number(slide?.dataset.slide) !== i) errors.push('navigation');
+          d.querySelector('#next').click();
+        }
+        if (!d.querySelector('#next').disabled) errors.push('end');
+        for (let i = n; i > 1; --i) d.querySelector('#prev').click();
+        if (!d.querySelector('#prev').disabled) errors.push('start');
+      }
+      document.body.dataset.test = errors.join(',') || 'passed';
+    });
+    </script>
+    """
+    target = tmp_path / "viewport.html"
+    target.write_text("<!doctype html><body>" + "".join(frames) + harness + "</body>")
+    html = subprocess.run(
+        [
+            "chromium",
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-background-networking",
+            "--no-first-run",
+            "--host-resolver-rules=MAP * 0.0.0.0",
+            f"--user-data-dir={tmp_path / 'profile'}",
+            "--virtual-time-budget=1500",
+            "--dump-dom",
+            target.as_uri(),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    ).stdout
+    marker = html.partition("<body")[2].split(">")[0]
+    assert 'data-test="passed"' in marker, marker[:250]

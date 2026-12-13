@@ -9,6 +9,7 @@ providers are only constructed when an explicit run/reply needs one.
 from __future__ import annotations
 
 import argparse
+import base64
 import codecs
 import copy
 import errno
@@ -46,6 +47,7 @@ from nlp_agents.scenario import (
     ScenarioError,
     discover_scenarios,
 )
+from nlp_agents.slides import RESPONSIVE_SLIDE_STYLE
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
     MAX_RETRY_OUTPUT_TOKENS,
@@ -126,10 +128,15 @@ CONTENT_SECURITY_POLICY = (
     "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; base-uri 'none'; frame-ancestors 'none'"
 )
-# The hashes permit the archived deck's original navigation and styling only.
+# Retain the fixed navigation/style hashes. The view may also use our static
+# layout rule. No hash is derived from a requested file or user-supplied data.
+_DECK_STYLE_DIGEST = base64.b64encode(
+    hashlib.sha256(RESPONSIVE_SLIDE_STYLE.encode()).digest()
+).decode("ascii")
 MIDTEST_DECK_POLICY = (
     "default-src 'none'; script-src 'sha256-xumh6+lgQxnY2dWhwZh4YLHoXmecgWmC8PzOrVc/uwI='; "
-    "style-src 'sha256-Qd5xBlieL+DBzz5TQ5wJhukK759ht6M9FUMpACCIuTI='; "
+    "style-src 'sha256-Qd5xBlieL+DBzz5TQ5wJhukK759ht6M9FUMpACCIuTI=' "
+    f"'sha256-{_DECK_STYLE_DIGEST}'; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
 SESSION_ID_RE = re.compile(r"[0-9a-f]{32}\Z")
@@ -2599,6 +2606,9 @@ class _ChatHandler(BaseHTTPRequestHandler):
             )
             self._asset(page, self._content_type("page.html"))
             return
+        if name.endswith(".html") and not raw:
+            style = f"<style>{RESPONSIVE_SLIDE_STYLE}</style>".encode()
+            data = data.replace(b"</head>", style + b"</head>", 1)
         policy = MIDTEST_DECK_POLICY if name.endswith(".html") else CONTENT_SECURITY_POLICY
         self._asset(data, self._content_type(name), policy=policy)
 
