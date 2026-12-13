@@ -1,7 +1,12 @@
 """Regression tests for specialist coordination, using only synthetic local files."""
 
-from test_audit_regression import make
+import json
+
+import pytest
+from test_audit_regression import batch, call, delegate, done, make, provider
 from test_audit_regression import source as source  # noqa: PLC0414
+
+from nlp_agents.team import TeamError, TeamRuntime
 
 
 def test_long_collaborative_context_keeps_safety_and_delegation_guidance(source):
@@ -42,3 +47,129 @@ def test_many_returned_tasks_keep_review_ids_without_crowding_out_checks(source)
     assert all(f"event-{i:06}" in context for i in range(5))
     assert "review_subtasks" in context
     assert len(context) <= 3000
+
+
+def request(*paths):
+    return call("request_review", paths=list(paths or ("story.md",)))
+
+
+def decision(value="approve"):
+    return batch(call("finish_task", summary="Checked sources and scope", review_decision=value))
+
+
+def reviewed_run(source, scripts, **options):
+    run = make(source, scripts=scripts, reviewers=["checker", "editor"], **options)
+    run.start_task("1")
+    run.workspaces["lead"].write_text("story.md", "DRAFT CONTENT")
+    run.workspaces["lead"].write_text("notes.txt", "PRIVATE NOTES")
+    return run
+
+
+@pytest.mark.parametrize("invalid", ["checker", ["lead"], ["checker", "checker"], ["other"], [{}]])
+def test_only_known_distinct_peers_can_review(source, invalid):
+    with pytest.raises(TeamError) as err:
+        make(source, reviewers=invalid)
+    assert err.value.code == "invalid_reviewers"
+    assert not (source.parent / "run/session.json").exists()
+
+
+def test_peer_review_rejects_direct_finish_then_shares_selected_draft_and_resumes(source):
+    scripts = {
+        "lead": [batch(done()), batch(request()), batch(done())],
+        "checker": [decision()],
+        "editor": [decision()],
+    }
+    run = reviewed_run(source, scripts)
+    assert run.step()["status"] == "continue"
+    assert "review_required" in run.state["agents"]["lead"]["messages"][-1]["content"]
+    assert run.step()["status"] == "continue"
+    assert len(run.state["queue"]) == 2
+    for actor in ("checker", "editor", "clerk"):
+        content = json.dumps(run.state["agents"][actor]["messages"])
+        assert ("DRAFT CONTENT" in content) is (actor != "clerk")
+        assert "PRIVATE NOTES" not in content
+    assert "DRAFT CONTENT" not in json.dumps(run.state["event_log"])
+    run = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+    wave = run.step_wave()
+    assert [r["status"] for r in wave] == ["subtask_completed"] * 2
+    assert run.step()["status"] == "delivered"
+    assert run.state["acceptance"]["1"]["verdict"] == "unreviewed"
+    assert run.state["budget"]["requests_used"] == 5
+
+
+@pytest.mark.parametrize("change", ["revise", "plain", "modified", "missing", "ordinary"])
+def test_old_missing_and_nonaffirmative_reviews_do_not_release_delivery(source, change):
+    scripts = {
+        "lead": [
+            batch(delegate(), delegate("editor")) if change == "ordinary" else batch(request()),
+            batch(done()),
+        ],
+        "checker": [batch(done()) if change == "ordinary" else decision()],
+        "editor": [
+            {"role": "assistant", "content": "looks fine"}
+            if change == "plain"
+            else batch(done())
+            if change == "ordinary"
+            else decision("revise" if change == "revise" else "approve")
+        ],
+    }
+    run = reviewed_run(source, scripts)
+    run.step()
+    run.step_wave()
+    if change == "modified":
+        run.workspaces["lead"].update_text("story.md", "Changed after review")
+    if change == "missing":
+        run.workspaces["lead"].delete_file("story.md")
+    assert run.step()["status"] == "continue"
+    assert not run.state["tasks"]["1"]["delivered"]
+
+
+@pytest.mark.parametrize(
+    "paths",
+    [["story.md", "absent.md"], ["story.md", "story.md"], ["../secret.md"], ["code.py"], []],
+)
+def test_request_validation_is_atomic(source, paths):
+    run = reviewed_run(source, {"lead": [batch(call("request_review", paths=paths))]})
+    run.workspaces["lead"].write_python("code.py", "print('private')")
+    assert run.step()["status"] == "continue"
+    assert run.state["queue"] == []
+    assert run.state["counters"]["delegation_hops"] == 0
+    assert not run.list_subtasks()
+    assert "DRAFT CONTENT" not in json.dumps(run.state["agents"]["checker"]["messages"])
+
+
+def test_insufficient_budget_does_not_start_partial_review(source):
+    run = reviewed_run(source, {"lead": [batch(request())]}, max_requests=3)
+    assert run.step()["status"] == "continue"
+    assert not run.list_subtasks()
+    assert "review_budget" in run.state["agents"]["lead"]["messages"][-1]["content"]
+
+
+def test_correction_requires_a_second_review_for_both_files(source):
+    scripts = {
+        "lead": [
+            batch(request("story.md", "reply.txt")),
+            batch(done()),
+            batch(
+                call("update_text", path="reply.txt", content="Disclosed source"),
+                request("story.md", "reply.txt"),
+            ),
+            batch(done()),
+        ],
+        "checker": [decision(), decision()],
+        "editor": [decision("revise"), decision()],
+    }
+    run = reviewed_run(source, scripts)
+    run.workspaces["lead"].write_text("reply.txt", "Needs disclosure")
+    for _ in range(8):
+        if run.state["tasks"]["1"]["delivered"]:
+            break
+        run.step_wave()
+    assert run.state["tasks"]["1"]["delivered"]
+    assert run.state["budget"]["requests_used"] == 8
+    attempts = [
+        event for event in run.state["event_log"] if event["type"] == "peer_review_requested"
+    ]
+    assert len(attempts) == 2
+    assert attempts[0]["files"]["reply.txt"] != attempts[1]["files"]["reply.txt"]
+    assert attempts[0]["files"]["story.md"] == attempts[1]["files"]["story.md"]
