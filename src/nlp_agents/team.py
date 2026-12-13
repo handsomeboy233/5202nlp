@@ -3295,6 +3295,38 @@ class TeamRuntime:
         del item["batch_in_progress"]
         return outcome
 
+    def _close_interrupted_batch(self, agent_id: str) -> None:
+        """Keep durable answers visible without inferring or replaying missing results."""
+        # Tool IDs need only be unique within a single assistant turn.
+        observed = set()
+        for message in reversed(self.state["agents"][agent_id]["messages"]):
+            if message["role"] == "tool":
+                observed.add(message["tool_call_id"])
+            if message["role"] != "assistant":
+                continue
+            calls = message.get("tool_calls")
+            if not isinstance(calls, list):
+                return
+            for call in calls:
+                if not isinstance(call, dict):
+                    continue
+                call_id = call.get("id")
+                if not isinstance(call_id, str) or not call_id or call_id in observed:
+                    continue
+                self._append_observation(
+                    agent_id,
+                    call,
+                    {
+                        "code": "interrupted_batch",
+                        "outcome": "unknown",
+                        "error": (
+                            "Batch interrupted before a result was saved. "
+                            "Inspect prior effects before deciding whether to retry."
+                        ),
+                    },
+                )
+            return
+
     def _failed_batch_action(self, agent_id: str) -> bool:
         # Human replies may cross process boundaries. The previous assistant
         # event delimits this exact batch, even if tool IDs repeat on a new turn.
@@ -3991,6 +4023,7 @@ class TeamRuntime:
         current = self.state["active_item"]
         if current and current.pop("batch_in_progress", False):
             task_id = current["task_id"]
+            self._close_interrupted_batch(current["recipient"])
             self._failure(
                 task_id,
                 TeamError(

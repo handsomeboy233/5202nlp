@@ -1,6 +1,7 @@
 """Offline checks for resuming, branching, and concurrent session writers."""
 
 import hashlib
+import json
 
 import pytest
 from test_audit_regression import batch, call, delegate, done, make, provider
@@ -320,3 +321,69 @@ def test_recovered_wave_advances_own_failed_position(source):
     fresh.retry_task("1", "Retry with larger cap", max_output_tokens=1024)
     assert [e["status"] for e in fresh.step_wave()] == ["subtask_completed", "subtask_completed"]
     assert fresh.step()["status"] == "delivered"
+
+
+@pytest.mark.parametrize("action", ["question", "approval"])
+def test_interrupted_batch_keeps_confirmed_results_for_explicit_retry(source, monkeypatch, action):
+    executions = []
+    received = []
+
+    class Sandbox:
+        image = "fake"
+
+        def __init__(self, workspace):
+            pass
+
+        def run(self, code):
+            executions.append(code)
+            return {"ok": True, "exit_code": 0, "stdout": "previous-result-671"}
+
+    class Capture:
+        def respond(self, messages, tools):
+            received.extend(messages)
+            return batch(done())
+
+    action_call = (
+        call("ask_human", question="Where?")
+        if action == "question"
+        else call("execute_python", code="print(1)")
+    )
+    actions = batch(action_call, call("write_text", path="tail.txt", content="later"), done())
+    r = make(
+        source,
+        scripts={"lead": [actions]},
+        require_execution_approval=True,
+        sandbox_factory=Sandbox,
+    )
+    r.start_task("1")
+    rid = r.step()["pending_request_id"]
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(r, "_process_batch", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        if action == "question":
+            r.reply(rid, "Room D317")
+        else:
+            r.reply(rid, approve=True)
+    recovered = TeamRuntime.load(
+        r.session_path, provider_factory=lambda *_: Capture(), sandbox_factory=Sandbox
+    )
+    assert recovered.step()["status"] == "failed"
+    assert recovered.step()["status"] == "failed"
+    assert not received
+    recovered.retry_task("1", "Reviewed the prior actions.")
+    assert recovered.step()["status"] == "delivered"
+    results = [m for m in received if m["role"] == "tool"]
+    assert [m["tool_call_id"] for m in results] == [c["id"] for c in actions["tool_calls"]]
+    expected = "Room D317" if action == "question" else "previous-result-671"
+    assert expected in results[0]["content"]
+    assert all(json.loads(m["content"])["outcome"] == "unknown" for m in results[1:])
+    assert executions == ([] if action == "question" else ["print(1)"])
+    assert not (recovered.workspaces["lead"].agent_dir / "tail.txt").exists()
+    assert all(
+        expected not in str(a["messages"])
+        for name, a in recovered.state["agents"].items()
+        if name != "lead"
+    )
