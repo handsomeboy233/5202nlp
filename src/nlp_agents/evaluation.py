@@ -15,13 +15,13 @@ import argparse
 import hashlib
 import json
 import re
-import subprocess
 import sys
 from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from nlp_agents.provenance import checkout_revision
 from nlp_agents.scenario import Scenario, ScenarioError, discover_suite
 from nlp_agents.strict_json import parse_json
 from nlp_agents.subtasks import summarize_subtask_returns, summarize_subtask_reviews
@@ -95,22 +95,8 @@ def _seconds(start: datetime | None, end: datetime | None) -> float | None:
 
 
 def _current_commit() -> tuple[str | None, str]:
-    root = Path(__file__).resolve().parents[2]
-    try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
-        candidate = completed.stdout.strip()
-        if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", candidate):
-            return candidate, "git_rev_parse"
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return None, "unavailable"
+    return checkout_revision(__file__)
+
 
 
 def _canonical_hash(value: object) -> str:

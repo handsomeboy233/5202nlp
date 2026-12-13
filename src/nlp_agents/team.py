@@ -15,7 +15,6 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import time
 import uuid
 from collections.abc import Callable
@@ -40,6 +39,7 @@ from nlp_agents.git_service import (
 )
 from nlp_agents.limits import valid_positive_float
 from nlp_agents.private_io import replace_private
+from nlp_agents.provenance import checkout_revision
 from nlp_agents.providers import CallBudget, ProviderError, ProviderOutputLimitError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.scenario import load_scenario
@@ -181,27 +181,9 @@ def _now() -> str:
 
 def _recorded_code_metadata() -> dict:
     """Capture local code provenance without network or credential access."""
-    root = Path(__file__).resolve().parents[2]
-    commit = None
-    try:
-        completed = subprocess.run(
-            ["git", "rev-parse", "HEAD"],
-            cwd=root,
-            capture_output=True,
-            text=True,
-            timeout=2,
-            check=False,
-        )
-        candidate = completed.stdout.strip()
-        if completed.returncode == 0 and re.fullmatch(r"[0-9a-f]{7,64}", candidate):
-            commit = candidate
-    except (OSError, subprocess.SubprocessError):
-        commit = None
-    return {
-        "commit": commit,
-        "source": "git_rev_parse" if commit else "unavailable",
-        "recorded_at": _now(),
-    }
+    commit, source = checkout_revision(__file__)
+    return {"commit": commit, "source": source, "recorded_at": _now()}
+
 
 
 def _unreviewed() -> dict:
