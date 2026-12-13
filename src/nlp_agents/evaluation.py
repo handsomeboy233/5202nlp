@@ -571,6 +571,57 @@ def _tool_observations(sessions: dict[str, dict]) -> dict:
     return totals
 
 
+def _execution_summary(metrics: list[dict], sessions: dict[str, dict]) -> dict:
+    """Avoid treating unfinished work as a delivery or an approval as two answers."""
+    delivered = [row for row in metrics if row["delivered"]]
+    times = [row["wall_seconds"] for row in delivered if row["wall_seconds"] is not None]
+    counts = dict.fromkeys(
+        (
+            "questions",
+            "approval_requests",
+            "approved",
+            "rejected",
+            "group_messages",
+            "private_messages",
+            "budget_increases",
+            "revisions",
+        ),
+        0,
+    )
+    kinds = {
+        "human_request": "questions",
+        "approval_request": "approval_requests",
+        "session_revision": "revisions",
+        "budget_increased": "budget_increases",
+    }
+    for session in sessions.values():
+        seen = set()
+        for event in session["state"]["event_log"]:
+            eid = event["event_id"]
+            if not isinstance(eid, str) or eid in seen:
+                continue
+            seen.add(eid)
+            kind = event["type"]
+            if not isinstance(kind, str):
+                continue
+            if kind in kinds:
+                counts[kinds[kind]] += 1
+            elif event["sender"] == "human":
+                if kind == "group_message":
+                    counts["group_messages"] += 1
+                elif kind == "human_message":
+                    counts["private_messages"] += 1
+                elif kind == "tool_approval" and event["status"] in ("approved", "rejected"):
+                    counts[event["status"]] += 1
+    return {
+        "deliveries": len(delivered),
+        "timed_deliveries": len(times),
+        "all_tasks_timed": len(times) == len(metrics),
+        "delivery_seconds_sum": round(sum(times), 6) if times else None,
+        "human_events": counts,
+    }
+
+
 def _memory_usage(sessions: dict[str, dict]) -> dict:
     """Measure prepared contexts. A reservation can predate instrumentation or fail early."""
     totals = {"prepared": 0, "with_lessons": 0, "lesson_occurrences": 0}
@@ -824,6 +875,7 @@ def evaluate(
         "aggregate": aggregate,
         "memory_usage": _memory_usage(sessions),
         "tool_observations": _tool_observations(sessions),
+        "execution_summary": _execution_summary(metrics, sessions),
         "subtask_delivery": _subtask_delivery(sessions),
         "subtask_returns": summarize_subtask_returns(
             session["state"] for session in sessions.values()
@@ -962,6 +1014,30 @@ def render_markdown(report: dict) -> str:
             )
         ]
     )
+    execution = report.get("execution_summary")
+    if execution:
+        human = execution["human_events"]
+        seconds = execution["delivery_seconds_sum"]
+        elapsed = "unavailable" if seconds is None else f"{seconds:.6f} s"
+        scope = "all tasks" if execution["all_tasks_timed"] else "partial coverage"
+        lines.extend(
+            [
+                (
+                    f"- Timed deliveries {execution['timed_deliveries']} / {rates['denominator']} "
+                    f"declared tasks, {execution['deliveries']} delivered. "
+                    f"Sum of individual task durations ({scope}) is {elapsed}. "
+                    "Concurrent tasks may overlap."
+                ),
+                (
+                    f"- Recorded human involvement includes {human['questions']} clarification requests, "
+                    f"{human['approval_requests']} approval requests ({human['approved']} approved, "
+                    f"{human['rejected']} rejected), {human['group_messages']} group follow-ups, "
+                    f"{human['private_messages']} private follow-ups, {human['budget_increases']} "
+                    f"budget increases and {human['revisions']} revisions. "
+                    "A revision may also have a follow-up message. These categories overlap."
+                ),
+            ]
+        )
     tools = report.get("tool_observations")
     if tools:
         lines.append(

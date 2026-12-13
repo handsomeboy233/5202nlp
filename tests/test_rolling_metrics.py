@@ -421,3 +421,55 @@ def test_session_directory_does_not_follow_symlinked_default_file(tmp_path, deli
     with pytest.raises(TeamError) as failure:
         TeamRuntime.load(directory)
     assert failure.value.code == "symlink_escape"
+
+
+def test_execution_summary_documents_assistance_without_counting_replies_twice(source):
+    from test_audit_regression import batch, call, done, make
+
+    run = make(
+        source,
+        scripts={"lead": [batch(call("execute_python", code="print(1)")), batch(done())]},
+        require_execution_approval=True,
+    )
+    run.start_task("1")
+    run.send_human_message("PRIVATE_HELP", "checker")
+    run.send_human_message("PRIVATE_GROUP_HELP")
+    pending = run.step()
+    run.reply(pending["pending_request_id"], reject=True)
+    run.step()
+    report = _report(source, run)
+    summary = report["execution_summary"]
+    assert summary["deliveries"] == summary["timed_deliveries"] == 1
+    assert summary["delivery_seconds_sum"] == report["tasks"][0]["wall_seconds"]
+    assert summary["all_tasks_timed"] is False
+    human = summary["human_events"]
+    assert human["approved"] == human["questions"] == 0
+    assert human["rejected"] == human["approval_requests"] == 1
+    assert human["private_messages"] == human["group_messages"] == 1
+    assert "PRIVATE_" not in json.dumps(report) + evaluation.render_markdown(report)
+    assert "Timed deliveries" in evaluation.render_markdown(report)
+
+
+def test_complete_time_sum_requires_all_declared_deliveries_with_timestamps(source):
+    from test_audit_regression import batch, done, make
+
+    run = make(source, scripts={"lead": [batch(done()), batch(done())]})
+    no_run = _report(source, run)["execution_summary"]
+    assert no_run["delivery_seconds_sum"] is None
+    for num in ("1", "2"):
+        run.start_task(num)
+        run.step()
+    report = _report(source, run)
+    summary = report["execution_summary"]
+    assert summary["all_tasks_timed"] is True
+    assert summary["delivery_seconds_sum"] == round(
+        sum(t["wall_seconds"] for t in report["tasks"]), 6
+    )
+    run.state["tasks"]["1"]["finished_at"] = None
+    for event in run.state["event_log"]:
+        if event["task_id"] == "1" and event["type"] == "finish_task":
+            event["timestamp"] = "missing"
+    run._save()
+    summary = _report(source, run)["execution_summary"]
+    assert summary["all_tasks_timed"] is False
+    assert summary["deliveries"] == 2 and summary["timed_deliveries"] == 1
