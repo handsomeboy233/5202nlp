@@ -538,3 +538,36 @@ def test_specific_then_recent_validated_lesson_wins_a_tie(tmp_path):
     assert [r["lesson"] for r in lessons] == ["new", "old", "broad"]
     store.revoke(lessons[0]["id"], "outdated")
     assert store.search("room booking", 1)[0]["lesson"] == "old"
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        {"status": []},
+        {"validation_evidence": " \t "},
+        {"validation_evidence": "x" * 401},
+        {"validated_at": "not a timestamp"},
+        {"validated_at": None},
+        {"revoked_at": "2026-12-01T00:00:00+08:00"},
+        {"revocation_reason": "manually withdrawn"},
+    ],
+)
+def test_damaged_validation_does_not_enter_prompts_or_other_sessions(
+    tmp_path, scenario_root, damage
+):
+    source, _ = new_runtime(tmp_path / "source", scenario_root, SCRIPTS)
+    target, _ = new_runtime(tmp_path / "target", scenario_root, SCRIPTS)
+    store = source.memory_store("lead")
+    item = store.add_candidate(
+        source_task_id="1", lesson="private guidance", keywords=["trigger"], evidence=["error"]
+    )
+    store.validate(item["id"], "reviewer confirmed")
+    data = store.load()
+    data["records"][0].update(damage)
+    store.path.write_text(json.dumps(data))
+    with pytest.raises(ExperienceError) as rejected:
+        store.search("trigger")
+    assert rejected.value.code == "invalid_experience"
+    with pytest.raises(ExperienceError):
+        reuse_validated_memory(source, target, "lead")
+    assert target.memory_store("lead").records() == []

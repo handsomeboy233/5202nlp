@@ -134,14 +134,24 @@ class ExperienceStore:
         _text(record["lesson"], "lesson", MAX_LESSON_CHARS)
         _keywords(record["keywords"])
         _evidence(record["evidence"])
-        if record.get("status") not in MEMORY_STATUSES:
+        if not isinstance(record.get("status"), str) or record["status"] not in MEMORY_STATUSES:
             raise ExperienceError("Invalid memory status", "invalid_experience")
         _text(record.get("created_at"), "created_at", 64)
         optional = ("validated_at", "revoked_at", "validation_evidence", "revocation_reason")
         if any(not isinstance(record[k], (str, type(None))) for k in optional if k in record):
             raise ExperienceError("Invalid optional memory field", "invalid_experience")
-        if record["status"] == "validated" and not record.get("validation_evidence"):
-            raise ExperienceError("Validated memory needs human evidence", "invalid_experience")
+        if record["status"] == "validated":
+            try:
+                _text(record.get("validation_evidence"), "evidence", MAX_EVIDENCE_CHARS)
+                datetime.fromisoformat(record.get("validated_at") or "")
+            except ValueError as exc:
+                raise ExperienceError(
+                    "Validated memory needs dated review evidence", "invalid_experience"
+                ) from exc
+            if record.get("revoked_at") or record.get("revocation_reason"):
+                raise ExperienceError(
+                    "Validated memory has a conflicting revocation", "invalid_experience"
+                )
 
     def _validate(self, data: object) -> dict:
         if not isinstance(data, dict) or data.get("schema_version") != EXPERIENCE_SCHEMA_VERSION:
