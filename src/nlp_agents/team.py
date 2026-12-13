@@ -2071,7 +2071,9 @@ class TeamRuntime:
                 f"and {len(peers)} of {hops} remaining delegations. "
                 "Write all outputs efficiently. You may write files and call request_review "
                 "last in the same batch with ALL final text paths. This schedules each reviewer. "
-                "Use the actual saved counts. Check each standalone reply for necessary caveats. "
+                "For English word ranges aim near the midpoint in plain prose. "
+                "Markup tokens may inflate raw counts. Check each standalone reply for "
+                "necessary disclosures, including mock sources where applicable. "
                 "After revise, address feedback and resubmit every file. Once all approve, "
                 "finish_task without changing the approved files. Any edit needs a fresh review.",
             )
@@ -2817,8 +2819,9 @@ class TeamRuntime:
                 "code": "review_scope_changed",
                 "error": "Include every previously reviewed file in this revision.",
             }
+        counts = peer_review.file_counts(texts)
         packet = peer_review.PACKET_PREFIX + json.dumps(
-            texts, ensure_ascii=False
+            {"files": texts, "counts": counts}, ensure_ascii=False
         )
         instruction = (
             "Review the supplied draft against the original request from your role's "
@@ -2841,7 +2844,7 @@ class TeamRuntime:
             delegations=refs,
             private=True,
         )
-        return {"status": "queued", "delegations": refs, "files": list(hashes)}
+        return {"status": "queued", "delegations": refs, "files": list(hashes), "counts": counts}
 
     def _handle_delegate(self, agent_id: str, task_id: str, args: dict) -> dict:
         recipient = args.get("recipient")

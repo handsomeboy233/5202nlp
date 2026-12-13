@@ -471,3 +471,20 @@ def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
     follow = restored._harness_context("lead", restored.state["queue"][0])
     assert "editor=revise" in follow and "checker=approve" in follow
     assert "DRAFT CONTENT" not in follow and "PRIVATE NOTES" not in follow
+
+
+def test_reviewers_and_lead_get_the_same_counts_without_markdown_padding(source):
+    run = reviewed_run(source, {"lead": [batch(request("story.md", "reply.txt"))]})
+    run.workspaces["lead"].update_text("story.md", "# Title\n\n---\n| one | **two** | 25% |")
+    run.workspaces["lead"].write_text("reply.txt", "Thanks for writing.")
+    run.step()
+    payload = json.loads(run.state["agents"]["lead"]["messages"][-1]["content"])
+    assert payload["counts"] == {
+        "story.md": {"whitespace_fields": 10, "fields_with_letters_or_digits": 4},
+        "reply.txt": {"whitespace_fields": 3, "fields_with_letters_or_digits": 3},
+    }
+    for agent in ("editor", "checker"):
+        body = run.state["agents"][agent]["messages"][-1]["content"]
+        packet = json.loads(body.split("\n", 1)[1])
+        assert packet["counts"] == payload["counts"]
+        assert packet["files"]["reply.txt"] == "Thanks for writing."
