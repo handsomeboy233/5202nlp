@@ -163,11 +163,15 @@ def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRunt
             # Preflight and use the same immutable selection before reserving a turn.
             settings = {k: v for k, v in os.environ.items() if k.startswith("SCHOOL_")}
             try:
-                SchoolProvider(settings=settings)
+                checked = SchoolProvider(settings=settings)
             except ValueError as exc:
                 raise TeamError(
                     "Check the school gateway, model and credentials.", "provider_not_configured"
                 ) from exc
+            if saved.get("gateway_sha256", checked.gateway_sha256) != checked.gateway_sha256:
+                raise TeamError(
+                    "Gateway changed. Restore it or start a new session.", "provider_mismatch"
+                )
         runtime.provider_factory = make_provider_factory(
             saved["name"], script_file, settings=settings
         )

@@ -1242,6 +1242,12 @@ def _validate_state(state: object) -> dict:
         raise TeamError("Provider configuration is invalid", "invalid_state")
     if provider.get("live") is not (provider["name"] in LIVE_PROVIDERS):
         raise TeamError("Provider live flag is invalid", "invalid_state")
+    if "gateway_sha256" in provider and (
+        provider["name"] != "school"
+        or not isinstance(provider["gateway_sha256"], str)
+        or not re.fullmatch(r"[0-9a-f]{64}", provider["gateway_sha256"])
+    ):
+        raise TeamError("Invalid saved school gateway fingerprint", "invalid_state")
     if "script_file" in provider and (
         not isinstance(provider["script_file"], str) or not provider["script_file"].strip()
     ):
@@ -2087,6 +2093,9 @@ class TeamRuntime:
         label = getattr(provider, "model", None)
         if not info["live"]:
             return
+        gateway = getattr(provider, "gateway_sha256", None) if info["name"] == "school" else None
+        if info.get("gateway_sha256") and gateway != info["gateway_sha256"]:
+            raise TeamError("Session gateway changed", "provider_mismatch")
         if info.get("model") and info["model"] != label:
             raise TeamError("Session model does not match this provider", "provider_mismatch")
         if (
@@ -2096,8 +2105,10 @@ class TeamRuntime:
             or label.lower().startswith(("sk-", "ghp_", "github_pat_"))
         ):
             return
-        if not info.get("model"):
+        if not info.get("model") or (gateway and "gateway_sha256" not in info):
             info["model"] = label
+            if gateway:
+                info["gateway_sha256"] = gateway
             # Persist the first selection before sending even if the process
             # exits before the provider returns. Preparation runs on one thread.
             self._save()

@@ -6,6 +6,7 @@ selected by the CLI when ``--allow-live`` is present.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -459,7 +460,7 @@ class SchoolProvider:
         # This gateway echoes the full model identifier. Other adapters may
         # report deployment aliases, so their strict check stays opt-in.
         self.verify_response_model = verify_response_model or (
-            urlsplit(self.endpoint).hostname == "hkust.azure-api.net"
+            (urlsplit(self.endpoint).hostname or "").rstrip(".") == "hkust.azure-api.net"
             and self.model == "deepseek/deepseek-v4-flash"
         )
         auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
@@ -470,6 +471,18 @@ class SchoolProvider:
         if token_parameter not in SCHOOL_TOKEN_PARAMETERS:
             raise ValueError("SCHOOL_TOKEN_PARAMETER must be max_tokens or max_completion_tokens")
         self.token_parameter = token_parameter
+        # Bind the selected route and wire format across restarts. Do not
+        # include the credential, so normal key rotation preserves the binding.
+        address = urlsplit(self.endpoint)
+        route = [
+            address.scheme,
+            (address.hostname or "").rstrip("."),
+            address.port or 443,
+            address.path,
+            self.auth_mode,
+            self.token_parameter,
+        ]
+        self.gateway_sha256 = hashlib.sha256(_canonical(route).encode()).hexdigest()
         self.budget = budget or CallBudget()
 
     def respond(self, messages: list[dict], tools: list[dict]) -> dict:

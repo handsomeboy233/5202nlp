@@ -117,3 +117,76 @@ def test_cli_invalid_local_settings_do_not_pop_a_turn(
     err = capsys.readouterr().err
     assert "dummy" not in err
     assert json.loads(err)["code"] == "provider_not_configured"
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"SCHOOL_API_BASE_URL": "https://different.invalid/v1"},
+        {"SCHOOL_API_BASE_URL": GATEWAY + "/other"},
+        {"SCHOOL_AUTH_MODE": "bearer"},
+        {"SCHOOL_TOKEN_PARAMETER": "max_completion_tokens"},
+    ],
+)
+def test_cli_resume_does_not_send_a_saved_model_to_a_different_gateway(
+    tmp_path, scenario_root, monkeypatch, capsys, change
+):
+    import json
+
+    import httpx
+
+    from nlp_agents import team_cli
+    from nlp_agents.team import TeamRuntime
+
+    run = TeamRuntime.create(
+        tmp_path / "course.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_name="school",
+    )
+    run.start_task("1")
+    seen = []
+
+    def respond(client, url, **kwargs):
+        seen.append(json.loads(run.session_path.read_text())["provider"])
+        msg = {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "type": "function",
+                    "id": "finished",
+                    "function": {"name": "finish_task", "arguments": '{"summary":"synthetic"}'},
+                }
+            ],
+        }
+        return httpx.Response(200, json={"model": FLASH, "choices": [{"message": msg}]})
+
+    monkeypatch.setattr(httpx.Client, "post", respond)
+    for k, v in settings().items():
+        monkeypatch.setenv(k, v)
+    args = ["step", "--session", str(run.session_path), "--allow-live"]
+    assert team_cli.main(args) == 0
+    capsys.readouterr()
+    restored = TeamRuntime.load(run.session_path)
+    assert restored.state["tasks"]["1"]["delivered"]
+    restored.start_task("2")
+    before = run.session_path.read_bytes()
+    for k, v in change.items():
+        monkeypatch.setenv(k, v)
+    code = team_cli.main(args)
+    assert len(seen) == 1
+    assert code == 1
+    assert json.loads(capsys.readouterr().err)["code"] == "provider_mismatch"
+    assert len(seen[0]["gateway_sha256"]) == 64
+    assert run.session_path.read_bytes() == before
+    assert b"dummy-local-value" not in before and GATEWAY.encode() not in before
+
+
+def test_gateway_pin_permits_new_key_and_equivalent_url_without_hashing_secrets():
+    first = SchoolProvider(settings=settings())
+    second = SchoolProvider(
+        settings=settings(
+            "https://HKUST.AZURE-API.NET:443/hkust-genai/v1/chat/completions/", key="rotated"
+        )
+    )
+    assert first.gateway_sha256 == second.gateway_sha256
