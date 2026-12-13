@@ -284,7 +284,7 @@
       'nextTaskBtn', 'nextTaskSlidesOption', 'nextTaskSlidesInput', 'sendBtn', 'inspector', 'inspectorClose', 'inspectorBody', 'newSessionDialog',
       'newSessionClose', 'newSessionForm', 'newSessionLoading', 'newSessionFields',
       'profileCards', 'profileEmpty', 'memorySourceSelect', 'taskInput', 'providerCards', 'providerEmpty',
-      'enableWebInput', 'enableHtmlSlidesInput',
+      'enableWebInput', 'enableHtmlSlidesInput', 'requireApprovalInput',
       'gitOption', 'enableGitInput', 'gitOptionTarget',
       'sessionTitle', 'budgetInput', 'budgetMinus', 'budgetPlus', 'budgetHelp',
       'newSessionNotice',
@@ -3653,6 +3653,7 @@
       provider: state.newSessionProvider,
       task,
       max_requests: maxRequests,
+      require_execution_approval: els.requireApprovalInput?.checked !== false,
       enable_web: newSessionResearchOptionSelected(els.enableWebInput),
       enable_html_slides: newSessionResearchOptionSelected(els.enableHtmlSlidesInput)
     };

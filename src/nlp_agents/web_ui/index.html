@@ -298,7 +298,16 @@
             </section>
           </div>
 
-          <p class="field-help execution-policy-help">New sessions run routine Python automatically in a read-only, network-free Docker sandbox within existing resource limits. Critical actions such as Git pushes and genuine clarifications still wait for your explicit approval or reply. Existing approval settings and decisions are not reset. <span class="ui-translation ui-translation-block" lang="zh-CN">新会话的日常 Python 会在只读、无网络的 Docker 沙盒内按现有资源限制自动执行；Git 推送等关键操作和真正的澄清仍会等待你的明确审批/回复。已有会话的审批设置和已作出的审批不会被重置。</span></p>
+          <label class="checkbox-row option-card" for="requireApprovalInput">
+            <input id="requireApprovalInput" class="checkbox-input" type="checkbox" checked
+              name="require_execution_approval" aria-describedby="approvalHelp">
+            <span class="checkbox-copy">
+              <span class="checkbox-title">Ask before running Python <span class="ui-translation ui-translation-inline" lang="zh-CN">运行 Python 前先确认</span></span>
+              <span class="field-help" id="approvalHelp">Approved code can write to this role’s workspace. Turn this off to run automatically with read-only access. Both modes block network access. Git pushes always need approval.
+                <span class="ui-translation ui-translation-block" lang="zh-CN">经批准的代码可写入本角色工作区。取消勾选后，系统将自动运行代码，工作区只读。两种模式都禁止联网，Git 推送始终需要审批。</span>
+              </span>
+            </span>
+          </label>
 
           <div class="config-notice inline-notice" id="newSessionNotice" hidden></div>
           <div class="form-error" id="newSessionError" role="alert" hidden></div>

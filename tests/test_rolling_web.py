@@ -223,11 +223,13 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
     harness = """
     const {config, snapshot} = FIXTURE;
     let writes = 0;
+    const policies = [];
     let loads = 0;
     window.fetch = async (url, options) => {
       if (options.method !== 'GET') {
         writes++;
-        throw new Error('unexpected write');
+        if (url === '/api/sessions') policies.push(JSON.parse(options.body).require_execution_approval);
+        throw new Error('mock request intercepted');
       }
       if (url === '/api/config') {
         if (++loads > 1) config.providers.find(p => p.id === 'school').configured = false;
@@ -253,6 +255,15 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
         await wait();
         if (get('newSessionError').hidden || writes) return;
       }
+      const approval = get('requireApprovalInput');
+      if (!approval || !approval.checked) return;
+      get('budgetInput').value = '4';
+      get('createSessionBtn').click();
+      await wait();
+      approval.click();
+      get('createSessionBtn').click();
+      await wait();
+      if (writes !== 2 || policies[0] !== true || policies[1] !== false) return;
       document.body.dataset.passed = 'yes';
     });
     """.replace("FIXTURE", fixture)
