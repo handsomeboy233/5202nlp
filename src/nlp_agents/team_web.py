@@ -40,7 +40,12 @@ from nlp_agents.git_service import (
 )
 from nlp_agents.memory_transfer import reuse_validated_memory
 from nlp_agents.providers import ProviderError
-from nlp_agents.scenario import Scenario, ScenarioError, discover_scenarios
+from nlp_agents.scenario import (
+    EVALUATION_SUITE_FILENAME,
+    Scenario,
+    ScenarioError,
+    discover_scenarios,
+)
 from nlp_agents.team import (
     DEFAULT_MAX_STEPS,
     MAX_RETRY_OUTPUT_TOKENS,
@@ -692,7 +697,7 @@ class ChatApplication:
         return fallback
 
     def _custom_scenario_text(
-        self, scenario: Scenario, task: str, task_title: str
+        self, scenario: Scenario, task_title: str
     ) -> dict[str, str]:
         roles = scenario.roles
         table = "\n".join(f"| `{role.agent_id}` | {role.role} |" for role in roles)
@@ -707,24 +712,21 @@ class ChatApplication:
         # (including fences and surrounding whitespace) is injected into the
         # persisted state before ``start_task`` below.
         initial_scaffold = "（初始占位任务：用户任务原文在创建会话后写入会话状态。）"
-        placeholder = (
-            "（占位任务 2：本工作台只在任务 1 内进行用户发起的多轮修订；"
-            "不会自动开始任务 2，也不会生成课程评测结论。）"
-        )
-        return {
+        files = {
             "01_role_initialization.md": (
                 f"# {scenario.title}\n\n"
                 "The group consists of **4 agents**, with the human participating as the "
                 "requester.\n\n"
                 f"| Agent ID | Role |\n|---|---|\n{table}\n\n{sections}\n"
             ),
-            "02_task_1.md": (
-                f"# Scenario {number}, Task 1: {safe_title}\n\n```text\n{initial_scaffold}\n```\n"
-            ),
-            "03_task_2.md": (
-                f"# Scenario {number}, Task 2: 占位任务\n\n```text\n{placeholder}\n```\n"
-            ),
         }
+        for index, task in enumerate(scenario.tasks, 1):
+            title = safe_title if index == 1 else "占位任务"
+            prompt = initial_scaffold if index == 1 else f"等待用户开始任务 {index}。"
+            files[f"{index + 1:02d}_task_{index}.md"] = (
+                f"# Scenario {number}, Task {task.task_id}: {title}\n\n```text\n{prompt}\n```\n"
+            )
+        return files
 
     def _memory_source_record(self, value: object, profile: str) -> _SessionRecord | None:
         if value is None:
@@ -819,8 +821,16 @@ class ChatApplication:
                 scenario_root = session_dir / "scenario"
                 scenario_dir = scenario_root / scenario.scenario_id
                 scenario_dir.mkdir(parents=True, mode=0o700)
-                for filename, text in self._custom_scenario_text(scenario, raw_task, title).items():
+                scaffold = self._custom_scenario_text(scenario, title)
+                for filename, text in scaffold.items():
                     _atomic_write(scenario_dir / filename, text.encode("utf-8"))
+                # The generated files have safe local names and preserve the declared order.
+                tasks = [name for name in scaffold if name != "01_role_initialization.md"]
+                manifest = {"name": "Workbench", "scenarios": {scenario.scenario_id: tasks}}
+                _atomic_write(
+                    scenario_root / EVALUATION_SUITE_FILENAME,
+                    json.dumps(manifest).encode("utf-8"),
+                )
                 runtime = TeamRuntime.create(
                     session_dir / "session.json",
                     scenario_root,
@@ -846,16 +856,14 @@ class ChatApplication:
                 task_title = self._task_title(scenario, "1", raw_task, title)
                 runtime.state["scenario"]["tasks"][0].update(text=raw_task, title=task_title)
                 runtime.state["tasks"]["1"]["title"] = task_title
-                # Preserve source identity for a pending second slot when the
-                # first prompt matches the profile exactly. No agent receives
-                # the second prompt until the human starts that task.
+                # Preserve the complete inventory for strict evaluation of partial runs.
+                # Only start_task places each newly started prompt in role histories.
                 if raw_task == scenario.tasks[0].text:
-                    second = next((t for t in scenario.tasks if t.task_id == "2"), None)
-                    if second is not None:
-                        runtime.state["scenario"]["tasks"][1].update(
-                            text=second.text, title=second.title
+                    for index, spec in enumerate(scenario.tasks[1:], 1):
+                        runtime.state["scenario"]["tasks"][index].update(
+                            text=spec.text, title=spec.title
                         )
-                        runtime.state["tasks"]["2"]["title"] = second.title
+                        runtime.state["tasks"][spec.task_id]["title"] = spec.title
                 if self.provider_factory is None and self._provider_configured(provider):
                     model = self._provider_model(provider)
                     if self.redact_text(model) != model:
