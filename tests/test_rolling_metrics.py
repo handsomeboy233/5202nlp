@@ -527,3 +527,42 @@ def test_evaluator_refuses_inconsistent_completion_evidence(scenario_root, deliv
         _report(scenario_root, delivered)
     assert caught.value.code == "invalid_state"
     assert path.read_bytes() == before
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "seconds"),
+    [
+        ("2026-12-12T10:00:00+08:00", "2026-12-12T01:59:59Z", None),
+        ("2026-12-12T10:00:00+08:00", "2026-12-12T02:00:00Z", 0.0),
+        ("0001-01-01T00:00:00+08:00", "2026-12-12T02:00:00Z", None),
+        ("2026-12-12T02:00:00Z", "9999-12-31T23:59:59-08:00", None),
+    ],
+)
+def test_delivery_times_require_ordered_representable_timestamps(
+    scenario_root, delivered, start, end, seconds
+):
+    task = delivered.state["tasks"]["1"]
+    task.update(started_at=start, finished_at=end)
+    for event in delivered.state["event_log"]:
+        if event["type"] in ("task_started", "finish_task"):
+            event["timestamp"] = start if event["type"] == "task_started" else end
+    delivered._save()
+    report = _report(scenario_root, delivered)
+    assert report["tasks"][0]["wall_seconds"] == seconds
+    assert report["execution_summary"]["timed_deliveries"] == int(seconds is not None)
+    assert report["execution_summary"]["delivery_seconds_sum"] == seconds
+
+
+def test_report_displays_the_event_times_actually_used_for_fallback(scenario_root, delivered):
+    delivered.state["tasks"]["1"].update(started_at="bad time", finished_at="invalid")
+    for event in delivered.state["event_log"]:
+        if event["type"] == "task_started":
+            event["timestamp"] = "2026-12-12T10:00:00+08:00"
+        if event["type"] == "finish_task":
+            event["timestamp"] = "2026-12-12T02:00:01+00:00"
+    delivered._save()
+    report = _report(scenario_root, delivered)
+    task = report["tasks"][0]
+    assert task["wall_seconds"] == 1
+    assert task["started_at"] == "2026-12-12T10:00:00+08:00"
+    assert task["terminal_at"] == "2026-12-12T02:00:01+00:00"

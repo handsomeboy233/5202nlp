@@ -80,17 +80,17 @@ def _parse_time(value: object) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(value)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
         return None
-    if parsed.tzinfo is None:
-        return parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
 
 
 def _seconds(start: datetime | None, end: datetime | None) -> float | None:
-    if start is None or end is None:
+    if start is None or end is None or end < start:
         return None
-    return round(max(0.0, (end - start).total_seconds()), 6)
+    return round((end - start).total_seconds(), 6)
 
 
 def _current_commit() -> tuple[str | None, str]:
@@ -485,11 +485,15 @@ def _task_metric(
     if status == "NOT_RUN":
         return base
 
-    start = _parse_time(task.get("started_at"))
+    started_at = task.get("started_at")
+    start = _parse_time(started_at)
     if start is None:
-        started = _event_for_task(state, task_id, {"task_started"})
-        start = _parse_time(started.get("timestamp")) if started else None
-    terminal = _parse_time(task.get("finished_at"))
+        started_at = (_event_for_task(state, task_id, {"task_started"}) or {}).get("timestamp")
+        start = _parse_time(started_at)
+    finished_at = task.get("finished_at")
+    terminal = _parse_time(finished_at)
+    if terminal is None:
+        finished_at = None
     if terminal is None and status in {
         "FAILED",
         "TIMEOUT",
@@ -516,16 +520,11 @@ def _task_metric(
         "verdict": verdict,
         "session_id": session["session_id"],
         "session_path": session["path"],
-        "started_at": task.get("started_at")
-        or (_event_for_task(state, task_id, {"task_started"}) or {}).get("timestamp"),
+        "started_at": started_at if start is not None else None,
         "terminal_at": (
-            task.get("finished_at")
-            if task.get("finished_at")
-            else (
-                terminal.isoformat()
-                if terminal is not None and status in TERMINAL_STATUSES
-                else None
-            )
+            finished_at or terminal.isoformat()
+            if terminal is not None and status in TERMINAL_STATUSES
+            else None
         ),
         "wall_seconds": wall,
         "ongoing": ongoing,
