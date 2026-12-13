@@ -226,7 +226,9 @@ def test_memory_coverage_includes_misses_and_private_parallel_hits(source):
     assert stats["prepared"] == 4
     assert stats["with_lessons"] == stats["lesson_occurrences"] == 1
     assert stats["unobserved_requests"] == 0
-    assert stats["by_scenario"][run.state["scenario"]["scenario_id"]]["checker"]["with_lessons"] == 1
+    assert (
+        stats["by_scenario"][run.state["scenario"]["scenario_id"]]["checker"]["with_lessons"] == 1
+    )
     events = [e for e in run.state["event_log"] if e["type"] == "memory_context_prepared"]
     assert len(events) == 4 and all(e["private"] for e in events)
     public = json.dumps(report) + evaluation.render_markdown(report) + json.dumps(events)
@@ -239,9 +241,7 @@ def test_missing_or_partial_memory_evidence_is_not_counted_as_a_miss(scenario_ro
     assert report["memory_usage"]["prepared"] == 1
     assert report["memory_usage"]["with_lessons"] == 0
     state = delivered.state
-    state["event_log"] = [
-        e for e in state["event_log"] if e["type"] != "memory_context_prepared"
-    ]
+    state["event_log"] = [e for e in state["event_log"] if e["type"] != "memory_context_prepared"]
     delivered._save()
     report = _report(scenario_root, delivered)
     assert report["memory_usage"]["prepared"] == 0
@@ -313,3 +313,56 @@ def test_evaluation_omits_raw_failure_diagnostics_and_extra_metadata(source):
     assert first["failure"]["phase"] == "provider"
     assert "PRIVATE_" not in json.dumps(report) + evaluation.render_markdown(report)
     assert "PRIVATE_RESPONSE" in run.session_path.read_text()
+
+
+def test_legacy_tool_audit_matches_once_without_exporting_results(source):
+    from test_audit_regression import batch, call, make
+
+    run = make(source, scripts={"lead": [batch(call("read_text", path="missing.txt"))]})
+    run.start_task("1")
+    run.step()
+    summary = _report(source, run)["tool_observations"]
+    assert summary["matched"] == summary["recorded_errors"] == 1
+    assert summary["false_ok"] == 0
+
+    # Simulate an older run, including a double-wrapped tool result.
+    event = next(e for e in run.state["event_log"] if e["type"] == "tool_observation")
+    event["status"] = "ok"
+    messages = run.state["agents"]["lead"]["messages"]
+    original = messages[-1]
+    for index, result in enumerate(
+        (
+            {"exit_code": 2, "stderr": "PRIVATE_TOOL"},
+            {"timed_out": True, "exit_code": 137},
+            {"ok": True},
+            None,
+            "bad json",
+        )
+    ):
+        key = f"fixture-{index}"
+        run._event(
+            "tool_observation",
+            sender="lead",
+            recipients=["lead"],
+            status="ok",
+            private=True,
+            tool_call_id=key,
+        )
+        if result is not None:
+            value = result if isinstance(result, str) else json.dumps(result)
+            if index == 1:
+                value = json.dumps({"role": "tool", "tool_call_id": key, "content": value})
+            messages.append(dict(original, tool_call_id=key, content=value))
+    run._save()
+    report = _report(source, run)
+    totals = report["tool_observations"]
+    assert totals["events"] == 6
+    assert totals["matched"] == 4 and totals["unverified"] == 2
+    assert totals["false_ok"] == 3
+    assert totals["timeouts_as_ok"] == totals["nonzero_as_ok"] == totals["other_as_ok"] == 1
+    assert "PRIVATE_TOOL" not in json.dumps(report) + evaluation.render_markdown(report)
+    assert "unverified=2" in evaluation.render_markdown(report)
+    messages.append(original.copy())
+    run._save()
+    later = _report(source, run)["tool_observations"]
+    assert later["matched"] == 3 and later["false_ok"] == 2

@@ -17,6 +17,7 @@ import json
 import re
 import subprocess
 import sys
+from collections import Counter, defaultdict
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -26,6 +27,8 @@ from nlp_agents.subtasks import summarize_subtask_returns, summarize_subtask_rev
 from nlp_agents.team import (
     TeamError,
     _atomic_write_text,
+    _observation_status,
+    _unwrap_legacy_tool_envelope,
     _validate_state,
     resolve_session_path,
 )
@@ -512,6 +515,60 @@ def _task_metric(
     return metric
 
 
+def _tool_observations(sessions: dict[str, dict]) -> dict:
+    """Cross-check only unambiguous retained replies. History windows may truncate older ones."""
+    totals = dict.fromkeys(
+        (
+            "events",
+            "recorded_errors",
+            "matched",
+            "false_ok",
+            "timeouts_as_ok",
+            "nonzero_as_ok",
+            "other_as_ok",
+        ),
+        0,
+    )
+    for session in sessions.values():
+        state = session["state"]
+        observations = [e for e in state["event_log"] if e["type"] == "tool_observation"]
+        totals["events"] += len(observations)
+        totals["recorded_errors"] += sum(e["status"] == "error" for e in observations)
+        replies = defaultdict(list)
+        for role, agent in state["agents"].items():
+            for msg in agent["messages"]:
+                if msg["role"] == "tool" and msg.get("tool_call_id"):
+                    replies[role, msg["tool_call_id"]].append(msg)
+        keyed = [
+            ((e["sender"], e["tool_call_id"]), e)
+            for e in observations
+            if isinstance(e.get("tool_call_id"), str) and isinstance(e["sender"], str)
+        ]
+        frequencies = Counter(key for key, _ in keyed)
+        for key, event in keyed:
+            if frequencies[key] != 1 or len(replies.get(key, ())) != 1:
+                continue
+            message = replies[key][0]
+            content = _unwrap_legacy_tool_envelope(message)
+            try:
+                result = json.loads(message.get("content") if content is None else content)
+            except (TypeError, ValueError, RecursionError):
+                continue
+            if not isinstance(result, dict) or result.get("role") == "tool":
+                continue
+            totals["matched"] += 1
+            if event["status"] == "ok" and _observation_status(result) == "error":
+                totals["false_ok"] += 1
+                if result.get("timed_out") is True:
+                    totals["timeouts_as_ok"] += 1
+                elif result.get("exit_code") not in (None, 0):
+                    totals["nonzero_as_ok"] += 1
+                else:
+                    totals["other_as_ok"] += 1
+    totals["unverified"] = totals["events"] - totals["matched"]
+    return totals
+
+
 def _memory_usage(sessions: dict[str, dict]) -> dict:
     """Measure prepared contexts. A reservation can predate instrumentation or fail early."""
     totals = {"prepared": 0, "with_lessons": 0, "lesson_occurrences": 0}
@@ -753,6 +810,7 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         "usage": aggregate_usage,
         "aggregate": aggregate,
         "memory_usage": _memory_usage(sessions),
+        "tool_observations": _tool_observations(sessions),
         "subtask_delivery": _subtask_delivery(sessions),
         "subtask_returns": summarize_subtask_returns(
             session["state"] for session in sessions.values()
@@ -891,6 +949,16 @@ def render_markdown(report: dict) -> str:
             )
         ]
     )
+    tools = report.get("tool_observations")
+    if tools:
+        lines.append(
+            f"- Tool observations checked against retained replies: {tools['matched']} / "
+            f"{tools['events']}, unverified={tools['unverified']}, "
+            f"recorded errors={tools['recorded_errors']}. "
+            f"At least {tools['false_ok']} failures were recorded as OK "
+            f"({tools['timeouts_as_ok']} timeouts, {tools['nonzero_as_ok']} other nonzero exits, "
+            f"{tools['other_as_ok']} other errors). Missing or ambiguous replies are excluded."
+        )
     memory = report.get("memory_usage")
     if memory:
         prepared = memory["prepared"]
