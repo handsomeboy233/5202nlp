@@ -353,7 +353,10 @@ def _post_chat(
         budget.record_usage(None)
         raise ProviderError(f"{provider_name} returned a non-object JSON response")
     budget.record_usage(payload.get("usage"))
-    if expected_model is not None and payload.get("model") != expected_model:
+    actual_model = payload.get("model")
+    if isinstance(actual_model, str) and _excluded_course_model(actual_model):
+        raise ProviderError("The gateway reported a model outside the course selection")
+    if expected_model is not None and actual_model != expected_model:
         raise ProviderError("The gateway did not confirm the requested model")
     return _portable_reply(payload, provider_name)
 
@@ -411,6 +414,12 @@ def _validate_school_base_url(value: str) -> str:
     return f"{base}/chat/completions"
 
 
+def _excluded_course_model(label: str) -> bool:
+    return bool(
+        re.search(r"(?:^|/)(?:openai|anthropic|gpt|claude)(?:$|[./_-])", label.strip().casefold())
+    )
+
+
 def _validate_school_selection(endpoint: str, model: str, key: str) -> None:
     """Check the course selection locally without printing credentials or spending a call."""
     if not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
@@ -423,15 +432,14 @@ def _validate_school_selection(endpoint: str, model: str, key: str) -> None:
         raise ValueError("Invalid school model identifier")
     host = (urlsplit(endpoint).hostname or "").rstrip(".")
     label = model.casefold()
-    if host in {"api.openai.com", "api.anthropic.com"} or re.search(
-        r"(?:^|/)(?:openai|anthropic|gpt|claude)(?:$|[./_-])", label
-    ):
+    if host in {"api.openai.com", "api.anthropic.com"} or _excluded_course_model(label):
         raise ValueError("Select a course model from DeepSeek or HKGAI")
     # The shared campus gateway also serves unrelated model families. Leave
     # other institutions' private deployment aliases to their own configuration.
     if host == "hkust.azure-api.net" and not re.fullmatch(
         r"(?:deepseek/)?deepseek(?:[._-][a-z0-9]+)*"
-        r"|(?:hkgai/)?(?:t2_)?hkgai(?:[._-][a-z0-9]+)*", label
+        r"|(?:hkgai/)?(?:t2_)?hkgai(?:[._-][a-z0-9]+)*",
+        label,
     ):
         raise ValueError("Select a DeepSeek or HKGAI deployment on the HKUST gateway")
 
@@ -457,11 +465,10 @@ class SchoolProvider:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
         self.endpoint = _validate_school_base_url(base_url)
         _validate_school_selection(self.endpoint, self.model, self.api_key)
-        # This gateway echoes the full model identifier. Other adapters may
-        # report deployment aliases, so their strict check stays opt-in.
+        # The shared campus gateway also hosts excluded models. Require
+        # positive identification there and allow aliases on dedicated hosts.
         self.verify_response_model = verify_response_model or (
             (urlsplit(self.endpoint).hostname or "").rstrip(".") == "hkust.azure-api.net"
-            and self.model == "deepseek/deepseek-v4-flash"
         )
         auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
         if auth_mode not in SCHOOL_AUTH_MODES:

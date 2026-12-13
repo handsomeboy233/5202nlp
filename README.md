@@ -403,7 +403,7 @@ uv run nlp-agents --provider school --allow-live \
   --max-model-calls 1 --max-output-tokens 8 --task 'hello'
 ```
 
-HKUST GenAI 网关仍兼容：设置 `SCHOOL_API_BASE_URL='https://hkust.azure-api.net/hkust-genai/v1'` 和 `SCHOOL_AUTH_MODE='api-key'`，模型必须显式配置。
+使用 HKUST GenAI 网关时，设置 `SCHOOL_API_BASE_URL='https://hkust.azure-api.net/hkust-genai/v1'` 和 `SCHOOL_AUTH_MODE='api-key'`，模型必须显式配置为课程许可的 DeepSeek 或 HKGAI 部署。共享网关必须回显所选型号。详见[本地检查与历史证据](docs/verification.md)。
 
 适配器只接受 HTTPS base URL，拒绝 URL 中的凭据、查询串和 fragment，不跟随重定向；`SCHOOL_TOKEN_PARAMETER` 只允许 `max_tokens`（默认）或 `max_completion_tokens`，payload 不含 DeepSeek 的 `thinking` 字段。非法 `SCHOOL_AUTH_MODE` 会在发起请求前失败。
 

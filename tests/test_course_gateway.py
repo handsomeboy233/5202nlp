@@ -226,3 +226,42 @@ def test_web_cannot_switch_school_gateway_while_a_created_task_is_waiting(
     assert "gateway_sha256" in json.loads(before)["provider"]
     assert "gateway_sha256" not in json.dumps(created)
     assert GATEWAY.encode() not in before and b"dummy-local-value" not in before
+
+
+@pytest.mark.parametrize(
+    ("config", "actual"),
+    [
+        (settings(model="hkgai/hkgai-v3"), FLASH),
+        (settings(model="deepseek/deepseek-v4-pro"), None),
+        (settings(model="deepseek/deepseek-v4-pro"), FLASH),
+        (settings("https://campus.invalid/v1", "school-alias"), "openai/gpt-5-mini"),
+        (settings("https://campus.invalid/v1", "school-alias"), "anthropic/claude"),
+    ],
+)
+def test_misrouted_answers_are_not_delivered_or_retried(monkeypatch, config, actual):
+    import httpx
+
+    from nlp_agents.providers import ProviderError
+
+    calls = []
+
+    def fake_post(client, url, **kwargs):
+        calls.append(1)
+        answer = {"role": "assistant", "content": "private test output"}
+        return httpx.Response(
+            200,
+            json={
+                "model": actual,
+                "choices": [{"message": answer}],
+                "usage": {"prompt_tokens": 9, "completion_tokens": 3, "total_tokens": 12},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", fake_post)
+    client = SchoolProvider(settings=config)
+    with pytest.raises(ProviderError) as error:
+        client.respond([], [])
+    assert "private" not in str(error.value)
+    assert calls == [1]
+    assert client.budget.request_count == 1
+    assert client.budget.usage["total_tokens"] == 12
