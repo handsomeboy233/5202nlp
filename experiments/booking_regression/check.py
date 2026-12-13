@@ -5,12 +5,13 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
 import bookings as api
 from bookings.dashboard import build
-from bookings.server import make_server
+from bookings.server import make_server, page_html
 
 MON, TUE = "2026-11-23", "2026-11-24"
 
@@ -25,6 +26,31 @@ class DashboardTest(unittest.TestCase):
 
     def report(self, start=MON, end=TUE):
         return build(self.db, start, end, [self.room])
+
+    def test_filter_and_cancellation_order(self):
+        first, second, third = [r["name"] for r in api.list_rooms(self.db)]
+        for room in (first, second, third):
+            api.book(self.db, room, MON + " 09:00", 60, "active")
+        for i in range(27):
+            booking = api.book(self.db, first, MON + " 11:00", 30, "fixture")
+            minute = 0 if i == 26 else i
+            with patch(
+                "bookings.core._now_iso", return_value=f"2026-11-22T18:{minute:02d}:00+08:00"
+            ):
+                api.cancel(self.db, booking)
+        data = {
+            ",".join(rooms): build(self.db, MON, TUE, rooms)
+            for rooms in ([], [first], [second], [first, second])
+        }
+        print(
+            json.dumps(
+                {"html": page_html().decode(), "responses": data, "choices": [first, second, third]}
+            )
+        )
+        self.assertEqual([r["id"] for r in data[""]["cancelled"]], [*range(29, 4, -1), 30, 4])
+        self.assertEqual(len(data[first]["rooms"]), 1)
+        self.assertEqual(len(data[first]["room_catalog"]), 3)
+        self.assertEqual(data[first + "," + second]["totals"]["bookings"], 2)
 
     def test_http_range_boundaries(self):
         server = make_server(self.db, port=0)

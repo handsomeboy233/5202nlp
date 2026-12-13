@@ -51,7 +51,7 @@
 @@ -169 +177 @@
 -                "start": start_dt.strftime("%Y-%m-%d %H:%M"),
 +                "start": start_dt.isoformat(" ", timespec="minutes")[:16],
-@@ -174,12 +182,17 @@
+@@ -174,15 +182,26 @@
 -        room["bookings"] += 1
 -        room["minutes"] += mins
 -        room["active_days"].add(day_key)
@@ -64,6 +64,9 @@
 -        for hour, hour_mins in hour_overlap(row["slot_start"], row["slot_end"]):
 -            by_hour[hour]["bookings"] += 1
 -            by_hour[hour]["minutes"] += hour_mins
+-
+-    return _finalise(first, last, days, per_room, by_day, by_dow, by_hour,
+-                     cancelled_rows, totals)
 +        if starts_here:
 +            for group in (room, totals, by_day[day_key], by_dow[start_dt.weekday()]):
 +                group["bookings"] += 1
@@ -81,14 +84,41 @@
 +                by_hour[hour]["bookings"] += 1
 +                by_hour[hour]["minutes"] += hour_mins
 +            cursor = edge
-@@ -212,2 +225,2 @@
++
++    # All cancellation timestamps are ISO strings in the same HKT zone.
++    cancelled_rows.sort(key=lambda r: (r["cancelled_at"], r["id"]), reverse=True)
++    result = _finalise(first, last, days, per_room, by_day, by_dow, by_hour,
++                       cancelled_rows, totals)
++    result["room_catalog"] = [
++        {"room_id": r["id"], "room": r["name"]} for r in rooms_rows
++    ]
++    return result
+@@ -212,2 +231,2 @@
 -        "range": {"start": first.strftime("%Y-%m-%d"),
 -                  "end": last.strftime("%Y-%m-%d"), "days": days},
 +        "range": {"start": first.date().isoformat(),
 +                  "end": last.date().isoformat(), "days": days},
-@@ -251 +264 @@
+@@ -251 +270 @@
 -    idle = [r["room"] for r in rooms if r["minutes"] == 0]
 +    idle = [r["room"] for r in rooms if not r["active_days"]]
-@@ -253 +266 @@
+@@ -253 +272 @@
 -    if not payload["totals"]["bookings"] and not payload["totals"]["cancelled"]:
 +    if not any(r["active_days"] for r in rooms) and not payload["totals"]["cancelled"]:
+--- a/bookings/page.txt
++++ b/bookings/page.txt
+@@ -165,0 +166 @@
++  var requestId = 0;
+@@ -166,0 +168 @@
++    var current = ++requestId;
+@@ -172,0 +175 @@
++        if (current !== requestId) return;
+@@ -177,2 +180,2 @@
+-      .catch(function(err){ showError(err.message || "Could not load the dashboard."); })
+-      .finally(function(){ setLoading(false); });
++      .catch(function(err){ if (current === requestId) showError(err.message || "Could not load the dashboard."); })
++      .finally(function(){ if (current === requestId) setLoading(false); });
+--- a/bookings/page_js.txt
++++ b/bookings/page_js.txt
+@@ -15 +15 @@
+-    state.rooms = d.rooms.map(function(r){ return {room_id: r.room_id, room: r.room}; });
++    state.rooms = (d.room_catalog || d.rooms).map(function(r){ return {room_id: r.room_id, room: r.room}; });
