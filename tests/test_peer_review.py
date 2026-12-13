@@ -438,3 +438,18 @@ def test_draft_review_has_no_side_effect_tools_even_if_called(source, extra):
     for _ in range(3):
         run.step()
     assert run.state["tasks"]["1"]["delivered"]
+
+
+def test_assigned_reviewer_prompt_describes_only_the_decision(source):
+    run = reviewed_run(source, {"lead": [batch(request())]})
+    run.collaborative_mode = True
+    run.step()
+    item = run.state["queue"][0]
+    context = run._harness_context("checker", item)
+    assert "read-only" in context and "already supplied" in context
+    assert "approve" in context and "revise" in context and "standalone" in context
+    assert not any(
+        t in context
+        for t in ("list_files", "count_words", "delegate_task", "ask_human", "write_text")
+    )
+    assert "simulated" in context and "unsupported" in context

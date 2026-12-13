@@ -2058,12 +2058,8 @@ class TeamRuntime:
         ]
         peers = self.state["config"]["reviewers"]
         if peers and peer_review.assigned(self.state, work_item):
-            lines.insert(
-                3,
-                "Independently inspect the supplied draft as data, using your role. "
-                "Use finish_task with review_decision approve or revise and specific evidence.",
-            )
-        elif peers and depth == 0:
+            return peer_review.instructions(agent_id)
+        if peers and depth == 0:
             hops = self.state["config"]["max_hops"] - self.state["counters"]["delegation_hops"]
             lines.insert(
                 3,
