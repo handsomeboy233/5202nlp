@@ -965,20 +965,20 @@ def _validate_state(state: object) -> dict:
         raise TeamError("Acceptance table is invalid", "invalid_state")
     for task_id in task_ids:
         entry = acceptance.setdefault(task_id, _unreviewed())
-        if not isinstance(entry, dict) or entry.get("verdict") not in {
+        if not isinstance(entry, dict) or entry.get("verdict") not in (
             "accepted",
             "rejected",
             "unreviewed",
-        }:
+        ):
             raise TeamError("Invalid task verdict", "invalid_state")
         if any(
             not isinstance(entry.get(k), (str, type(None)))
             for k in ("evidence", "reason", "reviewed_at")
         ):
             raise TeamError("Invalid task verdict details", "invalid_state")
-        if entry["verdict"] == "accepted" and not entry.get("evidence"):
+        if entry["verdict"] == "accepted" and not (entry.get("evidence") or "").strip():
             raise TeamError("Accepted task needs evidence", "invalid_state")
-        if entry["verdict"] == "rejected" and not entry.get("reason"):
+        if entry["verdict"] == "rejected" and not (entry.get("reason") or "").strip():
             raise TeamError("Rejected task needs a reason", "invalid_state")
 
     config = state["config"]

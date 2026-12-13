@@ -189,6 +189,7 @@ def _load_session(path: str | Path) -> tuple[Path, dict]:
         _validate_state(state)
     except TeamError as exc:
         raise EvaluationError(str(exc), exc.code) from exc
+    _check_completion_evidence(state)
     return resolved, state
 
 
@@ -208,6 +209,27 @@ def _event_for_task(state: dict, task_id: str, types: set[str]) -> dict | None:
         if event.get("task_id") == task_id and event.get("type") in types
     ]
     return matches[-1] if matches else None
+
+
+def _check_completion_evidence(state: dict) -> None:
+    """Cross-check the recorded outcome before counting a human decision."""
+    for task_id, task in state["tasks"].items():
+        if task["delivered"] != (task["status"] == "delivered"):
+            raise EvaluationError("Inconsistent task delivery flag", "invalid_state")
+        entry = state["acceptance"][task_id]
+        verdict = entry["verdict"]
+        if verdict == "unreviewed":
+            continue
+        # Review changes are allowed. Only the last decision is authoritative.
+        last = _event_for_task(state, task_id, {"task_accepted", "task_rejected"})
+        if (
+            not task["delivered"]
+            or _parse_time(entry.get("reviewed_at")) is None
+            or not last
+            or last["sender"] != "human"
+            or last["type"] != f"task_{verdict}"
+        ):
+            raise EvaluationError("Inconsistent human review record", "invalid_state")
 
 
 def _task_status(task: dict, verdict: str) -> str:

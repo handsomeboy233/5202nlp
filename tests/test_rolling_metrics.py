@@ -473,3 +473,57 @@ def test_complete_time_sum_requires_all_declared_deliveries_with_timestamps(sour
     summary = _report(source, run)["execution_summary"]
     assert summary["all_tasks_timed"] is False
     assert summary["deliveries"] == 2 and summary["timed_deliveries"] == 1
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "still_running",
+        "flag_cleared",
+        "pending_review",
+        "blank_acceptance",
+        "blank_rejection",
+        "missing_review",
+        "wrong_reviewer",
+        "conflicting_review",
+        "invalid_date",
+        "object_verdict",
+    ],
+)
+def test_evaluator_refuses_inconsistent_completion_evidence(scenario_root, delivered, damage):
+    delivered.reject_task("1", "Needs revision")
+    if damage != "blank_rejection":
+        delivered.accept_task("1", "Rechecked by operator")
+    path = delivered.session_path
+    state = json.loads(path.read_text())
+    task = state["tasks"]["1"]
+    entry = state["acceptance"]["1"]
+    last = state["event_log"][-1]
+    if damage == "still_running":
+        task["status"] = "running"
+    elif damage == "flag_cleared":
+        task["delivered"] = False
+    elif damage == "pending_review":
+        state["acceptance"]["2"] = entry
+    elif damage == "blank_acceptance":
+        entry["evidence"] = " \n "
+    elif damage == "blank_rejection":
+        entry["reason"] = " \t "
+    elif damage == "missing_review":
+        state["event_log"] = [
+            e for e in state["event_log"] if not e["type"].endswith(("accepted", "rejected"))
+        ]
+    elif damage == "wrong_reviewer":
+        last["sender"] = "lead"
+    elif damage == "conflicting_review":
+        last["type"] = "task_rejected"
+    elif damage == "invalid_date":
+        entry["reviewed_at"] = "bad timestamp"
+    elif damage == "object_verdict":
+        entry["verdict"] = {}
+    path.write_text(json.dumps(state))
+    before = path.read_bytes()
+    with pytest.raises(evaluation.EvaluationError) as caught:
+        _report(scenario_root, delivered)
+    assert caught.value.code == "invalid_state"
+    assert path.read_bytes() == before
