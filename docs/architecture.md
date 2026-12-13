@@ -31,6 +31,8 @@ flowchart LR
 
 ## 3. 工作区、Docker 与跨角色文件
 
+在 POSIX 系统上，新建工作区、角色目录及经验目录使用 `0700`。会话、记忆、导出记录及 Git 和网页工具的状态文件在同一目录内以仅限本人读写的临时文件写入并原子替换，发布的工件快照设为 `0400`。既有目录和未重写的旧档案不会自动更改权限。同一宿主账户仍可查看文件，角色间的隔离由运行时和容器挂载范围提供。
+
 团队默认 Docker 沙箱断网。网页新建会话默认勾选 Python 审批。勾选时，批准后才能运行代码并写入本角色目录。关闭后，自动执行只有只读挂载，保存文件应使用专用工具。通过 CLI 恢复同一会话时沿用保存的策略。应用外部注入的测试沙箱需单独核对。
 
 每个角色有独立 workspace；通用文档工具只接受 `.md`/`.txt`，Python 工具按有界 chunk 读写，覆盖/追加要求 SHA-256 匹配。Docker 沙箱只绑定该角色目录到 `/workspace`，以非 root 运行（宿主为 root 时用 65534:65534），`--network none`、只读 root、受限 tmpfs `/tmp`、cap drop、no-new-privileges、内存/CPU/PID 限制和超时；超时会强制清理容器。它是执行隔离层，不是完整主机安全边界，见 [sandbox.py](../src/nlp_agents/sandbox.py) 与 [workspace.py](../src/nlp_agents/workspace.py)。

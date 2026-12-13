@@ -127,7 +127,7 @@ class Workspace:
 
         root_path = Path(root).expanduser().resolve(strict=False)
         try:
-            root_path.mkdir(parents=True, exist_ok=True)
+            root_path.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as exc:
             raise WorkspaceError(f"Cannot create workspace root: {exc}", code="root_error") from exc
         if not root_path.is_dir():
@@ -141,7 +141,7 @@ class Workspace:
             # A redirected agent directory would break per-agent separation.
             raise WorkspaceError("Agent directory must not be a symlink", code="path_escape")
         try:
-            agent_dir.mkdir(parents=True, exist_ok=True)
+            agent_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as exc:
             raise WorkspaceError(
                 f"Cannot create agent workspace: {exc}", code="agent_dir_error"

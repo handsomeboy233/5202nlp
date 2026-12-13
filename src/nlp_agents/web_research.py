@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import ipaddress
 import json
-import os
 import socket
 from collections.abc import Callable
 from datetime import UTC, datetime
@@ -22,6 +21,8 @@ from typing import Self
 from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
+
+from nlp_agents.private_io import replace_private
 
 DUCKDUCKGO_HTML_URL = "https://html.duckduckgo.com/html/"
 DOH_URL = "https://cloudflare-dns.com/dns-query"
@@ -93,22 +94,10 @@ def _public_address(value: str) -> bool:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink():
         raise WebResearchError("Web budget path must not be a symlink", "symlink_escape")
-    temporary = path.with_name(f".{path.name}.{os.getpid()}.{id(path)}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    replace_private(path, text.encode("utf-8"))
 
 
 class _SearchParser(HTMLParser):

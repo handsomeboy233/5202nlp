@@ -38,6 +38,7 @@ from nlp_agents.git_service import (
     validate_branch,
     validate_remote_url,
 )
+from nlp_agents.private_io import replace_private
 from nlp_agents.providers import CallBudget, ProviderError, ProviderOutputLimitError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
 from nlp_agents.scenario import load_scenario
@@ -347,7 +348,8 @@ def _session_lock(path: Path):
     lock_path = path.with_name(f".{path.name}.lock")
     if lock_path.is_symlink():
         raise TeamError("Invalid session lock", "symlink_escape")
-    with lock_path.open("a+b") as handle:
+    descriptor = os.open(lock_path, os.O_RDWR | os.O_CREAT | getattr(os, "O_NOFOLLOW", 0), 0o600)
+    with os.fdopen(descriptor, "r+b") as handle:
         try:
             if os.name == "nt":
                 import msvcrt
@@ -378,43 +380,17 @@ def _session_operation(method):
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink():
         raise TeamError("Session path must not be a symlink", "symlink_escape")
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    replace_private(path, text.encode("utf-8"))
 
 
 def _atomic_write_bytes(path: Path, data: bytes, *, read_only: bool = False) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink():
         raise TeamError("Artifact path must not be a symlink", "symlink_escape")
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("wb") as handle:
-            handle.write(data)
-            handle.flush()
-            os.fsync(handle.fileno())
-        if read_only:
-            os.chmod(temporary, 0o444)
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    replace_private(path, data, read_only=read_only)
 
 
 def _safe_artifact_path(value: object) -> PurePosixPath:
@@ -1582,7 +1558,7 @@ class TeamRuntime:
         root = self.session_path.parent / self.state["workspace_root"]
         if root.is_symlink():
             raise TeamError("Workspace root must not be a symlink", "symlink_escape")
-        root.mkdir(parents=True, exist_ok=True)
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
         for agent_id in self.state["agents"]:
             workspace = Workspace(root, agent_id)
             self.workspaces[agent_id] = workspace
@@ -3053,7 +3029,7 @@ class TeamRuntime:
         if self.service_root.is_symlink() or root.is_symlink():
             raise TeamError("Artifact storage must not be a symlink", "symlink_escape")
         try:
-            root.mkdir(parents=True, exist_ok=True)
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as exc:
             raise TeamError("Cannot create artifact storage", "io_error") from exc
         if not root.is_dir():

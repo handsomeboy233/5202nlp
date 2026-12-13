@@ -16,12 +16,12 @@ import os
 import re
 import subprocess
 import tempfile
-import uuid
 from collections.abc import Callable, Sequence
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
+from nlp_agents.private_io import replace_private
 from nlp_agents.workspace import Workspace
 
 DEFAULT_BRANCH = "main"
@@ -92,22 +92,10 @@ def _now() -> str:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     if path.is_symlink():
         raise GitServiceError("Git service state path must not be a symlink", "symlink_escape")
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    replace_private(path, text.encode("utf-8"))
 
 
 def validate_remote_url(value: str | None) -> str | None:
@@ -193,7 +181,7 @@ class GitWorkspaceService:
         self.storage_dir = Path(storage_dir).expanduser().resolve(strict=False)
         if self.storage_dir.is_symlink():
             raise GitServiceError("Git service storage must not be a symlink", "symlink_escape")
-        self.storage_dir.mkdir(parents=True, exist_ok=True)
+        self.storage_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.remote_url = validate_remote_url(remote_url)
         self.target_branch = validate_branch(branch)
         if token is not None:

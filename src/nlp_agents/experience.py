@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import copy
 import json
-import os
 import re
 import unicodedata
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
+
+from nlp_agents.private_io import replace_private
 
 EXPERIENCE_SCHEMA_VERSION = 1
 MEMORY_STATUSES = frozenset({"candidate", "validated", "revoked"})
@@ -78,19 +79,7 @@ def _evidence(value: object) -> list[str]:
 
 
 def _atomic_write(path: Path, text: str) -> None:
-    temporary = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        with temporary.open("w", encoding="utf-8") as handle:
-            handle.write(text)
-            handle.flush()
-            os.fsync(handle.fileno())
-        os.replace(temporary, path)
-    finally:
-        try:
-            if temporary.exists():
-                temporary.unlink()
-        except OSError:
-            pass
+    replace_private(path, text.encode("utf-8"))
 
 
 class ExperienceStore:
@@ -103,7 +92,7 @@ class ExperienceStore:
         if path.is_symlink():
             raise ExperienceError("Memory root must not be a symlink", "symlink_escape")
         try:
-            path.mkdir(parents=True, exist_ok=True)
+            path.mkdir(mode=0o700, parents=True, exist_ok=True)
         except OSError as exc:
             raise ExperienceError("Cannot create memory root", "memory_io_error") from exc
         if not path.is_dir():
