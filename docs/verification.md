@@ -1,0 +1,51 @@
+# 离线核查流程
+
+## 安装与测试
+
+在仓库根目录使用 Python 3.12 和 uv。先安装锁文件中的依赖。测试使用本地替身、临时会话和合成题目。需要完整浏览器及容器验证时，确认 Chromium 在 PATH 中，Docker 本地已有 `python:3.12-slim` 镜像。检查测试输出中的跳过项。
+
+```bash
+uv sync --locked
+uv run ruff check src tests experiments
+node --check src/nlp_agents/web_ui/app.js
+NLP_UI_TESTS=1 NLP_DOCKER_TESTS=1 uv run pytest -q -rs
+uv build --wheel
+```
+
+运行测试无需提供模型密钥。集成用例通过真实容器核验断网、超时、清理、工作区隔离及自动 Python 无写权限。浏览器用例覆盖预算校验、任务授权、会话切换和演示翻页。
+
+## 题库与会话
+
+先将环境变量 `SUITE` 指向解压后的题库目录。下列命令只读取清单，并生成一份尚未载入任何会话的基准报告。
+
+```bash
+uv run nlp-team scenarios list --scenario-dir "$SUITE"
+uv run nlp-evaluate --scenario-dir "$SUITE" --output runs/verification/inventory.md
+```
+
+检查所有题目都是 `NOT_RUN`，总数与题库相符。默认中期布局为三个场景，每个场景四角色、两题。使用其他题量时需有 [任务清单](architecture.md)。角色表、题目编号和文本围栏仍要满足解析器要求。正式测试包如有变化应先核对，保留原始文件及其校验值。
+
+复核实际运行时，令 `SESSION` 指向已保存的会话文件。每个场景只传一份会话，有多个场景时重复 `--session`。未提供的任务仍计入完整分母。
+
+```bash
+uv run nlp-team status --session "$SESSION"
+uv run nlp-evaluate --scenario-dir "$SUITE" --session "$SESSION" --output runs/verification/results.md
+```
+
+检查每题的起止时间、人工介入、成功和失败原因、验收证据、产物存在性和摘要。独立核对工具失败及无法匹配的回执。存在计时缺口时只汇总可计时的部分。报告含本地路径和人工证据，分享前检查是否适合公开。
+
+## 模型与经验对照
+
+学校网关通过 `school` 适配器配置。HKUST 的 DeepSeek V4 Flash 使用 `https://hkust.azure-api.net/hkust-genai/v1`、模型 `deepseek/deepseek-v4-flash`、`api-key` 和 `max_tokens`，并核验返回的模型名。保持密钥在本机，禁止把本地配置、完整会话和工作区打入提交包。API 未授权、模型不匹配或预算不足时，保留失败记录并检查配置。
+
+以下命令只验证合成题的严格日期评分逻辑，无法证明记忆提升了模型表现。
+
+```bash
+uv run python experiments/memory_date_probe.py --self-check
+```
+
+特定历史对照需要具有相应已验证经验的新闻会话。默认只规划三对请求。启用实时模式会发送角色提示词和合成数据，有经验条件还会发送经过验证的经验。该实验只接受指定的学校网关及模型，API 错误会提前停止，输出目录必须是新的。分析时将未完成的对照单列，并标明样本数量和预算。
+
+## 提交材料边界
+
+[预约修正版](../experiments/booking_regression/README.md)单独核验。提交前另外核对正式终测、课程准许的模型、仓库可访问性、实际贡献和最新 Git 历史截图。用工作台查看归档页面，缺少本机会话的机器仍可下载已收录的成果。使用经过筛选的文件清单打包，避免包含密钥和私人历史。

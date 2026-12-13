@@ -1,5 +1,9 @@
 # NLP Agent Platform
 
+**2026 年 12 月 13 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。正式终测结果仍待补充。
+
+[架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md)
+
 在工作台顶部点击 **中期测试结果 · 6 项**，可以查看三组中期任务的交付物和验收证据。课堂展示流程与项目交付要求集中记录在 [课程要求汇总](docs/course_requirements.md)。
 
 网页工作台支持新建团队、群聊与私聊、运行控制、澄清与审批、文件预览下载及预算查看。kail 的 SSH 转发目标端口为 `7861`。 [连接说明](docs/chat_ui.md) · [桌面预览](docs/evidence/chat-ui-desktop.png) · [手机预览](docs/evidence/chat-ui-mobile.png)
@@ -18,7 +22,7 @@ python3 dashboard.py --serve
 
 浏览器打开 `http://127.0.0.1:8000/`。新数据库为空，先使用预约 CLI 添加房间和预约。
 
-ARIN5202 / MAIE5221 课程项目。当前为第八阶段（迭代 8，2026-11-16）：在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；Python 源码另由三个仅限 `.py` 的分块源码工具管理，它们只读写当前 Agent 私有 workspace，不执行代码。只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
+ARIN5202 / MAIE5221 课程项目。2026 年 11 月 16 日的迭代记录如下。在第七阶段网页研究与受控 Git 之上，加入**任务级安全 HTML slides 导出**和**六任务 mid-test Markdown 报告**。通用文件工具仍严格只允许 `.md`/`.txt`；Python 源码另由三个仅限 `.py` 的分块源码工具管理，它们只读写当前 Agent 私有 workspace，不执行代码。只有显式启用且当前正在执行的任务才能使用 `render_html_slides`。报告只根据外部场景和已保存 session/人工 verdict 生成，不从 `finish_task` 推断成功，也不冒充官方质量基准。
 
 现有 `nlp-agents` 命令、三个离线 demo、最小双 Agent demo、mid-test 四角色运行时和旧 v1 session 保持兼容；旧 session 的 HTML 任务列表默认为空。scripted provider 只验证调度/持久化/恢复管线，不代表模型自主能力或课程官方成绩。
 
@@ -216,11 +220,11 @@ uv run nlp-team render-slides \
 
 输入 source、slide 数、输出字节都有上限；source/output 的绝对路径、`..`、隐藏路径、符号链接逃逸和错误后缀都会被拒绝。写完后工具会重新读取实际文件并校验大小与 SHA-256，只有文件存在且 hash 匹配才报告成功。导出 descriptor 持久化在 session 中；`export` 的 artifact manifest 会列出授权 HTML 输出并标记 `exists`/`hash_matches`，但通用 `list_files` 仍只返回 `.md`/`.txt`。没有实际非空内容时不会生成“完成”的 HTML。当前没有 PDF/PPT 导出，也没有自动化浏览器视觉 QA；测试只检查离线 HTML 结构、转义和 hash。
 
-### 六任务 mid-test 报告
+### 评测报告与任务清单
 
-`nlp-evaluate` 只读取**外部** `--scenario-dir` 和已保存的 `--session` 文件，写 Markdown（`--output` 可选，缺省 stdout），不构造 provider、不访问网络、不读取凭据，也不会花 API 额度。它用场景 loader 定义 3 个 stable scenario / 6 个 task，按 stable scenario id 匹配 session；未知/重复 scenario session 或与外部 source prompt/task 不一致的 session 会被拒绝，而不是混合比较。
+`nlp-evaluate` 离线读取外部场景和指定会话。默认中期清单有三个场景、六道题。其他题量可用 [evaluation_suite.json](docs/architecture.md) 明确声明。评测按完整的角色、任务标题和题面快照匹配，拒绝重复会话或来源不符的记录。请把报告保存到题库、角色工作区和私有会话数据之外。
 
-状态语义：没有 session 或任务从未开始是 `NOT_RUN`；`finish_task` 后未人工 review 是 `UNREVIEWED`；只有显式 `accept-task` 才是 `ACCEPTED`，显式 `reject-task` 是 `REJECTED`；错误、超时和预算耗尽分别报告。主完成率固定为 accepted / 6，另给 accepted / evaluated 的次级比率并写明精确分母。缺失任务不会被删除，也不会从 `finish_task` 推断成功。
+`NOT_RUN` 表示未开始，`UNREVIEWED` 表示已交付且待验收。主完成率的分子只包含人工 `ACCEPTED`，分母包括所有声明的题目。报告另列已启动任务的完成率、拒绝、失败、超时和预算耗尽。下方示例中的路径需要指向实际的题目和运行目录。
 
 ```bash
 uv run nlp-evaluate \
@@ -231,7 +235,7 @@ uv run nlp-evaluate \
   --output runs/midtest/report.md
 ```
 
-报告记录 scenario/task source fingerprints、session path/id、provider offline/live、可用的 model label（不读环境）、init 时记录的 historical code commit 与当前 report code commit 的区别、每任务 started/terminal 时间、实际 request/reply 可归因的 human wait、ongoing wait、event/dialogue 计数、artifact path/hash/existence、人工 acceptance evidence 和 failure。没有足够 timestamp 时标为 unavailable；per-task active time 没有可靠来源，因此不把 session active total 摊分。同一 session 的两个 task 只计一次 session 级 usage/wait。默认不输出 private transcript 内容；完整对话仍只能通过显式 `nlp-team export` 管理操作获得。subtask acceptance rate 标为 unavailable，因为当前只有 delegation events，尚无 subtask acceptance 定义。报告始终声明不是官方质量基准。
+报告将子任务的显式完成、普通文本回传、上级验收与人工验收分开统计，保留旧版显式完成比例用于复算。每题列出原始指纹和计时，可核验的交付用时另行相加。会话级请求和等待时间按会话汇总。经验命中、保留的工具回执及缺失数量均有独立说明。导出报告仍含本地路径和验收证据，分享前请逐项核对。完整的角色对话只在显式管理导出中出现。
 
 ## Docker Python 沙箱
 
@@ -412,8 +416,7 @@ HKUST GenAI 网关仍兼容：设置 `SCHOOL_API_BASE_URL='https://hkust.azure-a
 默认测试：
 
 ```bash
-uv run ruff format .
-uv run ruff check .
+uv run ruff check src tests experiments
 uv run pytest -q
 ```
 
@@ -422,6 +425,7 @@ uv run pytest -q
 ```bash
 docker pull python:3.12-slim   # 仅首次需要
 NLP_DOCKER_TESTS=1 uv run pytest -q -m docker
+NLP_DOCKER_TESTS=1 NLP_UI_TESTS=1 uv run pytest -q -rs
 ```
 
 真实 Docker 用例覆盖：执行 tiny Python、无网络、只读根文件系统、两个 Agent 工作区隔离、代码超时后容器清理。若镜像缺失，这些用例会明确 skip 并提示 `docker pull python:3.12-slim`。本轮环境已缓存 `python:3.12-slim`；第八阶段默认测试与 opt-in Docker 测试结果见进度记录。

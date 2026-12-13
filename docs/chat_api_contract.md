@@ -1,23 +1,41 @@
-IMPLEMENTATION NOTE (backend): user task may contain Markdown triple-backtick code fences. Existing scenario loader only accepts one triple fence. Initialize from a harmless generated scaffold, then set the app-owned session scenario Task1 text to the exact original user string before start_task; keep original task in private meta/state. Do not sanitize/truncate or alter user text to fit loader; do not change course parser. Include a fenced-code freeform input regression. Browser contract stays unchanged.
+# 本地团队工作台接口
 
-LOCAL TEAM CHAT API CONTRACT v1, frozen coordinator plan. Base /api, JSON errors {error:{code,message}}, no secrets in browser. App name 团队工作台 / NLP Studio. Chinese labels, no assistant brands. Keep core TeamRuntime unchanged; operate ONLY app-owned sessions under --sessions-root default runs/web-chat. Never open or edit old course/evaluation sessions.
-GET /api/config -> {allow_live:bool,providers:[{id:'deepseek'|'school',label,model,configured:bool}],profiles:[{id:original_scenario_id,label,description,roles:[{agent_id,role}]}],max_batch_steps:3}
-GET /api/sessions -> {sessions:[{id:opaque_uuid,title,profile,provider,created_at,updated_at,status,requests_used,max_requests,busy}]}
-POST /api/sessions {profile,provider,title?,task,max_requests:default64 4..512,enable_web?:bool=false,enable_html_slides?:bool=false} -> snapshot. Creates custom scenario preserving external canonical4roleprompts but Task1 user's freeform task and Task2 placeholder, own private scenario files. Starts task1 ONLY, no provider construction/call. UI can then explicit-run via start button. Reject unknownprofile/provider/missingcredentialforlive? Offline serverallow_liveFalse must still permit creation (no creds), clearly mark no models enabled.
-GET /api/sessions/:id?channel=group|agent_id -> snapshot {id,title,profile,provider,model,summary:TeamRuntime.summary(),busy,job:{status:'idle'|'running'|'done'|'error'|'paused',steps_completed,max_steps,pause_requested,error?},roles:[{agent_id,role,status,turns}],channel,messages:[{id,sender,recipients,type,content,timestamp,private}],activity:[{id,agent_id,type,status,timestamp}],pending:null|{request_id,agent_id,kind:'question'|'approval',question,preview:object|null},files:[{agent_id,path,size_bytes}]}. Group messages must contain NO private assistant text, private agent-human messages, delegation/result content or private history. Role channel may show only events where actor or recipient is that agent; owner can select own admin view but not otherroles'private messages under wrongchannel. Safe publicactivity metadata can show actor/type/status only, no privatecontent. All raw modeloutputs rendered as text, NOT innerHTML.
-POST /api/sessions/:id/message {recipient:'group'|agent_id,text} -> snapshot; if no runningjob/HITL/budgetexhausted, runtime.send_human_message and ensure queued meaningful reply when idle, addressed agent orleader forgroup. Existing activeitem/queue onlyappendinstruction (no duplicate rootqueue). For delivered root, preserve previous state in ignored turn archive, reopen the current task as an explicit user-requested revision (delivered false/verdictunreviewed), keep all perrolehistory/workspace/memory and cumulative budgets/errors/events; append revision event. Ordinary messages revise the current task. After Task 1 is delivered, the operator can explicitly start the second task in the same team. Schema stays2tasks; never automaticallyaccept. UI should send message then POSTrun for up to3steps only by user's Send click; no autorun onpoll/reload.
-POST /api/sessions/:id/next-task {text, expected_task_id:"1", enable_html_slides?:bool=false} -> group snapshot. After Task 1 has delivered and the team is idle with sufficient budget, this starts Task 2 using the supplied text. A stale or repeated request cannot start a second copy. The original task keeps its delivery and review. The group UI then starts the normal auto run. Session snapshots include current_task_id and can_start_next_task.
-POST /api/sessions/:id/run {steps:1..3} -> {job:{...}}. Explicit server --allow-live AND allowedproviderconfigured needed. Async worker loops atmostrequestedsteps with real runtime.step; sameproviderbudgetwithinbatch; between requests snapshots remain readable, no blocking UI. Stop onHITL/delivered/idle/failure/budgetexhausted. Per-session mutex /busy409 prevents overlappingworkers and writes/replies. GET polling never calls model. No automatic retry/providerfallback. App restart never auto-runs jobs. Optional POST /stop {} pauses aftercurrentcall, returnsjob.
-POST /api/sessions/:id/reply {request_id,text,decision?:'approve'|'reject'} -> snapshot, same live execution gate for approvals that mayexecute; uses existing runtime.reply exactlyonce, no blanketapproval. Frontend onlyshow controls matching pendingkind, make code/targetpreview readable. Reply by itself resumes queued batch only; modelcontinuation requires user's explicit Continue button (not automatic onpoll).
-GET /api/sessions/:id/file?agent_id=...&path=... returns {agent_id,path,content,truncated} for .md/.txt/.py/.html files inside that role's workspace. Previews and ordinary downloads are capped at 64 KiB. With &download=1, an HTML slide export registered for the role, path and an authorized task downloads as a text/plain attachment up to the renderer's 512 KiB limit after size and SHA-256 verification. Changed exports and exports requiring redaction return HTTP 409. Hidden paths, traversal and symlinks are rejected.
-STATIC / /app.js /styles.css from nlp_agents/web_ui; noCDNs/dependencies. Backend native ThreadingHTTPServer + asyncthread jobs; browser polling~1s whilebusy, sloweridle. Loopbackonly. Mutations JSONmax64KiB, localHost+sameOrigin/FetchSite checks, noCORS, rejectexternalOrigin/Host, no leakedstacktrace/env/config/secret, no cookieauth complexity. Serverstartup privateJSONconfig optional--private-config allowlist DEEPSEEK_API_KEY,DEEPSEEK_MODEL,SCHOOL_API_KEY,SCHOOL_API_BASE_URL,SCHOOL_MODEL,SCHOOL_AUTH_MODE only; don't printvalues or passkeysinargv. CLI uv run nlp-chat --scenario-dir PATH --sessions-root runs/web-chat --host127.0.0.1 --port7860 [--allow-live --private-config .env.chat.local.json]. package localstaticfiles inwheel viaexistingpackage path. No FastAPI/Gradio dependencies.
-UI: polishedfunctional three-columnworkspace, leftsessionrail/newchat, centralchat+rolechanneltabs+stickycomposer, rightagentcards+budget/files. Responsive rightinspector drawerat<=1100 andmobilenav. Firstuseremptystate honest (no fakeactivity/conversations), newteam modalprofilecards+textarea+budget+provider, source budgetalwaysvisible; --allow-liveFalse label未启用模型 andrunbuttondisabled. Newsession primary开始任务 (willcreateandrun3 iflive+configured) displayscostnotice. Send Enter(notIMEcomposing), ShiftEnternewline; privatechannel clearlylabel/lock; darknavrail, warmoffwhitecanvas, slatecards, singleblueaccent, localfontstackCJK, lineiconsSVG, wellspacedtypography, no shinyhero/gradientcards. Asyncerrorbanner, busyspinner, restoreselectedsession localStorage, pollskipunlessvisible?, messagesstable no auto-scroll ifreadingup, no duplicatedsend, errorsdon'tcleartext, fieldlabels/ARIA/focus/Escape dialogs. Results files read-onlytext modal/download; outputHTML downloaded never injected. Visible审阅与回复 pending question, explicitapprove/rejectpreview; stopbutton optional. Not all assistant privateanalysis shouldappear ingroup timeline: group showspublicmessages +neutral collaboration activity tellinguser to switchprivatechannel. Drawreply/avatar basedactualactor, schema onlyfromrealAPI.
+服务绑定回环地址。默认端口 7860，页面与 API 同源。请求和返回值使用 JSON，错误字段为 `error.code` 和 `error.message`。配置查询只返回可用性和模型名称。密钥保留在宿主环境。
 
-## Web research and HTML slides fields (UI contract extension)
+## 读取
 
-Both fields in this section are JSON booleans and default to `false` when omitted.
+| 接口 | 用途 |
+|---|---|
+| `GET /api/config` | 列出模型提供方、模板、运行权限和预算范围。 |
+| `GET /api/sessions` | 列出会话、运行状态和累计请求数。 |
+| `GET /api/sessions/{id}?channel=group` | 获取群聊、任务状态、预算、后台批次、活动和文件概览。将 `group` 换成角色 ID 查看相应频道。 |
+| `GET /api/sessions/{id}/file?agent_id=…&path=…` | 读取角色工作区中的指定文件，按文本预览。已登记的 HTML 导出还要校验其摘要。 |
+| `GET /midtest` | 展示固定中期归档。缺少对应会话时，页面会标明该记录只在原机可用。下载原件保留原文。 |
 
-- `POST /api/sessions` body accepts `enable_web` (bool, default `false`). It is session-wide: host-side `WebResearch` may access public HTTP(S) addresses only; code sandboxes remain offline with no network. Bounds are 35 web calls per session with a 6-second timeout per call. Public/private address checks and the existing request budget remain in force.
-- `POST /api/sessions` body accepts `enable_html_slides` (bool, default `false`). It is task-scoped to Task 1 only: Task 1 may use the bounded standalone HTML slide exporter (existing source, slide-count and output-size limits; escaped text only, no raw HTML/JS or remote assets). The normal Markdown output remains the default for every task.
-- `POST /api/sessions/:id/next-task` body accepts `enable_html_slides` (bool, default `false`). It is task-scoped to the new Task 2 only and never changes Task 1 or its delivery/review. Ordinary `POST /api/sessions/:id/message` requests must not send either field and always keep the normal Markdown revision behavior.
-- Scope is not transferable: a control that is hidden, disabled or otherwise inapplicable, a private-channel composer, a revision/normal message, or a stale/repeated next-task request cannot grant web research or HTML slides. The UI sends `true` only for the matching visible, enabled and applicable control, and resets Task 2's slide option after a successful next-task start and when switching sessions.
+快照中的 `current_task_id` 表示当前题，`can_start_next_task` 表示能否启动清单的下一项。公开频道提供活动类型、角色、时间和状态，私聊、委派内容、回传正文和待审批详情只在相关角色频道显示。浏览器操作者拥有本地管理权限，角色视图无法替代多用户身份鉴别。
+
+## 创建与运行
+
+`POST /api/sessions` 必填 `profile`、`provider` 和非空 `task`，可选 `title`。任务原文进入状态快照，支持 Markdown 围栏。评测要求与外部题面逐字相同。启动第一题时，后续题目正文不会加入角色消息。
+
+| 参数 | 行为 |
+|---|---|
+| `max_requests` | 4 到 512 之间的整数，默认 64，同一会话内所有角色与题目共享。 |
+| `require_execution_approval` | 浏览器默认勾选并发送 true。兼容旧客户端，HTTP 请求省略此项时为 false。默认 Docker 沙箱在自动执行时只读，批准后才允许 Python 写入角色目录。两种模式均断网。 |
+| `enable_web` | 默认关闭。开启后由宿主检索公开网页，最多 35 次请求，每次超时 6 秒。 |
+| `enable_git` | 默认关闭。需要宿主配置，推送仍需审查冻结的目标、分支和提交。 |
+| `enable_html_slides` | 默认关闭，在创建时只作用于第一题。 |
+| `memory_source_session_id` | 可选。同模板且角色完全匹配时复制已验证经验。来源忙碌或已变化时返回 409。 |
+
+以下路径相对于 `/api/sessions/{id}`，均使用 POST。忙碌或状态已变化时刷新快照再做决定。不要自动重复审批。
+
+| 路径 | 请求与效果 |
+|---|---|
+| `/message` | `recipient` 为 group 或角色 ID，`text` 为消息。向已交付任务追加修订会归档上一版、重开当前题且重置该题验收。 |
+| `/next-task` | 必填 `text` 与当前题编号字符串 `expected_task_id`。当前题已交付、无待处理工作且预算充足时，按声明顺序启动下一题。可选 `enable_html_slides` 只授权新题，默认关闭。 |
+| `/run` | 传 `{"auto": true}` 持续推进，或以 `steps` 请求 1 至 3 步。需要服务开启实时执行权限和可用提供方。自动模式最多并行三条符合条件的同级委派。 |
+| `/stop` | 请求暂停。已经发出的调用仍可能完成并产生费用。 |
+| `/reply` | 传入 `request_id` 和回复 `text`。审批还需 `decision` 为 approve 或 reject。每个请求只接受一次，执行中断后先检查结果。 |
+| `/budget` | 用更大的 `max_requests` 显式调整本会话上限，累计用量保留。 |
+
+普通发送和下一题是两个操作。网页仅在群聊有下一题时显示该题的 HTML 开关。换会话和成功启动下一题后会清除勾选。刷新页面只读状态。
