@@ -11,6 +11,7 @@ import copy
 import json
 import os
 import re
+import unicodedata
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,20 @@ MAX_EVIDENCE_CHARS = 400
 MAX_RECORDS_PER_AGENT = 200
 _AGENT_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
 _MEMORY_ID_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}\Z")
-_TOKEN_RE = re.compile(r"[a-z0-9]+")
+
+
+def _normalized(value: str) -> str:
+    # Preserve line breaks between the root task, assignment and latest message.
+    return re.sub(r"[ \t_-]+", " ", unicodedata.normalize("NFKC", value).casefold()).strip()
+
+
+def _matches(keyword: str, query: str) -> bool:
+    if not keyword or keyword not in query:
+        return False
+    # Require intact Latin words while allowing Chinese terms without spaces.
+    prefix = r"(?<![a-z0-9])" if keyword[0].isascii() and keyword[0].isalnum() else ""
+    suffix = r"(?![a-z0-9])" if keyword[-1].isascii() and keyword[-1].isalnum() else ""
+    return re.search(prefix + re.escape(keyword) + suffix, query) is not None
 
 
 class ExperienceError(ValueError):
@@ -242,20 +256,22 @@ class ExperienceStore:
     def search(self, query: str, limit: int = 3) -> list[dict]:
         if not isinstance(query, str) or not isinstance(limit, int) or limit < 1:
             return []
-        terms = set(_TOKEN_RE.findall(query.casefold()))
-        if not query.strip():
+        text = _normalized(query)
+        if not text:
             return []
         scored = []
         for record in self.load()["records"]:
-            if record["status"] == "validated":
-                score = sum(
-                    bool(
-                        (not keyword.isascii() and keyword.casefold() in query.casefold())
-                        or set(_TOKEN_RE.findall(keyword.casefold())) & terms
-                    )
-                    for keyword in record["keywords"]
-                )
-                if score:
-                    scored.append((score, record))
-        scored.sort(key=lambda item: (-item[0], item[1]["created_at"], item[1]["id"]))
+            if record["status"] != "validated":
+                continue
+            phrases = {_normalized(keyword) for keyword in record["keywords"]}
+            hits = [kw for kw in phrases if _matches(kw, text)]
+            if hits:
+                score = (len(hits), max(map(len, hits)))
+                scored.append((score, record))
+        # Stable tie-break on id when validation timestamps happen to coincide.
+        scored.sort(key=lambda item: item[1]["id"])
+        scored.sort(
+            key=lambda item: (item[0], item[1].get("validated_at") or item[1]["created_at"]),
+            reverse=True,
+        )
         return [copy.deepcopy(record) for _, record in scored[:limit]]

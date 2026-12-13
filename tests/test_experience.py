@@ -499,3 +499,42 @@ def test_store_is_private_and_cli_accept_validate_revoke(tmp_path, scenario_root
     assert "Rejected: 0 / 2" in text
     assert "Unreviewed: 1 / 2" in text
     assert "not an official completion rate" in text
+
+
+@pytest.mark.parametrize(
+    "keyword,query,match",
+    [
+        ("room booking", "Book a hotel room", False),
+        ("room booking", "room\nbooking", False),
+        ("room booking", "ROOM-BOOKING", True),
+        ("AI safety", "General safety guidance", False),
+        ("AI safety", "AI safety checklist", True),
+        ("AI safety", "AI safetybelt", False),
+        ("C++", "Write a C module", False),
+        ("C++", "Check the C++ module", True),
+        ("AI", "Repair a chair", False),
+        ("会议室", "预订会议室后再检查时间", True),
+        ("ＡＩ检查", "用AI检查文稿", True),
+        ("ＡＩ检查", "用AI做无关的事", False),
+    ],
+)
+def test_experience_phrase_matches(tmp_path, keyword, query, match):
+    store = ExperienceStore(tmp_path, "reviewer")
+    entry = store.add_candidate(
+        source_task_id="1", lesson="Guidance", keywords=[keyword], evidence=["fixture"]
+    )
+    store.validate(entry["id"], "reviewed")
+    assert bool(store.search(query)) is match
+
+
+def test_specific_then_recent_validated_lesson_wins_a_tie(tmp_path):
+    store = ExperienceStore(tmp_path, "reviewer")
+    for label, keyword in [("old", "room booking"), ("new", "room booking"), ("broad", "booking")]:
+        item = store.add_candidate(
+            source_task_id="1", lesson=label, keywords=[keyword], evidence=["fixture"]
+        )
+        store.validate(item["id"], "reviewed")
+    lessons = store.search("review room booking")
+    assert [r["lesson"] for r in lessons] == ["new", "old", "broad"]
+    store.revoke(lessons[0]["id"], "outdated")
+    assert store.search("room booking", 1)[0]["lesson"] == "old"
