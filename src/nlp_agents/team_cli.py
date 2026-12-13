@@ -197,6 +197,7 @@ def _init(args: argparse.Namespace) -> int:
         max_history_messages=args.max_history_messages,
         max_tool_calls=args.max_tool_calls,
         max_hops=args.max_hops,
+        reviewers=args.reviewer,
         max_depth=args.max_depth,
         script_file=args.script_file,
         allow_web=args.allow_web,
@@ -402,6 +403,10 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument("--timeout", type=float, default=DEFAULT_TIMEOUT_SECONDS)
     init.add_argument("--max-history-messages", type=int, default=DEFAULT_MAX_HISTORY_MESSAGES)
     init.add_argument("--max-tool-calls", type=int, default=DEFAULT_MAX_TOOL_CALLS)
+    init.add_argument(
+        "--reviewer", action="append", default=[], metavar="ROLE_ID",
+        help="Require this peer to approve selected text files before delivery. Repeat per role.",
+    )
     init.add_argument("--max-hops", type=int, default=DEFAULT_MAX_HOPS)
     init.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH)
     init.add_argument(

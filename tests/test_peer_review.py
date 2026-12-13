@@ -173,3 +173,128 @@ def test_correction_requires_a_second_review_for_both_files(source):
     assert len(attempts) == 2
     assert attempts[0]["files"]["reply.txt"] != attempts[1]["files"]["reply.txt"]
     assert attempts[0]["files"]["story.md"] == attempts[1]["files"]["story.md"]
+
+
+def test_init_review_flag_and_summary(source):
+    from nlp_agents.team_cli import main
+
+    target = source.parent / "cli.json"
+    assert (
+        main(
+            [
+                "init",
+                "--session",
+                str(target),
+                "--scenario-dir",
+                str(source),
+                "--scenario",
+                "scenario_1_library",
+                "--reviewer",
+                "checker",
+                "--reviewer",
+                "editor",
+            ]
+        )
+        == 0
+    )
+    assert TeamRuntime.load(target).summary()["peer_review"] == {
+        "status": "required",
+        "reviewers": ["checker", "editor"],
+        "decisions": {},
+        "file_count": 0,
+    }
+    assert make(source).summary()["peer_review"]["status"] == "off"
+
+
+@pytest.mark.parametrize(
+    "broken", ["role", "event", "files", "duplicate", "decision", "policy", "missing", "task"]
+)
+def test_inconsistent_saved_reviews_rejected_on_resume(source, broken):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [batch(request()), batch(done())],
+            "editor": [decision()],
+            "checker": [decision()],
+        },
+    )
+    run.step()
+    assert run.summary()["peer_review"]["status"] == "pending"
+    run.step_wave()
+    assert run.step()["status"] == "delivered"
+    assert TeamRuntime.load(run.session_path).summary()["peer_review"] == {
+        "status": "approved",
+        "reviewers": ["checker", "editor"],
+        "decisions": {"editor": "approve", "checker": "approve"},
+        "file_count": 1,
+    }
+    state = json.loads(run.session_path.read_text())
+    events = state["event_log"]
+    req = next(e for e in events if e["type"] == "peer_review_requested")
+    result = next(e for e in events if "review_decision" in e)
+    if broken == "role":
+        result["sender"] = "clerk"
+    elif broken == "event":
+        req["delegations"]["editor"] = req["delegations"]["checker"]
+    elif broken == "files":
+        req["files"] = {"../secret.txt": "b" * 64}
+    elif broken == "duplicate":
+        events.append(result)
+    elif broken == "decision":
+        result["review_decision"] = "revise"
+    elif broken == "policy":
+        state["config"]["reviewers"] = []
+    elif broken == "missing":
+        events.remove(result)
+    elif broken == "task":
+        req["task_id"] = "2"
+    run.session_path.write_text(json.dumps(state))
+    with pytest.raises(TeamError, match="review") as exc:
+        TeamRuntime.load(run.session_path)
+    assert exc.value.code == "invalid_state"
+
+
+def test_review_scope_cannot_silently_drop_rejected_file(source):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [batch(request("story.md", "reply.txt")), batch(request())],
+            "checker": [decision()],
+            "editor": [decision("revise")],
+        },
+    )
+    run.workspaces["lead"].write_text("reply.txt", "Uncorrected")
+    run.step()
+    run.step_wave()
+    assert run.summary()["peer_review"]["status"] == "revise"
+    run.step()
+    assert not run.state["queue"]
+    assert "review_scope_changed" in run.state["agents"]["lead"]["messages"][-1]["content"]
+
+
+def test_revision_artifact_text_does_not_stop_the_review_workflow(source):
+    scripts = {
+        "lead": [
+            batch(call("publish_artifact", path="story.md", recipients=["checker"])),
+            {"role": "assistant", "content": "Finished artifact-000001"},
+            batch(request()),
+            batch(done()),
+        ],
+        "checker": [decision()],
+        "editor": [decision()],
+    }
+    run = reviewed_run(source, scripts)
+    run.collaborative_mode = True
+    run._event(
+        "session_revision", sender="human", recipients=["lead"], status="reopened", task_id="1"
+    )
+    run.step()
+    scripts["lead"][1]["content"] = next(iter(run.state["artifacts"]))
+    run = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+    run.collaborative_mode = True
+    assert run.step()["status"] == "continue"
+    assert run.state["active_item"]["recipient"] == "lead"
+    assert "review_required" in run.state["agents"]["lead"]["messages"][-1]["content"]
+    run.step()
+    run.step_wave()
+    assert run.step()["status"] == "delivered"

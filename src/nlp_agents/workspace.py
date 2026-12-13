@@ -453,7 +453,8 @@ class Workspace:
             ) from exc
         return {"path": relative.as_posix(), "deleted": True}
 
-    def _artifact_relative_path(self, raw_path: str) -> PurePosixPath:
+    @staticmethod
+    def artifact_relative_path(raw_path: str) -> PurePosixPath:
         """Validate one transferable file path without widening the text tools."""
         if not isinstance(raw_path, str) or not raw_path:
             raise WorkspaceError("path must be a non-empty string", code="invalid_path")
@@ -517,7 +518,7 @@ class Workspace:
 
     def read_artifact_source(self, path: str) -> dict:
         """Read one existing `.py`/`.md`/`.txt` file for publishing, without execution."""
-        relative = self._artifact_relative_path(path)
+        relative = self.artifact_relative_path(path)
         resolved = self._artifact_resolve(relative)
         data = self._read_artifact_bytes(relative, resolved)
         return {
@@ -552,7 +553,7 @@ class Workspace:
         if digest != expected_sha256.lower():
             raise WorkspaceError("Artifact digest does not match", code="hash_mismatch")
 
-        relative = self._artifact_relative_path(destination)
+        relative = self.artifact_relative_path(destination)
         if expected_suffix is not None and relative.suffix.lower() != str(expected_suffix).lower():
             raise WorkspaceError(
                 "Destination suffix must match the artifact", code="artifact_type_mismatch"
