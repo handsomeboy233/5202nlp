@@ -443,7 +443,20 @@ def resolve_session_path(value: str | Path) -> Path:
         raise TeamError("Session path must not be a symlink", "symlink_escape")
     if (path.exists() and path.is_dir()) or path.suffix.lower() != ".json":
         path = path / "session.json"
+        if path.is_symlink():
+            raise TeamError("Session path must not be a symlink", "symlink_escape")
     return path.resolve(strict=False)
+
+
+def _protect_session_output(target: Path, session: Path, state: dict) -> None:
+    """Never replace session inputs or publish a private transcript into a role's store."""
+    workspace = state["workspace_root"]
+    memory = f"{workspace}-memory" if state.get("isolated_memory") else "memory"
+    protected = (workspace, f"{workspace}-services", memory)
+    if target in {session, session.with_name(f".{session.name}.lock")} or any(
+        target.is_relative_to(session.parent / name) for name in protected
+    ):
+        raise TeamError("Choose an output outside session data and workspaces", "output_conflict")
 
 
 def _workspace_name(path: Path, session_id: str) -> str:
@@ -4811,7 +4824,9 @@ class TeamRuntime:
             target = Path(output_path).expanduser()
             if target.is_symlink():
                 raise TeamError("Export path must not be a symlink", "symlink_escape")
-            _atomic_write_text(target.resolve(strict=False), text)
+            target = target.resolve(strict=False)
+            _protect_session_output(target, self.session_path, self.state)
+            _atomic_write_text(target, text)
         return text
 
 

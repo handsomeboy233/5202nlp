@@ -28,6 +28,7 @@ from nlp_agents.team import (
     TeamError,
     _atomic_write_text,
     _observation_status,
+    _protect_session_output,
     _unwrap_legacy_tool_envelope,
     _validate_state,
     resolve_session_path,
@@ -682,7 +683,12 @@ def _report_title(suite_name: str | None) -> str:
     return name if name.casefold().endswith("report") else f"{name} Report"
 
 
-def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = None) -> dict:
+def evaluate(
+    scenario_dir: str | Path,
+    session_paths: list[str | Path] | None = None,
+    *,
+    output_target: Path | None = None,
+) -> dict:
     """Evaluate saved sessions against the external scenario definitions."""
     try:
         suite = discover_suite(scenario_dir)
@@ -690,6 +696,10 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         if exc.code == "empty_suite":
             raise EvaluationError(str(exc), "empty_inventory") from exc
         raise
+    if output_target is not None:
+        output_target = output_target.resolve(strict=False)
+        if output_target.is_relative_to(Path(scenario_dir).expanduser().resolve()):
+            raise EvaluationError("Keep the input scenario directory read-only", "output_conflict")
     scenarios = suite.scenarios
     if not scenarios or not any(scenario.tasks for scenario in scenarios):
         raise EvaluationError("Evaluation suite has no scenarios or tasks", "empty_inventory")
@@ -705,6 +715,8 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
     sessions: dict[str, dict] = {}
     for raw_path in session_paths or []:
         path, state = _load_session(raw_path)
+        if output_target is not None:
+            _protect_session_output(output_target, path, state)
         scenario_id = state["scenario"].get("scenario_id")
         if not isinstance(scenario_id, str) or scenario_id not in expected:
             raise EvaluationError(
@@ -1193,13 +1205,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--output", default=None, help="Write Markdown here; default stdout")
     args = parser.parse_args(argv)
     try:
-        report = evaluate(args.scenario_dir, args.session)
-        text = render_markdown(report)
-        if args.output:
-            target = Path(args.output).expanduser()
+        target = Path(args.output).expanduser() if args.output else None
+        if target is not None:
             if target.is_symlink():
                 raise EvaluationError("Report output must not be a symlink", "symlink_escape")
-            _atomic_write_text(target.resolve(strict=False), text)
+            target = target.resolve(strict=False)
+        report = evaluate(args.scenario_dir, args.session, output_target=target)
+        text = render_markdown(report)
+        if target is not None:
+            _atomic_write_text(target, text)
         else:
             print(text)
         return 0

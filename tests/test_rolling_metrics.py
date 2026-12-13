@@ -366,3 +366,58 @@ def test_legacy_tool_audit_matches_once_without_exporting_results(source):
     run._save()
     later = _report(source, run)["tool_observations"]
     assert later["matched"] == 3 and later["false_ok"] == 2
+
+
+@pytest.mark.parametrize("kind", ["session", "lock", "private", "memory", "service"])
+@pytest.mark.parametrize("report", [True, False])
+def test_export_never_replaces_inputs_or_writes_private_material_into_roles(
+    scenario_root, delivered, kind, report
+):
+    from nlp_agents.team import TeamError
+
+    session = delivered.session_path
+    target = {
+        "session": session,
+        "lock": session.with_name(f".{session.name}.lock"),
+        "private": delivered.workspaces["lead"].agent_dir / "leak.md",
+        "memory": delivered.memory_root / "lead.json",
+        "service": delivered.service_root / "audit.json",
+    }[kind]
+    before = target.read_bytes() if target.exists() else None
+    if report:
+        result = evaluation.main(
+            [
+                "--scenario-dir",
+                str(scenario_root),
+                "--session",
+                str(session),
+                "--output",
+                str(target),
+            ]
+        )
+        assert result == 1
+    else:
+        with pytest.raises(TeamError) as failure:
+            delivered.export_markdown(target)
+        assert failure.value.code == "output_conflict"
+    assert (target.read_bytes() if target.exists() else None) == before
+
+
+def test_evaluation_does_not_replace_input_task(source):
+    from test_audit_regression import SID
+
+    prompt = source / SID / "02_task_1.md"
+    before = prompt.read_bytes()
+    assert evaluation.main(["--scenario-dir", str(source), "--output", str(prompt)]) == 1
+    assert prompt.read_bytes() == before
+
+
+def test_session_directory_does_not_follow_symlinked_default_file(tmp_path, delivered):
+    from nlp_agents.team import TeamError
+
+    directory = tmp_path / "indirect"
+    directory.mkdir()
+    (directory / "session.json").symlink_to(delivered.session_path)
+    with pytest.raises(TeamError) as failure:
+        TeamRuntime.load(directory)
+    assert failure.value.code == "symlink_escape"
