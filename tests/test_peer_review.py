@@ -453,3 +453,21 @@ def test_assigned_reviewer_prompt_describes_only_the_decision(source):
         for t in ("list_files", "count_words", "delegate_task", "ask_human", "write_text")
     )
     assert "simulated" in context and "unsupported" in context
+
+
+def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
+    run = reviewed_run(
+        source,
+        {"lead": [batch(request())], "checker": [decision()], "editor": [decision("revise")]},
+        max_requests=9,
+    )
+    run.collaborative_mode = True
+    first = run._harness_context("lead", run.state["queue"][0])
+    assert "4 calls" in first and "same batch" in first and "each standalone" in first
+    assert "Issue independent delegate_task" not in first
+    run.step()
+    run.step_wave()
+    restored = TeamRuntime.load(run.session_path)
+    follow = restored._harness_context("lead", restored.state["queue"][0])
+    assert "editor=revise" in follow and "checker=approve" in follow
+    assert "DRAFT CONTENT" not in follow and "PRIVATE NOTES" not in follow

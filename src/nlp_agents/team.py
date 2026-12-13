@@ -2061,11 +2061,19 @@ class TeamRuntime:
             return peer_review.instructions(agent_id)
         if peers and depth == 0:
             hops = self.state["config"]["max_hops"] - self.state["counters"]["delegation_hops"]
+            review = peer_review.latest(self.state, task_id)
+            votes = peer_review.decisions(self.state, review) if review else {}
+            current = ", ".join(f"{role}={votes.get(role, 'pending')}" for role in peers)
             lines.insert(
                 3,
-                "Before delivery call request_review with paths of ALL final text files. "
-                "Wait for approval from " + ", ".join(peers) + ". Re-review after any edits. "
-                f"Reserve {len(peers)} of {hops} remaining delegations per review round.",
+                f"Draft review ({current}). When sending drafts reserve at least "
+                f"{len(peers) + 2} calls including submission, reviewers and final delivery, "
+                f"and {len(peers)} of {hops} remaining delegations. "
+                "Write all outputs efficiently. You may write files and call request_review "
+                "last in the same batch with ALL final text paths. This schedules each reviewer. "
+                "Use the actual saved counts. Check each standalone reply for necessary caveats. "
+                "After revise, address feedback and resubmit every file. Once all approve, "
+                "finish_task without changing the approved files. Any edit needs a fresh review.",
             )
         if depth == 0 and not peers:
             lines.append(
@@ -2078,7 +2086,7 @@ class TeamRuntime:
                 "Complete your assignment, use delegate_task for further specialist work if "
                 "needed, and return specific findings or authorized artifact IDs to your parent."
             )
-        if self.collaborative_mode:
+        if self.collaborative_mode and not (peers and depth == 0):
             lines.append(
                 "[WEB COLLABORATION] Issue independent delegate_task calls together. "
                 "send_message does not schedule work. Write large outputs in small chunks."
