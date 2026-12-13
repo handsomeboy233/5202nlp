@@ -92,3 +92,38 @@ def test_redelivery_can_receive_new_review(delivered, scenario_root):
     delivered.accept_task("1", "reviewed new version")
     report = evaluation.evaluate(scenario_root, [delivered.session_path])
     assert report["rates"]["accepted"] == 1
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "before_finish",
+        "after_log",
+        "date",
+        "no_zone",
+        "status",
+        "mixed",
+        "mixed_rejection",
+    ],
+)
+def test_review_decision_is_consistent_and_dated(delivered, scenario_root, damage):
+    if damage == "mixed_rejection":
+        delivered.reject_task("1", "please correct")
+    else:
+        delivered.accept_task("1", "checked")
+    state = json.loads(delivered.session_path.read_text())
+    entry = state["acceptance"]["1"]
+    if damage == "status":
+        state["event_log"][-1]["status"] = "rejected"
+    elif damage == "mixed":
+        entry["reason"] = "contradictory rejection"
+    elif damage == "mixed_rejection":
+        entry["evidence"] = "obsolete acceptance"
+    else:
+        entry["reviewed_at"] = {
+            "before_finish": "2001-01-01T00:00:00Z",
+            "after_log": "2200-01-01T00:00:00Z",
+            "date": entry["reviewed_at"][:10],
+            "no_zone": entry["reviewed_at"].split("+")[0],
+        }[damage]
+    rejected_session(delivered, scenario_root, state)

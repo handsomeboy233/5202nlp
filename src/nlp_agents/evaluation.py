@@ -76,13 +76,13 @@ def _md(value: object) -> str:
     return text
 
 
-def _parse_time(value: object) -> datetime | None:
+def _parse_time(value: object, *, require_zone: bool = False) -> datetime | None:
     if not isinstance(value, str) or not value:
         return None
     try:
         parsed = datetime.fromisoformat(value)
         if parsed.tzinfo is None:
-            return parsed.replace(tzinfo=UTC)
+            return None if require_zone else parsed.replace(tzinfo=UTC)
         return parsed.astimezone(UTC)
     except (ValueError, OverflowError):
         return None
@@ -218,16 +218,27 @@ def _check_completion_evidence(state: dict) -> None:
                 finish, last = event, None
             elif event["type"] in ("task_accepted", "task_rejected"):
                 last = event
+        reviewed = _parse_time(entry.get("reviewed_at"), require_zone=True)
+        conflict = "reason" if verdict == "accepted" else "evidence"
         if (
             not task["delivered"]
-            or _parse_time(entry.get("reviewed_at")) is None
+            or reviewed is None
+            or entry.get(conflict)
             or not finish
             or finish["status"] != "delivered"
             or not last
             or last["sender"] != "human"
+            or last["status"] != verdict
             or last["type"] != f"task_{verdict}"
         ):
             raise EvaluationError("Inconsistent human review record", "invalid_state")
+        # Missing legacy timing remains unknown. Known times bound the decision.
+        logged = _parse_time(last.get("timestamp"))
+        ends = (_parse_time(task.get("finished_at")), _parse_time(finish.get("timestamp")))
+        if (logged is not None and reviewed > logged) or any(
+            end is not None and reviewed < end for end in ends
+        ):
+            raise EvaluationError("Review time contradicts delivery or decision", "invalid_state")
 
 
 def _task_status(task: dict, verdict: str) -> str:

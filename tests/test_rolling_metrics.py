@@ -1,6 +1,7 @@
 """Offline checks for audit evidence collected from synthetic sessions."""
 
 import json
+from datetime import datetime, timedelta, timezone
 
 import pytest
 from test_audit_regression import source as source  # noqa: PLC0414
@@ -101,10 +102,12 @@ def test_shared_workspace_uses_latest_review(scenario_root, delivered, reapprove
 
     path = delivered.session_path
     state = json.loads(path.read_text())
-    state["acceptance"]["1"]["reviewed_at"] = "2026-11-01T10:00:00+08:00"
-    # An offset changes the ordering. Tied timestamps need review event order.
-    state["acceptance"]["2"]["reviewed_at"] = (
-        "2026-11-01T02:00:00+00:00" if reapproved else "2026-11-01T03:00:00+00:00"
+    # Keep decisions within the actual fixture timeline. Express the first
+    # one in UTC+8. Ties must still use the order of the review events.
+    reviews = state["acceptance"]
+    instant = reviews["2" if reapproved else "1"]["reviewed_at"]
+    reviews["1"]["reviewed_at"] = (
+        datetime.fromisoformat(instant).astimezone(timezone(timedelta(hours=8))).isoformat()
     )
     path.write_text(json.dumps(state))
     report = _report(scenario_root, delivered)
