@@ -143,7 +143,10 @@ class ExperienceStore:
         if record["status"] == "validated":
             try:
                 _text(record.get("validation_evidence"), "evidence", MAX_EVIDENCE_CHARS)
-                datetime.fromisoformat(record.get("validated_at") or "")
+                created = datetime.fromisoformat(record["created_at"])
+                reviewed = datetime.fromisoformat(record.get("validated_at") or "")
+                if created.tzinfo is None or reviewed.tzinfo is None or reviewed < created:
+                    raise ValueError("Review must follow creation in absolute time")
             except ValueError as exc:
                 raise ExperienceError(
                     "Validated memory needs dated review evidence", "invalid_experience"

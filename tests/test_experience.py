@@ -547,6 +547,10 @@ def test_specific_then_recent_validated_lesson_wins_a_tie(tmp_path):
         {"validation_evidence": " \t "},
         {"validation_evidence": "x" * 401},
         {"validated_at": "not a timestamp"},
+        {"created_at": "unknown"},
+        {"validated_at": "2026-12-13"},
+        {"validated_at": "2026-12-13T10:00:00"},
+        {"created_at": "2026-12-13T09:00:00+08:00", "validated_at": "2026-12-13T00:59:59Z"},
         {"validated_at": None},
         {"revoked_at": "2026-12-01T00:00:00+08:00"},
         {"revocation_reason": "manually withdrawn"},
@@ -571,3 +575,17 @@ def test_damaged_validation_does_not_enter_prompts_or_other_sessions(
     with pytest.raises(ExperienceError):
         reuse_validated_memory(source, target, "lead")
     assert target.memory_store("lead").records() == []
+
+
+def test_review_time_order_respects_offsets_and_allows_equal_instants(tmp_path):
+    store = ExperienceStore(tmp_path, "lead")
+    item = store.add_candidate(
+        source_task_id="1", lesson="checked", keywords=["trigger"], evidence="observation"
+    )
+    store.validate(item["id"], "checked")
+    data = store.load()
+    data["records"][0].update(
+        created_at="2026-12-13T09:00:00+08:00", validated_at="2026-12-13T01:00:00Z"
+    )
+    store.save(data)
+    assert [r["id"] for r in store.search("trigger")] == [item["id"]]

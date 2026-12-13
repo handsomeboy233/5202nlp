@@ -424,8 +424,6 @@ class Workspace:
         existed = resolved.exists()
         if existed and not resolved.is_file():
             raise WorkspaceError(f"Not a regular file: {relative.as_posix()}", code="not_a_file")
-        if existed and not resolved.is_file():
-            raise WorkspaceError(f"Not a regular file: {relative.as_posix()}", code="not_a_file")
         self._save_file(relative, resolved, data)
         return {
             "path": relative.as_posix(),
