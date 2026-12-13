@@ -2,13 +2,13 @@
 
 **2026 年 12 月 13 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。正式终测结果仍待补充。
 
-[架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md)
+[架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md) · [从仓库重建预约修正版](docs/verification.md#从仓库重建预约修正版) · [开发分工与 Git 历史截图](docs/contributions.md)
 
 在工作台顶部点击 **中期测试结果 · 6 项**，可以查看三组中期任务的交付物和验收证据。课堂展示流程与项目交付要求集中记录在 [课程要求汇总](docs/course_requirements.md)。
 
 网页工作台支持新建团队、群聊与私聊、运行控制、澄清与审批、文件预览下载及预算查看。kail 的 SSH 转发目标端口为 `7861`。 [连接说明](docs/chat_ui.md) · [桌面预览](docs/evidence/chat-ui-desktop.png) · [手机预览](docs/evidence/chat-ui-mobile.png)
 
-课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)和[半导体HTML演示](deliverables/fund/semiconductor-outlook/README.md)已通过辅助技术/编辑验收（6/6），这是迭代开发后的集成验收，不是官方成绩或无人工介入成功率。课程必交的[系统架构说明](docs/architecture.md)、[性能报告](docs/performance_report.md)及[展示提纲](docs/presentation_outline.md)已补齐；[记忆对照](docs/evidence/memory_probe.md)未观察到收益，结果如实保留。
+课程交付进度：软件两个任务、[校园 AI 新闻](deliverables/newsroom/campus-ai/README.md)和[写作检测核查](deliverables/newsroom/ai-writing-detectors/README.md)以及[模拟投资方案](deliverables/fund/simulated-proposal/README.md)和[半导体HTML演示](deliverables/fund/semiconductor-outlook/README.md)已通过辅助技术/编辑验收（6/6），这是迭代开发后的集成验收，不是官方成绩或无人工介入成功率。已整理[系统架构说明](docs/architecture.md)、[中期性能报告](docs/performance_report.md)及[展示提纲](docs/presentation_outline.md)。[记忆对照](docs/evidence/memory_probe.md)未观察到收益，结果如实保留。
 
 稳定性复验更新（2026-11-18）：[冻结新任务对照](docs/evidence/frozen_rehearsal.md)两组均在子Agent普通文本交接处停住，预定四个实例0/4获验收，不能用上述成果验收代替新任务成功率。已修复该调度缺陷，默认227项测试通过；工程恢复验证与原失败分开记录，新会话虽生成草稿但耗尽14次预算，仍未验收；下一步优先减少重复确认与无效工具回合。用户确认按一人项目整理真实提交历史。
 

@@ -73,3 +73,26 @@ uv run --locked python -m pytest -q -s tests/test_recovery_benchmark.py
 每组都执行 6 次预设错误和 3 次正常操作。错误包括找不到文本文件、扩展名错误、更新不存在的文件、找不到 Python 源文件、源文件已存在、源文件摘要不匹配。测试先检查实际回执，再重载会话，检查当前角色下一轮检索出的经验。只有目标经验出现且其他五条均未出现才算命中。另检查其他角色和下一题不因本轮错误得到这条经验。未导入和已撤销两组不应命中。
 
 这些合成经验使用确切的工具名和错误码，衡量的是检索和隔离。需要另做同一模型、相同任务和预算下的真实对照，才能判断是否减少返工或提高最终完成率。
+
+## 从仓库重建预约修正版
+
+[原始交付提交](https://github.com/handsomeboy233/5202nlp/commit/1818255cd783b65eed4f6f39e220b21341643709)不在主线的工作目录中。以下步骤需要仓库读取权限、Git、Python 3.12 和 Chromium。在主仓库根目录运行。请使用本机的 Git 凭据管理器，命令和文件内均无需写入令牌。
+
+```sh
+(
+  set -eu
+  root=$(mktemp -d)
+  release="$root/release"
+  git init -q "$release"
+  git -C "$release" fetch --depth=1 --no-tags https://github.com/handsomeboy233/5202nlp.git 1818255cd783b65eed4f6f39e220b21341643709
+  git -C "$release" checkout --detach FETCH_HEAD
+  cd experiments/booking_regression
+  python3 repair.py "$release" "$root/corrected"
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$root/corrected" python3 check.py >"$root/sample.json"
+  python3 browser.py <"$root/sample.json"
+  PYTHONDONTWRITEBYTECODE=1 PYTHONPATH="$root/corrected" python3 qa_contract.py
+  echo "$root"
+)
+```
+
+修复脚本检查[原版和修正版各 12 个文件的摘要](../experiments/booking_regression/digests.json)，仅在新目录中生成修正版。2026 年 12 月 13 日从远端取回原版后，通过 6 项 HTTP 与 SQLite 集成检查、浏览器筛选与重置检查和 41 项[按实际接口修订的回归测试](../experiments/booking_regression/README.md)。浏览器用例使用模拟返回值，服务接口由独立用例检查。最后一行输出临时目录，供复查产物。
