@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from nlp_agents.limits import valid_positive_float
 from nlp_agents.strict_json import parse_json
 
 DEFAULT_MAX_CALLS = 6
@@ -52,7 +53,7 @@ def _positive_int(name: str, value: object) -> int:
 
 
 def _positive_timeout(value: object) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+    if not valid_positive_float(value):
         raise ValueError("timeout must be a positive number")
     return float(value)
 

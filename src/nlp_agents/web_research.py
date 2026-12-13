@@ -22,6 +22,7 @@ from urllib.parse import parse_qs, unquote, urljoin, urlsplit
 
 import httpx
 
+from nlp_agents.limits import valid_positive_float
 from nlp_agents.private_io import replace_private
 from nlp_agents.strict_json import parse_json
 
@@ -73,7 +74,7 @@ def _positive_int(name: str, value: object) -> int:
 
 
 def _positive_float(name: str, value: object) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+    if not valid_positive_float(value):
         raise WebResearchError(f"{name} must be a positive number", "invalid_config")
     return float(value)
 

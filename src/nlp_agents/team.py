@@ -38,6 +38,7 @@ from nlp_agents.git_service import (
     validate_branch,
     validate_remote_url,
 )
+from nlp_agents.limits import valid_positive_float
 from nlp_agents.private_io import replace_private
 from nlp_agents.providers import CallBudget, ProviderError, ProviderOutputLimitError
 from nlp_agents.sandbox import DockerSandbox, SandboxError
@@ -48,7 +49,7 @@ from nlp_agents.slides import (
     render_slides,
     slides_tool_definition,
 )
-from nlp_agents.strict_json import parse_json
+from nlp_agents.strict_json import parse_json, validate_json
 from nlp_agents.subtasks import REVIEW_VERDICTS, collect_subtasks
 from nlp_agents.tools import execute_tool, tool_definitions
 from nlp_agents.web_research import (
@@ -214,7 +215,7 @@ def _positive_int(name: str, value: object) -> int:
 
 
 def _positive_float(name: str, value: object) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+    if not valid_positive_float(value):
         raise TeamError(f"{name} must be a positive number", "invalid_config")
     return float(value)
 
@@ -915,11 +916,11 @@ def _validate_state(state: object) -> dict:
         if agent.get("prompt") != role_snapshot[agent_id].get("prompt"):
             raise TeamError("Agent prompt does not match the scenario snapshot", "invalid_state")
         for message in agent["messages"]:
-            if not isinstance(message, dict) or message.get("role") not in {
+            if not isinstance(message, dict) or message.get("role") not in (
                 "user",
                 "assistant",
                 "tool",
-            }:
+            ):
                 raise TeamError("Agent history contains an invalid message", "invalid_state")
             if message.get("content") is not None and not isinstance(message.get("content"), str):
                 raise TeamError("Agent message content must be text or null", "invalid_state")
@@ -934,11 +935,15 @@ def _validate_state(state: object) -> dict:
     if not isinstance(task_table, dict) or set(task_table) != set(task_ids):
         raise TeamError("Task table does not match the scenario tasks", "invalid_state")
     for task_id, task in task_table.items():
-        if not isinstance(task, dict) or task.get("status") not in TASK_STATUSES:
+        if (
+            not isinstance(task, dict)
+            or not isinstance(task.get("status"), str)
+            or task["status"] not in TASK_STATUSES
+        ):
             raise TeamError(f"Invalid status for task {task_id}", "invalid_state")
         if not isinstance(task.get("delivered"), bool):
             raise TeamError("Task delivered flag must be boolean", "invalid_state")
-        if task.get("human_acceptance") not in {"unverified", "pending"}:
+        if task.get("human_acceptance") not in ("unverified", "pending"):
             raise TeamError("Invalid human acceptance state", "invalid_state")
         if "reviewed_files" in task:
             _validate_reviewed_files(task["reviewed_files"], set(agents))
@@ -1102,8 +1107,8 @@ def _validate_state(state: object) -> dict:
         if (
             not isinstance(recipients, list)
             or not recipients
-            or len(set(recipients)) != len(recipients)
             or not all(isinstance(item, str) for item in recipients)
+            or len(set(recipients)) != len(recipients)
             or any(item not in role_ids or item == entry["owner"] for item in recipients)
         ):
             raise TeamError("Artifact ACL is invalid", "invalid_state")
@@ -1180,7 +1185,7 @@ def _validate_state(state: object) -> dict:
             raise TeamError("Pending human request has an unknown task", "invalid_state")
         if not request_id.startswith("human-"):
             raise TeamError("Pending human request id is invalid", "invalid_state")
-        if pending.get("kind") not in {"question", "approval"}:
+        if pending.get("kind") not in ("question", "approval"):
             raise TeamError("Pending human request kind is invalid", "invalid_state")
         resume = pending.get("resume_action")
         if not isinstance(resume, dict) or not isinstance(resume.get("tool_call"), dict):
@@ -1191,7 +1196,10 @@ def _validate_state(state: object) -> dict:
             raise TeamError("Pending human request task mismatch", "invalid_state")
         if not isinstance(resume.get("remaining_calls"), list):
             raise TeamError("Pending human request has no remaining calls", "invalid_state")
-        tool_name = (resume["tool_call"].get("function") or {}).get("name")
+        function = resume["tool_call"].get("function")
+        if not isinstance(function, dict) or not isinstance(function.get("name"), str):
+            raise TeamError("Pending action has no tool name", "invalid_state")
+        tool_name = function["name"]
         if tool_name == GIT_PUSH_TOOL:
             preview = pending.get("approval_preview")
             if not isinstance(preview, dict):
@@ -1217,6 +1225,12 @@ def _validate_state(state: object) -> dict:
         for key in ("event_id", "timestamp", "task_id", "type", "sender", "status"):
             if key not in event:
                 raise TeamError(f"Event log entry is missing {key}", "invalid_state")
+        for key in ("event_id", "type", "sender", "status"):
+            if not isinstance(event[key], str):
+                raise TeamError("Event metadata must be text", "invalid_state")
+        for key in ("task_id", "request_id", "tool_call_id", "delegation_id", "root_task_id"):
+            if event.get(key) is not None and not isinstance(event[key], str):
+                raise TeamError("Invalid event reference", "invalid_state")
         recipients = event.get("recipients")
         if not isinstance(recipients, list) or not all(
             isinstance(item, str) for item in recipients
@@ -1613,8 +1627,14 @@ class TeamRuntime:
         with self._writer(creating=creating, force=force):
             self.state["updated_at"] = _now()
             self.state["revision_id"] = uuid.uuid4().hex
+            try:
+                validate_json(self.state)
+            except (TypeError, ValueError) as exc:
+                raise TeamError("Session cannot be saved as valid JSON", "invalid_state") from exc
             _validate_state(self.state)
-            text = json.dumps(self.state, ensure_ascii=False, indent=2, sort_keys=True)
+            text = json.dumps(
+                self.state, ensure_ascii=False, indent=2, sort_keys=True, allow_nan=False
+            )
             _atomic_write_text(self.session_path, f"{text}\n")
             self._version = (self.state["session_id"], self.state["revision_id"])
 

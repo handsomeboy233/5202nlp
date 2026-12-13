@@ -17,6 +17,7 @@ import time
 import uuid
 from dataclasses import dataclass
 
+from nlp_agents.limits import valid_positive_float
 from nlp_agents.workspace import Workspace
 
 DEFAULT_DOCKER_IMAGE = "python:3.12-slim"
@@ -88,7 +89,7 @@ def _validate_executable(docker: str) -> str:
 
 
 def _positive_float(name: str, value: object) -> float:
-    if not isinstance(value, (int, float)) or isinstance(value, bool) or value <= 0:
+    if not valid_positive_float(value):
         raise SandboxError(f"{name} must be a positive number", code="invalid_config")
     return float(value)
 
