@@ -328,6 +328,46 @@ def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]
     return manifest
 
 
+def _public_failure(error: object) -> dict | None:
+    """Raw diagnostic text and arbitrary provider metadata stay in the session."""
+    if not isinstance(error, dict) or not error:
+        return None
+    choices = {
+        "type": {"ProviderError", "ProviderOutputLimitError", "TeamError", "TimeoutError"},
+        "phase": {"provider", "tool_batch"},
+        "code": {
+            "invalid_model_reply",
+            "provider_output_limit",
+            "provider_unavailable",
+            "timeout",
+            "timed_out",
+            "tool_limit",
+            "interrupted_batch",
+            "budget_exhausted",
+            "model_mismatch",
+            "invalid_arguments",
+            "invalid_state",
+        },
+    }
+    result = {}
+    for field, allowed in choices.items():
+        value = error.get(field)
+        result[field] = value if isinstance(value, str) and value in allowed else None
+    if _timeout_like(error):
+        result["code"] = "timeout"
+    return result
+
+
+def _public_code_metadata(code: object) -> dict:
+    if not isinstance(code, dict):
+        return {}
+    commit = code.get("commit")
+    if not isinstance(commit, str) or not re.fullmatch(r"[0-9a-f]{7,64}", commit):
+        return {"commit": None, "source": "unavailable"}
+    origin = "git_rev_parse" if code.get("source") == "git_rev_parse" else "recorded"
+    return {"commit": commit, "source": origin}
+
+
 def _session_record(
     path: Path,
     state: dict,
@@ -349,7 +389,7 @@ def _session_record(
             and state["provider"].get("model").strip()
             else None
         ),
-        "historical_code": state.get("code") if isinstance(state.get("code"), dict) else {},
+        "historical_code": _public_code_metadata(state.get("code")),
         "scenario_fingerprint": _scenario_fingerprint(scenario),
         "session_scenario_fingerprint": _canonical_hash(_session_payload(state)),
         "requests_used": state["budget"].get("requests_used"),
@@ -467,7 +507,7 @@ def _task_metric(
             session["ongoing_human_wait_seconds"] if status == "WAITING_HUMAN" else None
         ),
         "evidence": acceptance.get("evidence") or acceptance.get("reason"),
-        "failure": task.get("error"),
+        "failure": _public_failure(task.get("error")),
     }
     return metric
 
@@ -998,7 +1038,7 @@ def render_markdown(report: dict) -> str:
                 lines.append(
                     f"  Failure: type={_md(failure.get('type'))} "
                     f"code={_md(failure.get('code'))} phase={_md(failure.get('phase'))} "
-                    f"message={_md(failure.get('message'))}"
+                    "(details kept in the private session)"
                 )
         lines.append("")
 

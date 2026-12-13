@@ -286,3 +286,30 @@ def test_subtask_return_counts_exclude_failures_and_unknown_times(source):
     totals = _report(source, run)["subtask_returns"]
     assert totals["failed"] == 1 and totals["pending"] == totals["returned"] == 0
     assert totals["mean_seconds"] is None
+
+
+def test_evaluation_omits_raw_failure_diagnostics_and_extra_metadata(source):
+    from test_audit_regression import make
+
+    from nlp_agents.providers import ProviderError
+
+    class Failing:
+        def respond(self, messages, tools):
+            raise ProviderError("timed out with PRIVATE_RESPONSE")
+
+    run = make(source)
+    run.start_task("1")
+    run.provider_factory = lambda *_: Failing()
+    run.step()
+    run.state["tasks"]["1"]["error"].update(
+        debug="PRIVATE_DEBUG", code="PRIVATE_CUSTOM_CODE", finish_reason="PRIVATE_FINISH"
+    )
+    run.state["code"]["extra"] = "PRIVATE_CHECKOUT"
+    run._save()
+    report = _report(source, run)
+    first = report["tasks"][0]
+    assert first["status"] == "TIMEOUT"
+    assert first["failure"]["type"] == "ProviderError"
+    assert first["failure"]["phase"] == "provider"
+    assert "PRIVATE_" not in json.dumps(report) + evaluation.render_markdown(report)
+    assert "PRIVATE_RESPONSE" in run.session_path.read_text()
