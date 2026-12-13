@@ -404,6 +404,31 @@ def _validate_school_base_url(value: str) -> str:
     return f"{base}/chat/completions"
 
 
+def _validate_school_selection(endpoint: str, model: str, key: str) -> None:
+    """Check the course selection locally without printing credentials or spending a call."""
+    if not key.isascii() or any(not 33 <= ord(c) <= 126 for c in key):
+        raise ValueError("Invalid school credential format")
+    if (
+        not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._/-]{0,95}", model)
+        or key == model
+        or model.lower().startswith(("sk-", "ghp_", "github_pat_"))
+    ):
+        raise ValueError("Invalid school model identifier")
+    host = (urlsplit(endpoint).hostname or "").rstrip(".")
+    label = model.casefold()
+    if host in {"api.openai.com", "api.anthropic.com"} or re.search(
+        r"(?:^|/)(?:openai|anthropic|gpt|claude)(?:$|[./_-])", label
+    ):
+        raise ValueError("Select a course model from DeepSeek or HKGAI")
+    # The shared campus gateway also serves unrelated model families. Leave
+    # other institutions' private deployment aliases to their own configuration.
+    if host == "hkust.azure-api.net" and not re.fullmatch(
+        r"(?:deepseek/)?deepseek(?:[._-][a-z0-9]+)*"
+        r"|(?:hkgai/)?(?:t2_)?hkgai(?:[._-][a-z0-9]+)*", label
+    ):
+        raise ValueError("Select a DeepSeek or HKGAI deployment on the HKUST gateway")
+
+
 class SchoolProvider:
     """Generic school-gateway transport for HKUST ``api-key`` or HKGAI bearer auth.
 
@@ -424,6 +449,7 @@ class SchoolProvider:
         if not base_url or not self.api_key or not self.model:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
         self.endpoint = _validate_school_base_url(base_url)
+        _validate_school_selection(self.endpoint, self.model, self.api_key)
         # This gateway echoes the full model identifier. Other adapters may
         # report deployment aliases, so their strict check stays opt-in.
         self.verify_response_model = verify_response_model or (
