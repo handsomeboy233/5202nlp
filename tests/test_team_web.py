@@ -2508,3 +2508,28 @@ def test_paired_course_prompts_match_evaluator_with_custom_session_title(server_
     report = evaluate(scenario_root, [client.sessions_root / session_id / "session.json"])
     assert [(row["task_id"], row["status"]) for row in report["tasks"]
             if row["scenario_id"] == profile] == [("1", "UNREVIEWED"), ("2", "UNREVIEWED")]
+
+
+def test_archive_has_no_dangling_local_links_and_preserves_downloads(server_factory):
+    client, _ = server_factory()
+    _, _, gallery = client.raw("GET", "/midtest")
+    marker = b'class="archive-session-unavailable"'
+    assert b'href="/?session=' not in gallery
+    assert gallery.count(marker) == 6
+    missing = 0
+    for name in team_web.MIDTEST_ARCHIVE_FILES:
+        if name.endswith(".md"):
+            url = f"/midtest/artifacts/{name}"
+            _, _, rendered = client.raw("GET", url)
+            _, _, raw = client.raw("GET", url + "?raw=1")
+            assert b'href="/?session=' not in rendered
+            assert rendered.count(marker) == raw.count(b"](/?session=")
+            missing += raw.count(b"](/?session=")
+    assert missing == 18
+
+    local = create_session(client)
+    record = client.server.app.records[local["id"]]
+    link = f'<a href="/?session={record.id}&amp;channel=lead">local</a>'.encode()
+    assert team_web._archive_session_links(link, client.server.app.records) == link
+    record.session_path.unlink()
+    assert marker in team_web._archive_session_links(link, client.server.app.records)

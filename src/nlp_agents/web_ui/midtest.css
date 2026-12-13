@@ -515,3 +515,12 @@ a:focus-visible { outline: 2px solid #306ec6; outline-offset: 4px; }
 @media (prefers-reduced-motion: reduce) {
   .button-primary { transition: none; }
 }
+
+.archive-session-unavailable {
+  display: inline-block;
+  font-size: 0.825rem;
+  color: var(--muted);
+  font-weight: 400;
+  line-height: 1.4;
+}
+.archive-session-unavailable [lang="zh-CN"] { display: block; }

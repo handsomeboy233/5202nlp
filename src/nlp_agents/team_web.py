@@ -355,6 +355,30 @@ class _SessionRecord:
         return self.session_dir / "meta.json"
 
 
+def _archive_session_links(data: bytes, records: dict[str, _SessionRecord]) -> bytes:
+    """Resolve the fixed archive's local workbench links without bundling private sessions."""
+    def resolve(match: re.Match[bytes]) -> bytes:
+        record = records.get(match[1].decode("ascii"))
+        if (
+            record is not None
+            and not record.session_dir.is_symlink()
+            and not record.session_path.is_symlink()
+            and record.session_path.is_file()
+        ):
+            return match[0]
+        return (
+            '<span class="archive-session-unavailable">Local session unavailable '
+            '<span lang="zh-CN">本机无此会话</span></span>'
+        ).encode()
+
+    # This matches only local links in our static gallery and MarkdownIt output.
+    return re.sub(
+        rb'<a href="/\?session=([a-f0-9]{32})&amp;channel=[A-Za-z0-9_-]+">[^<]*</a>',
+        resolve,
+        data,
+    )
+
+
 class ChatApplication:
     """Application state plus all API operations; independent of HTTP classes."""
 
@@ -2503,6 +2527,8 @@ class _ChatHandler(BaseHTTPRequestHandler):
             if path in STATIC_PAGES:
                 name = STATIC_PAGES[path]
                 data = self._read_static_file(self.server.app.web_ui_dir, name)
+                if name == "midtest.html":
+                    data = _archive_session_links(data, self.server.app.records)
                 self._asset(data, self._content_type(name))
                 return
             if path.startswith("/midtest/artifacts/"):
@@ -2568,7 +2594,10 @@ class _ChatHandler(BaseHTTPRequestHandler):
                     Content_Disposition=f'attachment; filename="{name}"',
                 )
                 return
-            self._asset(self._midtest_markdown_page(name, data), self._content_type("page.html"))
+            page = _archive_session_links(
+                self._midtest_markdown_page(name, data), self.server.app.records
+            )
+            self._asset(page, self._content_type("page.html"))
             return
         policy = MIDTEST_DECK_POLICY if name.endswith(".html") else CONTENT_SECURITY_POLICY
         self._asset(data, self._content_type(name), policy=policy)
