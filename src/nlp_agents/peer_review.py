@@ -149,7 +149,7 @@ def add_tools(tools: list[dict], state: dict, item: dict) -> None:
         )
 
 
-def summary(state: dict) -> dict:
+def summary(state: dict, workspaces: dict[str, Workspace]) -> dict:
     """Describe the latest review round without exposing paths, hashes or text."""
     peers = state["config"]["reviewers"]
     request = latest(state, state.get("active_task_id")) if peers else None
@@ -160,6 +160,11 @@ def summary(state: dict) -> dict:
             status = "revise"
         else:
             status = "approved" if len(found) == len(peers) else "pending"
+        task_id = request["task_id"]
+        if status == "approved" and not state["tasks"][task_id]["delivered"]:
+            lead = request["sender"]
+            if delivery_problem(state, task_id, lead, workspaces[lead]):
+                status = "stale"
     return {
         "status": status,
         "reviewers": list(peers),

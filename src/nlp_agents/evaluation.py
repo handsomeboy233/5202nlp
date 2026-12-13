@@ -709,6 +709,40 @@ def _memory_usage(sessions: dict[str, dict]) -> dict:
     return {**totals, "by_scenario": by_scenario, "unobserved_requests": unobserved}
 
 
+def _peer_review(sessions: dict[str, dict]) -> dict:
+    """Count decisions on submitted versions independently of human acceptance."""
+    counts = {
+        "sessions": 0,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0,
+    }
+    for session in sessions.values():
+        state = session["state"]
+        if not state["config"]["reviewers"]:
+            continue
+        counts["sessions"] += 1
+        choices = {
+            e["delegation_id"]: e["review_decision"]
+            for e in state["event_log"]
+            if "review_decision" in e
+        }
+        for event in state["event_log"]:
+            if event["type"] != "peer_review_requested":
+                continue
+            votes = [choices.get(ref) for ref in event["delegations"].values()]
+            counts["rounds"] += 1
+            counts["assignments"] += len(votes)
+            counts["approvals"] += votes.count("approve")
+            counts["revision_requests"] += votes.count("revise")
+            counts["without_decision"] += votes.count(None)
+            counts["approved_rounds"] += all(v == "approve" for v in votes)
+    return counts
+
+
 def _subtask_delivery(sessions: dict[str, dict]) -> dict:
     """Match completed delegated subtasks to their open delegation events.
 
@@ -942,6 +976,7 @@ def evaluate(
         "tool_observations": _tool_observations(sessions),
         "execution_summary": _execution_summary(metrics, sessions),
         "subtask_delivery": _subtask_delivery(sessions),
+        "peer_review": _peer_review(sessions),
         "subtask_returns": summarize_subtask_returns(
             session["state"] for session in sessions.values()
         ),
@@ -1150,6 +1185,15 @@ def render_markdown(report: dict) -> str:
             "Review outcomes follow separately."
         )
     lines.extend(_subtask_acceptance_lines(report["subtask_acceptance_rate"]))
+    review = report.get("peer_review", {})
+    if review.get("sessions"):
+        lines.append(
+            f"- Draft review across {review['sessions']} sessions. All reviewers approved "
+            f"{review['approved_rounds']} of {review['rounds']} rounds. "
+            f"Of {review['assignments']} assignments, {review['approvals']} approved, "
+            f"{review['revision_requests']} requested changes and "
+            f"{review['without_decision']} lack a decision. Human verdicts are separate."
+        )
     lines.extend(
         [
             (
@@ -1360,6 +1404,7 @@ def _summary_metrics(report: dict) -> dict:
         "tool_observations",
         "subtask_delivery",
         "subtask_returns",
+        "peer_review",
         "subtask_acceptance_rate",
     )
     task_fields = (

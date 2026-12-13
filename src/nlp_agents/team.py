@@ -2064,18 +2064,20 @@ class TeamRuntime:
                 "Use finish_task with review_decision approve or revise and specific evidence.",
             )
         elif peers and depth == 0:
+            hops = self.state["config"]["max_hops"] - self.state["counters"]["delegation_hops"]
             lines.insert(
                 3,
                 "Before delivery call request_review with paths of ALL final text files. "
-                "Wait for approval from " + ", ".join(peers) + ". Re-review after any edits.",
+                "Wait for approval from " + ", ".join(peers) + ". Re-review after any edits. "
+                f"Reserve {len(peers)} of {hops} remaining delegations per review round.",
             )
-        if depth == 0:
+        if depth == 0 and not peers:
             lines.append(
                 "For substantive multi-part tasks, delegate_task to suitable specialists early. "
                 "Seek independent fact checks against the sources and an editorial check of "
                 "the actual draft where applicable. Integrate findings before delivery."
             )
-        else:
+        elif depth > 0:
             lines.append(
                 "Complete your assignment, use delegate_task for further specialist work if "
                 "needed, and return specific findings or authorized artifact IDs to your parent."
@@ -2125,6 +2127,14 @@ class TeamRuntime:
             if unwrapped is not None:
                 message["content"] = unwrapped
         history = _valid_tool_history(history)
+        if item and peer_review.assigned(self.state, item):
+            # The group task may have fallen out of a reviewer's short history.
+            # Restore only the assignment already shared with every role.
+            task_id = item["task_id"]
+            task = next(t for t in self.state["scenario"]["tasks"] if t["task_id"] == task_id)
+            original = f"[Group task {task_id} from human]\n{task['text']}"
+            if not any(m.get("content") == original for m in history):
+                history.insert(0, {"role": "user", "content": original})
         return [{"role": "system", "content": system}, *history]
 
     def _provider_for(self, agent_id: str) -> ProviderProtocol:
@@ -4680,7 +4690,7 @@ class TeamRuntime:
             "provider": self.state["provider"]["name"],
             "mode": "live" if self.state["provider"]["live"] else "offline",
             "offline": not self.state["provider"]["live"],
-            "peer_review": peer_review.summary(self.state),
+            "peer_review": peer_review.summary(self.state, self.workspaces),
             "tasks": {
                 task_id: {
                     "title": task["title"],

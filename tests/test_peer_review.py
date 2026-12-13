@@ -298,3 +298,110 @@ def test_revision_artifact_text_does_not_stop_the_review_workflow(source):
     run.step()
     run.step_wave()
     assert run.step()["status"] == "delivered"
+
+
+def test_short_history_retains_review_inputs_and_evaluation_counts(source):
+    from nlp_agents.evaluation import _summary_metrics, evaluate, render_markdown
+    from nlp_agents.team import ScriptedTeamProvider
+
+    captured = {"checker": [], "editor": [], "lead": []}
+
+    class Recorder(ScriptedTeamProvider):
+        def respond(self, messages, tools):
+            captured[self.agent_id].append(
+                (messages, {t["function"]["name"]: t["function"]["parameters"] for t in tools})
+            )
+            return super().respond(messages, tools)
+
+    scripts = {
+        "lead": [
+            batch(request("story.md", "reply.txt")),
+            batch(
+                call("update_text", path="reply.txt", content="Simulated example for readers"),
+                request("story.md", "reply.txt"),
+            ),
+            batch(done()),
+        ],
+        "checker": [decision(), decision()],
+        "editor": [
+            batch(
+                call(
+                    "finish_task",
+                    summary="Reply needs its own disclosure",
+                    review_decision="revise",
+                )
+            ),
+            decision(),
+        ],
+    }
+    run = reviewed_run(source, scripts, max_history_messages=2, max_requests=7)
+    run.workspaces["lead"].write_text("reply.txt", "Missing disclosure")
+    run.provider_factory = lambda role, state, budget: Recorder(role, scripts[role], state)
+    for _ in range(5):
+        run.step_wave()
+    assert run.state["tasks"]["1"]["status"] == "delivered"
+    assert run.state["budget"]["requests_used"] == 7
+    for actor in ("checker", "editor"):
+        assert len(captured[actor]) == 2
+        for i, (messages, tools) in enumerate(captured[actor]):
+            assert "request_review" not in tools
+            assert "review_decision" in tools["finish_task"]["required"]
+            content = json.dumps(messages)
+            assert "Library test 1" in content and "Library test 2" not in content
+            assert "DRAFT CONTENT" in content and "PRIVATE NOTES" not in content
+            assert ("Simulated example for readers" if i else "Missing disclosure") in content
+    for _, tools in captured["lead"]:
+        assert "request_review" in tools
+        assert "review_decision" not in tools["finish_task"]["properties"]
+    report = evaluate(source, [run.session_path])
+    exported = _summary_metrics(report)
+    assert (
+        exported["peer_review"]
+        == report["peer_review"]
+        == {
+            "sessions": 1,
+            "rounds": 2,
+            "assignments": 4,
+            "approvals": 3,
+            "revision_requests": 1,
+            "without_decision": 0,
+            "approved_rounds": 1,
+        }
+    )
+    assert report["subtask_delivery"]["matched_completions"] == 4
+    assert run.state["tasks"]["1"]["human_acceptance"] == "unverified"
+    assert "Draft review" in render_markdown(report)
+    assert "reply.txt" not in json.dumps(exported)
+    assert "Reply needs its own disclosure" not in render_markdown(report)
+
+
+def test_stale_approval_visible_before_delivery(source):
+    run = reviewed_run(
+        source, {"lead": [batch(request())], "checker": [decision()], "editor": [decision()]}
+    )
+    run.step()
+    run.step_wave()
+    assert run.summary()["peer_review"]["status"] == "approved"
+    run.workspaces["lead"].update_text("story.md", "Later changes")
+    assert run.summary()["peer_review"]["status"] == "stale"
+
+
+def test_empty_oversized_and_excess_files_reject_before_sending(source):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [
+                batch(request("empty.md")),
+                batch(request("unicode.md")),
+                batch(request(*[f"{i}.md" for i in range(5)])),
+            ]
+        },
+    )
+    run.workspaces["lead"].write_text("empty.md", "  ")
+    run.workspaces["lead"].write_text("unicode.md", "稿" * 5462)
+    for i in range(5):
+        run.workspaces["lead"].write_text(f"{i}.md", "text")
+    for _ in range(3):
+        assert run.step()["status"] == "continue"
+        assert "invalid_review_files" in run.state["agents"]["lead"]["messages"][-1]["content"]
+    assert run.state["counters"]["delegation_hops"] == 0

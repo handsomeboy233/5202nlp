@@ -21,11 +21,14 @@
 | 参数 | 行为 |
 |---|---|
 | `max_requests` | 4 到 512 之间的整数，默认 64，同一会话内所有角色与题目共享。 |
+| `reviewers` | 可选，默认空数组。仅接受当前模板中互不重复的非负责人角色 ID。启用时最少需预留人数加 2 次请求。错误码为 `invalid_reviewers` 或 `review_budget`。 |
 | `require_execution_approval` | 浏览器默认勾选并发送 true。兼容旧客户端，HTTP 请求省略此项时为 false。默认 Docker 沙箱在自动执行时只读，批准后才允许 Python 写入角色目录。两种模式均断网。 |
 | `enable_web` | 默认关闭。开启后由宿主检索公开网页，最多 35 次请求，每次超时 6 秒。 |
 | `enable_git` | 默认关闭。需要宿主配置，推送仍需审查冻结的目标、分支和提交。 |
 | `enable_html_slides` | 默认关闭，在创建时只作用于第一题。 |
 | `memory_source_session_id` | 可选。同模板且角色完全匹配时复制已验证经验。来源忙碌或已变化时返回 409。 |
+
+快照中的 `summary.peer_review` 返回 `reviewers`、`file_count`、`decisions` 和 `status`。状态可能为 `off`、`required`、`pending`、`revise`、`approved` 或 `stale`。审稿人可选择 `approve` 或 `revise`，只返回普通文字会记录为 `no_decision`。摘要省略稿件路径、正文、散列值和审稿意见。当前题重新开启或启动下一题后需重新审批。
 
 以下路径相对于 `/api/sessions/{id}`，均使用 POST。忙碌或状态已变化时刷新快照再做决定。不要自动重复审批。
 

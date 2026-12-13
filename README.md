@@ -119,6 +119,14 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 `ask_human` 会持久化 waiting 状态、请求 id、角色、任务、问题和精确的剩余工具批次，并在同一响应后续工具调用（包括文件写入）之前返回。`reply` 只接受一次并恢复正确角色。live 团队默认要求对关键 Python 执行做人工审批：待执行调用与剩余批次持久化，批准后仅执行一次，拒绝则返回 `human_rejected` 工具错误。
 
+### 文本交付前的独立复核
+
+在网页新建会话时，在 **Draft reviewers** 勾选需要把关的角色。默认不勾选。新闻组可以选择事实核查员和编辑。命令行在 `nlp-team init` 使用新闻组模板时添加 `--reviewer fact_checker --reviewer editor`。设置对会话内的每道题生效，适用于以文本文件交付的任务。
+
+负责人调用 `request_review`，将所有交付文件的相对路径放进 `paths`。最多 4 个非空 UTF-8 文本文件，扩展名为 `.md` 或 `.txt`，合计最多 16 KiB。每位审稿人单独收到选中的稿件，使用 `finish_task` 返回意见和 `review_decision`。全部选择 `approve` 且文件内容未变时才能交付。要求修改时必须再次提交整组文件。工作台和 `nlp-team status` 会显示本轮进度。人工验收另行记录。
+
+每轮每位审稿人至少占用一次模型请求和一次委派，负责人还需请求模型完成送审和交付。默认整个会话最多委派 6 次，普通委派与复审共用额度。请根据题数、审稿人数和预计修改次数设置预算。额度不足会阻止交付，系统不会自动加额。负责人自行选择送审范围，首次漏选的文件无法得到复核保证。
+
 ### 失败诊断与显式 `retry-task` 恢复
 
 2026-11-16 的一个真实 HKGAI session（不是本仓库测试的成功案例）：第一次请求检查 workspace，人工批准后 `execute_python` 成功返回 exit0（workspace 为空）；第二次响应 `completion_tokens=512`（当时 per-request cap 为 512），既没有 `content` 也没有 `tool_calls`。运行时记录 `invalid_model_reply`，task 1 变为 `failed`，`active_item=None`，`queue=[]`，`requests_used=2`，全局 `max_requests=12`，usage total=3936。该 session 当时未保存 `finish_reason`，因此不能事后断言其值。**已完成的工具调用和人工审批不得重跑。**
