@@ -19,12 +19,12 @@
     "bookings/__main__.py": "5242d37e400d7b58df1981aaf36737281deddc50ade0a809a61d9b635ae67964",
     "bookings/cli.py": "b7bbaf8b5a16a2120696292522d97b021d7f5f7cc68663680b64a8278ddd184e",
     "bookings/core.py": "7488097260a4f96025607b0cccbd49bad6780fa4c16c66021ce69e15ecf5e037",
-    "bookings/dashboard.py": "c6e23517b1700141b51815676259cd1cfe7fccb7c347ceed211a311961c68e4f",
-    "bookings/page.txt": "3030d059ca6eef534354298f0e2b4686cffe26642d98e17d7a7a1605788920c8",
-    "bookings/page_js.txt": "57e5e633353ede7a2d0ac4837ba6d987d2ae9aa1b47d140f3bc06a88d34cb037",
-    "bookings/page_js2.txt": "408b9f5567e57abf411e85597cb7a9fcd372f24d87e7388fa96db079bd142bce",
-    "bookings/page_js3.txt": "b6b730238583f095d31f59074bd9360849d1d1d20919c7e6cfa2b12dbf0d3a8a",
+    "bookings/dashboard.py": "3432b4370fee95826192982b87fec4fe1361e47cf42ed69fb8ce115911e71e6a",
+    "bookings/page.txt": "5b7f85cb7787c85be9e21fe3a62b0a5789f7bd2e8acd543c8bc86259a88d9321",
+    "bookings/page_js.txt": "8bc366ad73ee320942c621314752a564044fb3eae93a184e7356160a9c224ae3",
+    "bookings/page_js2.txt": "efff02cf01bba396f03f3ad55ba5f3f075913ad209910106b0007a51ab9277f1",
+    "bookings/page_js3.txt": "1beef2597948a8b2477d26c43fc29bc40c813e7fb0df88c2634fd044a777923a",
     "bookings/server.py": "5d844cdb8a40a97a3280b8ed1e12a686d82e194a9076d17cdca561c3083a6de6",
-    "dashboard_guide.md": "3359324e3502ad08c49537de561ecfe8224dbc34434b579ebdc5133d08477714"
+    "dashboard_guide.md": "6d3e7318ec3b7ae1cfa5f95b9e058f30fa3e42d0d0daedbe2de9e7a5ff03df75"
   }
 }

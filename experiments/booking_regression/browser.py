@@ -23,24 +23,36 @@ document.addEventListener("DOMContentLoaded", async () => {
   const q = selector => document.querySelector(selector);
   const count = selector => document.querySelectorAll(selector).length;
   await wait();
-  if (q("#kpi-bookings").textContent != "3") failures.push("initial");
+  if (q("#kpi-bookings").textContent != "4") failures.push("initial");
+  if (q("#kpi-total")?.textContent !== "6.0 h" || q("#kpi-minutes").textContent !== "3.0 h")
+    failures.push("full duration and working hours");
   const recent = Array.from(document.querySelectorAll("#cancelled-table tbody tr td:first-child"));
-  if (recent.length !== 25 || recent.some((cell, i) => Number(cell.textContent) !== 29 - i))
+  if (recent.length !== 25 || recent.some((cell, i) => Number(cell.textContent) !== 30 - i))
     failures.push("recent cancellations");
   const ids = Array.from(document.querySelectorAll("#rooms input"), node => "#" + node.id);
   q(ids[0]).click();
   await wait();
-  if (q("#kpi-bookings").textContent != "1") failures.push("single");
+  if (q("#kpi-bookings").textContent != "2") failures.push("single");
   if (count("#rooms input") !== 3 || !q(ids[1])) failures.push("missing room choices");
   else {
     q(ids[1]).click();
     await wait();
-    if (q("#kpi-bookings").textContent != "2" || count("#rooms input:checked") !== 2)
+    if (q("#kpi-bookings").textContent != "3" || count("#rooms input:checked") !== 2)
       failures.push("multi");
   }
   q("#all-rooms").click();
   await wait();
-  if (q("#kpi-bookings").textContent != "3" || count("#rooms input:checked")) failures.push("reset");
+  if (q("#kpi-bookings").textContent != "4" || count("#rooms input:checked")) failures.push("reset");
+  const fetchLatest = window.fetch;
+  let release;
+  window.fetch = (path) => new Promise(resolve => { release = () => resolve(fetchLatest(path)); });
+  q(ids[0]).click();
+  window.fetch = fetchLatest;
+  q("#all-rooms").click();
+  await wait();
+  release();
+  await wait();
+  if (q("#kpi-bookings").textContent != "4") failures.push("late filter response");
   document.body.dataset.result = failures.join(",") || "passed";
 });
 </script>

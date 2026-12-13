@@ -18,40 +18,70 @@
 +    return datetime.fromtimestamp(epoch, HKT).isoformat(" ", timespec="minutes")[:16]
 --- a/bookings/dashboard.py
 +++ b/bookings/dashboard.py
-@@ -30 +30 @@
+@@ -11 +11 @@
+-               A booking belongs to the day its start falls on.
++               Count starts once and split duration at local midnight.
+@@ -16 +16,2 @@
+-* Booked time: minutes reserved by non-cancelled bookings, clipped to the
++* All hours  : occupied minutes in range, including evenings and carry-in.
++* Work hours : occupied minutes in range, clipped to the
+@@ -30 +31 @@
 -from .core import DEFAULT_DB, HKT, BookingError, session
 +from .core import DEFAULT_DB, HKT, BookingError, checked_day, session
-@@ -60 +60 @@
+@@ -38,2 +39,2 @@
+-    ("Range", "Inclusive list of whole local (UTC+8) days. A booking belongs to "
+-              "the day its start falls on."),
++    ("Range", "Whole local days (UTC+8). Counts use start dates. Durations "
++              "use the overlap with each day, including overnight reservations."),
+@@ -44 +45,2 @@
+-    ("Booked time", "Minutes reserved by non-cancelled bookings, clipped to the "
++    ("Total booked hours", "All active reservation time inside the selected days."),
++    ("Working hours booked", "Minutes reserved by non-cancelled bookings, clipped to the "
+@@ -48 +50 @@
+-    ("Utilisation", "Booked time / Capacity. Under 25% is flagged underused, "
++    ("Utilisation", "Working minutes booked / Capacity. Under 25% is flagged underused, "
+@@ -60 +62 @@
 -        return datetime.strptime((text or "").strip(), "%Y-%m-%d").replace(tzinfo=HKT)
 +        parsed = datetime.strptime((text or "").strip(), "%Y-%m-%d").replace(tzinfo=HKT)
-@@ -62,0 +63 @@
+@@ -62,0 +65 @@
 +    return checked_day(parsed)
-@@ -69,0 +71,2 @@
+@@ -69,0 +73,2 @@
 +    if not start and last.toordinal() <= 28:
 +        raise BookingError("Choose a later end day or supply an explicit start day.")
-@@ -88 +91 @@
+@@ -88 +93 @@
 -    return day.strftime("%Y-%m-%d"), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
 +    return day.date().isoformat(), max(0, min(b_end, CLOSE_MIN) - max(b_start, OPEN_MIN))
-@@ -136 +139 @@
+@@ -136 +141 @@
 -               FROM bookings WHERE slot_start >= ? AND slot_start < ?
 +               FROM bookings WHERE slot_end > ? AND slot_start < ?
-@@ -149 +152 @@
+@@ -143 +148 @@
+-                          "cancelled": 0, "minutes": 0, "active_days": set()}
++                          "cancelled": 0, "minutes": 0, "booked_minutes": 0, "active_days": set()}
+@@ -147,3 +152,3 @@
+-        return {"bookings": 0, "cancelled": 0, "minutes": 0}
+-
 -    by_day = {(_local(rng_start + i * 86400)).strftime("%Y-%m-%d"): bucket()
++        return {"bookings": 0, "cancelled": 0, "minutes": 0, "booked_minutes": 0}
++
 +    by_day = {_local(rng_start + i * 86400).date().isoformat(): bucket()
-@@ -160 +163,2 @@
+@@ -152 +157,2 @@
+-    by_hour = {i: bucket() for i in range(OPEN_MIN // 60, CLOSE_MIN // 60)}
++    by_hour = {i: {"bookings": 0, "cancelled": 0, "minutes": 0}
++               for i in range(OPEN_MIN // 60, CLOSE_MIN // 60)}
+@@ -160 +166,2 @@
 -        day_key, mins = clipped_minutes(row["slot_start"], row["slot_end"])
 +        # Starts are counted once. Occupancy follows the actual overlap
 +        # with each selected Hong Kong day, including carry-in reservations.
-@@ -161,0 +166,2 @@
+@@ -161,0 +169,2 @@
 +        day_key = start_dt.date().isoformat()
 +        starts_here = row["slot_start"] >= rng_start
-@@ -162,0 +169,2 @@
+@@ -162,0 +172,2 @@
 +            if not starts_here:
 +                continue
-@@ -169 +177 @@
+@@ -169 +180 @@
 -                "start": start_dt.strftime("%Y-%m-%d %H:%M"),
 +                "start": start_dt.isoformat(" ", timespec="minutes")[:16],
-@@ -174,15 +182,26 @@
+@@ -174,15 +185,28 @@
 -        room["bookings"] += 1
 -        room["minutes"] += mins
 -        room["active_days"].add(day_key)
@@ -78,6 +108,8 @@
 +            edge = min(stop, int(midnight.timestamp()) + 86400)
 +            date, mins = clipped_minutes(cursor, edge)
 +            room["active_days"].add(date)
++            for group in (room, by_day[date], by_dow[local.weekday()]):
++                group["booked_minutes"] += (edge - cursor) // 60
 +            for group in (room, totals, by_day[date], by_dow[local.weekday()]):
 +                group["minutes"] += mins
 +            for hour, hour_mins in hour_overlap(cursor, edge):
@@ -93,32 +125,106 @@
 +        {"room_id": r["id"], "room": r["name"]} for r in rooms_rows
 +    ]
 +    return result
-@@ -212,2 +231,2 @@
+@@ -212,2 +236,2 @@
 -        "range": {"start": first.strftime("%Y-%m-%d"),
 -                  "end": last.strftime("%Y-%m-%d"), "days": days},
 +        "range": {"start": first.date().isoformat(),
 +                  "end": last.date().isoformat(), "days": days},
-@@ -251 +270 @@
+@@ -215,0 +240 @@
++        "booked_minutes": sum(r["booked_minutes"] for r in per_room.values()),
+@@ -251 +276 @@
 -    idle = [r["room"] for r in rooms if r["minutes"] == 0]
 +    idle = [r["room"] for r in rooms if not r["active_days"]]
-@@ -253 +272 @@
+@@ -253 +278 @@
 -    if not payload["totals"]["bookings"] and not payload["totals"]["cancelled"]:
 +    if not any(r["active_days"] for r in rooms) and not payload["totals"]["cancelled"]:
+@@ -263 +288 @@
+-        elif quietest:
++        elif quietest and busiest:
 --- a/bookings/page.txt
 +++ b/bookings/page.txt
-@@ -165,0 +166 @@
+@@ -19 +19 @@
+-  .card{background:var(--card);border:1px solid var(--line);border-radius:10px;
++  .card{overflow-x:auto;min-width:0;background:var(--card);border:1px solid var(--line);border-radius:10px;
+@@ -28 +28 @@
+-  .kpis{display:grid;grid-template-columns:repeat(5,1fr);gap:12px;margin-bottom:14px}
++  .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:14px}
+@@ -85 +85,2 @@
+-    <div class="kpi"><div class="v" id="kpi-minutes">–</div><div class="k">Booked hours</div></div>
++    <div class="kpi"><div class="v" id="kpi-total">–</div><div class="k">Total booked hours</div></div>
++    <div class="kpi"><div class="v" id="kpi-minutes">–</div><div class="k">Working hours booked</div></div>
+@@ -95 +96 @@
+-    <h2>Booked hours per room</h2>
++    <h2>Working hours booked per room</h2>
+@@ -102 +103 @@
+-    <div class="cap">Bar length = booked hours; the percentage after each bar is utilisation of that room's working hours in the selected range.</div>
++    <div class="cap">Bar length shows working hours booked and the percentage after each bar is utilisation of that room's working hours in the selected range.</div>
+@@ -106 +107 @@
+-    <h2>Booked hours per day</h2>
++    <h2>Working hours booked per day</h2>
+@@ -112,2 +113,2 @@
+-    <div class="card"><h2>Booked hours by weekday</h2><div id="chart-weekday"></div></div>
+-    <div class="card"><h2>Booked hours by start time</h2><div id="chart-hour"></div></div>
++    <div class="card"><h2>Working hours booked by weekday</h2><div id="chart-weekday"></div></div>
++    <div class="card"><h2>Occupancy by working hour</h2><div id="chart-hour"></div></div>
+@@ -165,0 +167 @@
 +  var requestId = 0;
-@@ -166,0 +168 @@
+@@ -166,0 +169 @@
 +    var current = ++requestId;
-@@ -172,0 +175 @@
+@@ -172,0 +176 @@
 +        if (current !== requestId) return;
-@@ -177,2 +180,2 @@
+@@ -177,2 +181,2 @@
 -      .catch(function(err){ showError(err.message || "Could not load the dashboard."); })
 -      .finally(function(){ setLoading(false); });
 +      .catch(function(err){ if (current === requestId) showError(err.message || "Could not load the dashboard."); })
 +      .finally(function(){ if (current === requestId) setLoading(false); });
 --- a/bookings/page_js.txt
 +++ b/bookings/page_js.txt
-@@ -15 +15 @@
+@@ -6,0 +7 @@
++    el("kpi-total").textContent = hours(d.booked_minutes) + " h";
+@@ -11 +12 @@
+-      "), Hong Kong time. Working hours assumed: 08:00-20:00.";
++      "), Hong Kong time. Counts use start dates. Charts and utilisation use 08:00-20:00 occupancy.";
+@@ -15 +16 @@
 -    state.rooms = d.rooms.map(function(r){ return {room_id: r.room_id, room: r.room}; });
 +    state.rooms = (d.room_catalog || d.rooms).map(function(r){ return {room_id: r.room_id, room: r.room}; });
+@@ -41 +42 @@
+-      out.push("<li><strong>Busiest start time:</strong> " + esc(s.busiest_hour.hour) +
++      out.push("<li><strong>Busiest working hour:</strong> " + esc(s.busiest_hour.hour) +
+--- a/bookings/page_js2.txt
++++ b/bookings/page_js2.txt
+@@ -67 +67 @@
+-    cap.textContent = "Booked hours per calendar day across the selected range.";
++    cap.textContent = "Working hours booked per calendar day across the selected range.";
+--- a/bookings/page_js3.txt
++++ b/bookings/page_js3.txt
+@@ -4 +4 @@
+-      ["cancelled","Cancelled",1],["minutes","Booked hours",1],["utilisation","Utilisation %",1],
++      ["cancelled","Cancelled",1],["booked_minutes","Total hours",1],["minutes","Working hours",1],["utilisation","Utilisation %",1],
+@@ -21,0 +22 @@
++        '</td><td class="num">' + hours(r.booked_minutes) +
+@@ -25 +26 @@
+-    }).join("") || '<tr><td colspan="8" class="sub">No rooms.</td></tr>';
++    }).join("") || '<tr><td colspan="9" class="sub">No rooms.</td></tr>';
+--- a/dashboard_guide.md
++++ b/dashboard_guide.md
+@@ -6,2 +6,3 @@
+-> **Not yet browser-verified by the developer.** Your Chromium run is the first
+-> visual check of this page.
++This is the post-review edition. The date filter accepts 0001-01-02 through
++9999-12-30. The maximum range is 731 days. The complete room menu stays
++available when filters are active.
+@@ -42 +43,6 @@
+-- **Booked time** — clipped to the 08:00–20:00 working window.
++- **Total booked hours** include every occupied minute inside the selected
++  dates. A booking from Monday 22:00 to Tuesday 10:00 contributes two hours
++  on Monday and ten on Tuesday. It counts as one Monday start.
++- **Working hours booked** cover 08:00–20:00 only. The same overnight booking
++  contributes two working hours on Tuesday and zero on Monday. The utilisation
++  chart, weekday rankings and hourly bars use working hours.
+@@ -44 +50 @@
+-- **Utilisation** — booked ÷ capacity: **underused < 25%**, **balanced 25–60%**,
++- **Utilisation** — working minutes booked ÷ capacity, **underused < 25%**, **balanced 25–60%**,
+@@ -48 +54 @@
+-  to 10:00 and 30 min to 11:00, so hourly totals equal booked time.
++  to 10:00 and 30 min to 11:00, so hourly totals equal working hours booked.

@@ -31,6 +31,7 @@ class DashboardTest(unittest.TestCase):
         first, second, third = [r["name"] for r in api.list_rooms(self.db)]
         for room in (first, second, third):
             api.book(self.db, room, MON + " 09:00", 60, "active")
+        api.book(self.db, first, MON + " 20:00", 180, "evening")
         for i in range(27):
             booking = api.book(self.db, first, MON + " 11:00", 30, "fixture")
             minute = 0 if i == 26 else i
@@ -47,10 +48,10 @@ class DashboardTest(unittest.TestCase):
                 {"html": page_html().decode(), "responses": data, "choices": [first, second, third]}
             )
         )
-        self.assertEqual([r["id"] for r in data[""]["cancelled"]], [*range(29, 4, -1), 30, 4])
+        self.assertEqual([r["id"] for r in data[""]["cancelled"]], [*range(30, 5, -1), 31, 5])
         self.assertEqual(len(data[first]["rooms"]), 1)
         self.assertEqual(len(data[first]["room_catalog"]), 3)
-        self.assertEqual(data[first + "," + second]["totals"]["bookings"], 2)
+        self.assertEqual(data[first + "," + second]["totals"]["bookings"], 3)
 
     def test_http_range_boundaries(self):
         server = make_server(self.db, port=0)
@@ -104,6 +105,20 @@ class DashboardTest(unittest.TestCase):
         self.assertEqual(both["by_weekday"][1]["minutes"], 120)
         self.assertEqual([h["minutes"] for h in both["by_hour"][:3]], [60, 60, 0])
         self.assertAlmostEqual(tuesday["rooms"][0]["utilisation"], 1 / 6)
+
+    def test_full_duration_is_clipped_to_dates_but_not_opening_hours(self):
+        api.book(self.db, self.room, MON + " 22:00", 720, "night")
+        api.book(self.db, self.room, TUE + " 19:30", 90, "evening")
+        self.assertEqual(self.report(MON, MON)["booked_minutes"], 120)
+        self.assertEqual(self.report(TUE, TUE)["booked_minutes"], 690)
+        result = self.report()
+        self.assertEqual(result["booked_minutes"], 810)
+        self.assertEqual(result["totals"]["minutes"], 150)
+        self.assertEqual(result["rooms"][0]["booked_minutes"], 810)
+        for key in ("by_day", "by_weekday"):
+            self.assertEqual(sum(d["booked_minutes"] for d in result[key]), 810)
+            self.assertEqual(sum(d["minutes"] for d in result[key]), 150)
+        self.assertAlmostEqual(result["rooms"][0]["utilisation"], 150 / 1440)
 
     def test_cancellation_and_touching_edges(self):
         booking = api.book(self.db, self.room, MON + " 22:00", 720, "night")
