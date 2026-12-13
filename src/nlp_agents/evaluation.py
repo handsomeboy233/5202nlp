@@ -472,6 +472,32 @@ def _task_metric(
     return metric
 
 
+def _memory_usage(sessions: dict[str, dict]) -> dict:
+    """Measure prepared contexts. A reservation can predate instrumentation or fail early."""
+    totals = {"prepared": 0, "with_lessons": 0, "lesson_occurrences": 0}
+    by_scenario = {}
+    unobserved = 0
+    for scenario_id, session in sessions.items():
+        state = session["state"]
+        roles = {}
+        by_scenario[scenario_id] = roles
+        observed = 0
+        for event in state["event_log"]:
+            if event.get("type") != "memory_context_prepared":
+                continue
+            count, sender = event.get("lesson_count"), event.get("sender")
+            if type(count) is not int or not 0 <= count <= 3 or sender not in state["agents"]:
+                continue
+            row = roles.setdefault(sender, dict.fromkeys(totals, 0))
+            observed += 1
+            for target in (row, totals):
+                target["prepared"] += 1
+                target["with_lessons"] += int(count > 0)
+                target["lesson_occurrences"] += count
+        unobserved += max(0, session["requests_used"] - observed)
+    return {**totals, "by_scenario": by_scenario, "unobserved_requests": unobserved}
+
+
 def _subtask_delivery(sessions: dict[str, dict]) -> dict:
     """Match completed delegated subtasks to their open delegation events.
 
@@ -686,6 +712,7 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         "rates": rates,
         "usage": aggregate_usage,
         "aggregate": aggregate,
+        "memory_usage": _memory_usage(sessions),
         "subtask_delivery": _subtask_delivery(sessions),
         "subtask_acceptance_rate": summarize_subtask_reviews(
             session["state"] for session in sessions.values()
@@ -821,6 +848,17 @@ def render_markdown(report: dict) -> str:
             )
         ]
     )
+    memory = report.get("memory_usage")
+    if memory:
+        prepared = memory["prepared"]
+        hits = memory["with_lessons"]
+        share = _rate_fraction(hits, prepared, hits / prepared if prepared else None)
+        lines.append(
+            f"- Prepared contexts with validated experience: {share}, "
+            f"lesson occurrences={memory['lesson_occurrences']}, "
+            f"unobserved requests={memory['unobserved_requests']}. "
+            "Retrieval alone cannot establish a successful response or a quality gain."
+        )
     lines.extend(_subtask_acceptance_lines(report["subtask_acceptance_rate"]))
     lines.extend(
         [

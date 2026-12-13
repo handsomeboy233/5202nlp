@@ -3,6 +3,7 @@
 import json
 
 import pytest
+from test_audit_regression import source as source  # noqa: PLC0414
 
 from nlp_agents import evaluation
 from nlp_agents.slides import render_slides
@@ -190,3 +191,59 @@ def test_legacy_approval_without_snapshot_retains_unknown_hash(scenario_root, de
     row = _rows(report)["legacy.txt"]
     assert row["exists"] and row["hash_matches"] is None
     assert row["reviewed_sha256"] is None and row["reference_task_id"] is None
+
+
+def test_memory_coverage_includes_misses_and_private_parallel_hits(source):
+    from test_audit_regression import batch, delegate, done, make
+
+    from nlp_agents.memory_transfer import reuse_validated_memory
+
+    root = source
+    old = make(root, "source-run/session.json")
+    old.start_task("1")
+    old.step()
+    old.accept_task("1", "review")
+    store = old.memory_store("checker")
+    entry = store.add_candidate(
+        source_task_id="1", lesson="PRIVATE_CHECK", evidence=["PRIVATE_REF"], keywords=["library"]
+    )
+    old.validate_memory("checker", entry["id"], "checked")
+    run = make(
+        root,
+        scripts={
+            "lead": [batch(delegate(), delegate("editor")), batch(done())],
+            "checker": [batch(done())],
+            "editor": [batch(done())],
+        },
+    )
+    assert reuse_validated_memory(old, run)["checker"] == 1
+    run.start_task("1")
+    run.step()
+    run.step_wave()
+    run.step()
+    report = _report(root, run)
+    stats = report["memory_usage"]
+    assert stats["prepared"] == 4
+    assert stats["with_lessons"] == stats["lesson_occurrences"] == 1
+    assert stats["unobserved_requests"] == 0
+    assert stats["by_scenario"][run.state["scenario"]["scenario_id"]]["checker"]["with_lessons"] == 1
+    events = [e for e in run.state["event_log"] if e["type"] == "memory_context_prepared"]
+    assert len(events) == 4 and all(e["private"] for e in events)
+    public = json.dumps(report) + evaluation.render_markdown(report) + json.dumps(events)
+    assert "PRIVATE_CHECK" not in public and "PRIVATE_REF" not in public
+    assert "1 / 4" in evaluation.render_markdown(report)
+
+
+def test_missing_or_partial_memory_evidence_is_not_counted_as_a_miss(scenario_root, delivered):
+    report = _report(scenario_root, delivered)
+    assert report["memory_usage"]["prepared"] == 1
+    assert report["memory_usage"]["with_lessons"] == 0
+    state = delivered.state
+    state["event_log"] = [
+        e for e in state["event_log"] if e["type"] != "memory_context_prepared"
+    ]
+    delivered._save()
+    report = _report(scenario_root, delivered)
+    assert report["memory_usage"]["prepared"] == 0
+    assert report["memory_usage"]["unobserved_requests"] == 1
+    assert "unobserved requests=1" in evaluation.render_markdown(report)

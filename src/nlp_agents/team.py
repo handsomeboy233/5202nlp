@@ -1827,6 +1827,9 @@ class TeamRuntime:
         return record
 
     def _experience_context(self, agent_id: str, task_id: str, item: dict) -> str:
+        return self._prepare_experience(agent_id, task_id, item)[0]
+
+    def _prepare_experience(self, agent_id: str, task_id: str, item: dict) -> tuple[str, int]:
         request = next(
             (t["text"] for t in self.state["scenario"]["tasks"] if t["task_id"] == task_id), ""
         )
@@ -1845,10 +1848,24 @@ class TeamRuntime:
         except ExperienceError as exc:
             raise TeamError(str(exc), exc.code) from exc
         if not records:
-            return ""
-        return "\n".join(
+            return "", 0
+        context = "\n".join(
             ["[Validated private experience for this role only]"]
             + [f"- Lesson: {r['lesson']} | Evidence: {'; '.join(r['evidence'])}" for r in records]
+        )
+        return context, len(records)
+
+    def _record_preparation(self, prepared: dict) -> None:
+        self._note_model(prepared["provider"])
+        agent = prepared["agent_id"]
+        self._event(
+            "memory_context_prepared",
+            sender=agent,
+            recipients=[agent],
+            status="prepared",
+            task_id=prepared["task_id"],
+            private=True,
+            lesson_count=prepared["lesson_count"],
         )
 
     def _event(
@@ -2141,7 +2158,7 @@ class TeamRuntime:
             else:
                 provider = self._provider_for(agent_id)
         budget = getattr(provider, "budget", None)
-        context = self._experience_context(agent_id, task_id, item)
+        context, lesson_count = self._prepare_experience(agent_id, task_id, item)
         messages = self._provider_messages(agent_id, context, item)
         tools = team_tool_definitions(
             self.sandboxes[agent_id],
@@ -2157,6 +2174,7 @@ class TeamRuntime:
             "budget": budget,
             "messages": messages,
             "tools": tools,
+            "lesson_count": lesson_count,
         }
 
     def _activate_item(self, item: dict) -> None:
@@ -4080,7 +4098,7 @@ class TeamRuntime:
         try:
             provider = self._provider_for(agent_id)
             invocation = self._prepare_invocation(item, isolated=False, provider=provider)
-            self._note_model(provider)
+            self._record_preparation(invocation)
             reply = provider.respond(invocation["messages"], invocation["tools"])
             reply = _validate_reply(reply)
         except Exception as exc:  # noqa: BLE001 - provider failures are diagnostics
@@ -4165,7 +4183,7 @@ class TeamRuntime:
         for invocation in invocations:
             try:
                 prepared = self._prepare_invocation(invocation["item"], isolated=True)
-                self._note_model(prepared["provider"])
+                self._record_preparation(prepared)
                 invocation.update(
                     {
                         "provider": prepared["provider"],
