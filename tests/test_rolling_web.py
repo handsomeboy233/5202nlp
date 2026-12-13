@@ -267,6 +267,10 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
       document.body.dataset.passed = 'yes';
     });
     """.replace("FIXTURE", fixture)
+    _exercise_web_page(app, rec, tmp_path, harness, "lead")
+
+
+def _exercise_web_page(app, rec, tmp_path, harness, channel):
     html = (app.web_ui_dir / "index.html").read_text()
     html = html.replace(
         '<script src="/app.js" defer></script>',
@@ -274,7 +278,7 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
     )
     (tmp_path / "index.html").write_text(html)
     shutil.copy(app.web_ui_dir / "app.js", tmp_path / "app.js")
-    page = (tmp_path / "index.html").as_uri() + f"?session={rec.id}&channel=lead"
+    page = (tmp_path / "index.html").as_uri() + f"?session={rec.id}&channel={channel}"
     rendered = subprocess.run(
         [
             "chromium",
@@ -294,7 +298,9 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
         check=True,
         timeout=30,
     )
-    assert 'data-passed="yes"' in rendered.stdout
+    assert 'data-passed="yes"' in rendered.stdout, rendered.stdout.partition("<body")[2].split(">")[
+        0
+    ][:220]
 
 
 def test_last_truncated_request_uses_larger_cap_once_then_stops(scenario_root):
@@ -362,3 +368,47 @@ def test_clarification_retries_delegation_without_promoting_it_to_root(scenario_
         "lead"
     ]
     assert all(row["returned_at"] for row in runtime.list_subtasks())
+
+
+@pytest.mark.ui
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_browser_scopes_next_html_grant_after_task_two(scenario_root, tmp_path):
+    app, rec = _session(scenario_root, [_call("finish_task", summary="done")])
+    _run(app, rec, steps=1)
+    snap = app.snapshot(rec, "group")
+    snap.update(current_task_id="2", can_start_next_task=True)
+    snap["summary"]["tasks"]["2"] = dict(snap["summary"]["tasks"]["1"], task_id="2")
+    snap["summary"]["tasks"]["3"] = {"title": "Next", "status": "pending"}
+    config = app.config_payload()
+    for provider in config["providers"]:
+        provider["model"] = "synthetic"
+    fixture = json.dumps({"config": config, "snapshot": snap}).replace("<", "\\u003c")
+    harness = """
+    const {config, snapshot} = FIXTURE;
+    window.fetch = async (url, options) => {
+      if (options.method !== 'GET') {
+        const body = JSON.parse(options.body);
+        if (url.endsWith('/next-task') && body.expected_task_id === '2' &&
+            body.enable_html_slides === true && body.text === 'third') {
+          document.body.dataset.passed = 'yes';
+        }
+        throw new Error('mock request intercepted');
+      }
+      if (url === '/api/config') return Response.json(config);
+      if (url === '/api/sessions') return Response.json({sessions: [snapshot]});
+      return Response.json(snapshot);
+    };
+    window.addEventListener('load', async () => {
+      await new Promise(resolve => setTimeout(resolve, 150));
+      const get = id => document.getElementById(id);
+      if (get('nextTaskSlidesOption').hidden || get('nextTaskSlidesInput').checked) return;
+      get('messageInput').value = 'third';
+      get('messageInput').dispatchEvent(new Event('input', {bubbles: true}));
+      get('nextTaskSlidesInput').click();
+      get('nextTaskBtn').click();
+    });
+    """.replace("FIXTURE", fixture)
+    _exercise_web_page(app, rec, tmp_path, harness, "group")

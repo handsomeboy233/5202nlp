@@ -660,7 +660,15 @@ class ChatApplication:
         return state["scenario"]["tasks"][0]["task_id"]
 
     @staticmethod
-    def _next_task_conflict(state: dict, current_id: str) -> tuple[str, str] | None:
+    def _following_task(state: dict, current_id: str) -> str | None:
+        ids = iter(item["task_id"] for item in state["scenario"]["tasks"])
+        for task_id in ids:
+            if task_id == current_id:
+                return next(ids, None)
+        return None
+
+    @classmethod
+    def _next_task_conflict(cls, state: dict, current_id: str) -> tuple[str, str] | None:
         task = state["tasks"][current_id]
         if task["status"] != "delivered" or not task["delivered"]:
             return "task_not_delivered", "当前任务尚未交付"
@@ -675,13 +683,8 @@ class ChatApplication:
             or budget["steps_used"] >= budget["max_steps"]
         ):
             return "budget_exhausted", "会话预算已用尽"
-        second = state["tasks"].get("2")
-        if (
-            current_id != "1"
-            or not second
-            or second["status"] != "pending"
-            or second.get("started_at")
-        ):
+        following = state["tasks"].get(cls._following_task(state, current_id))
+        if not following or following["status"] != "pending" or following.get("started_at"):
             return "task_delivered", "没有可开始的下一题"
         return None
 
@@ -1408,7 +1411,7 @@ class ChatApplication:
             self._release(record)
 
     def start_next_task(self, record: _SessionRecord, body: object) -> dict:
-        """Start the unstarted paired task only after the current one was delivered.
+        """Start the next declared task only after the current one was delivered.
 
         The supplied text is stored byte-for-byte (including Markdown fences and
         surrounding whitespace); only the display title is normalized.  A stale
@@ -1450,7 +1453,9 @@ class ChatApplication:
             conflict = self._next_task_conflict(state, current_task_id)
             if conflict is not None:
                 raise APIError(409, *conflict)
-            next_task_id = "2"
+            next_task_id = self._following_task(state, current_task_id)
+            if next_task_id is None:
+                raise APIError(409, "task_delivered", "没有可开始的下一题")
             next_task = state["tasks"][next_task_id]
             scenario_task = next(
                 s for s in state["scenario"]["tasks"] if s["task_id"] == next_task_id
@@ -1467,7 +1472,7 @@ class ChatApplication:
             html_tasks = state["config"]["html_tasks"]
             if enable_html_slides:
                 if next_task_id not in html_tasks:
-                    # Persist the task-2 grant in the same atomic save as the start.
+                    # Persist this task’s grant in the same atomic save as the start.
                     html_tasks.append(next_task_id)
             elif next_task_id in html_tasks:
                 # A pre-granted placeholder must not survive an explicit opt-out;

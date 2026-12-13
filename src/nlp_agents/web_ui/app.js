@@ -504,7 +504,6 @@
     const input = els.nextTaskSlidesInput;
     if (!snapshot || !option || !input) return false;
     if (state.channel !== 'group' || !canStartNextTask(snapshot)) return false;
-    if (currentTaskId(snapshot) !== '1') return false;
     if (option.hidden || input.checked !== true) return false;
     return controlIsAvailable(input);
   }
@@ -1546,9 +1545,8 @@
       }
     }
     if (els.nextTaskSlidesOption) {
-      const showTask2Slides = showNextTask && taskId === '1';
-      els.nextTaskSlidesOption.hidden = !showTask2Slides;
-      if (!showTask2Slides && els.nextTaskSlidesInput) {
+      els.nextTaskSlidesOption.hidden = !showNextTask;
+      if (!showNextTask && els.nextTaskSlidesInput) {
         els.nextTaskSlidesInput.checked = false;
       }
     }
