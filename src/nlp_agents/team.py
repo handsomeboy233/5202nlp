@@ -22,7 +22,9 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
+from functools import wraps
 from pathlib import Path, PurePosixPath
+from threading import get_ident
 from typing import Any, Protocol
 
 from nlp_agents.experience import ExperienceError, ExperienceStore
@@ -70,7 +72,13 @@ from nlp_agents.web_research import (
     WebResearchError,
     web_tool_definitions,
 )
-from nlp_agents.workspace import ARTIFACT_SUFFIXES, Workspace, WorkspaceError, source_manifest
+from nlp_agents.workspace import (
+    ARTIFACT_SUFFIXES,
+    Workspace,
+    WorkspaceError,
+    html_export_digest,
+    source_manifest,
+)
 
 SCHEMA_VERSION = 1
 DEFAULT_MAX_REQUESTS = 12
@@ -340,17 +348,33 @@ def _session_lock(path: Path):
     if lock_path.is_symlink():
         raise TeamError("Invalid session lock", "symlink_escape")
     with lock_path.open("a+b") as handle:
-        if os.name == "nt":
-            import msvcrt
+        try:
+            if os.name == "nt":
+                import msvcrt
 
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK, 1)
-        else:
-            import fcntl
+                handle.seek(0)
+                msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
 
-            fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+                fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except (BlockingIOError, PermissionError) as exc:
+            raise TeamError(
+                "Session is busy. Reload when the operation finishes.", "session_busy"
+            ) from exc
         # Closing the file releases the lock, including after interruption.
         yield
+
+
+def _session_operation(method):
+    """Keep reservation, execution, and persistence under one writer lock."""
+
+    @wraps(method)
+    def guarded(self, *args, **kwargs):
+        with self._writer():
+            return method(self, *args, **kwargs)
+
+    return guarded
 
 
 def _atomic_write_text(path: Path, text: str) -> None:
@@ -1227,6 +1251,7 @@ class TeamRuntime:
         git_service: GitWorkspaceService | None = None,
     ):
         self.session_path = session_path
+        self._writer_thread: int | None = None
         self._version = (state["session_id"], state.get("revision_id", state["updated_at"]))
         self.state = state
         self.provider_factory = provider_factory
@@ -1527,7 +1552,13 @@ class TeamRuntime:
             self.workspaces[agent_id] = workspace
             self.sandboxes[agent_id] = self.sandbox_factory(workspace)
 
-    def _save(self, *, creating: bool = False, force: bool = False) -> None:
+    @contextmanager
+    def _writer(self, *, creating: bool = False, force: bool = False):
+        # Allow nested saves on this instance only. Readers can still load the
+        # last committed snapshot while a model or an approved action runs.
+        if self._writer_thread == get_ident():
+            yield
+            return
         with _session_lock(self.session_path):
             if self.session_path.is_symlink():
                 raise TeamError("Invalid session path", "symlink_escape")
@@ -1544,6 +1575,14 @@ class TeamRuntime:
                     disk.get("revision_id", disk.get("updated_at")),
                 ):
                     raise TeamError("Session changed. Reload before retrying.", "stale_session")
+            self._writer_thread = get_ident()
+            try:
+                yield
+            finally:
+                self._writer_thread = None
+
+    def _save(self, *, creating: bool = False, force: bool = False) -> None:
+        with self._writer(creating=creating, force=force):
             self.state["updated_at"] = _now()
             self.state["revision_id"] = uuid.uuid4().hex
             _validate_state(self.state)
@@ -1614,9 +1653,11 @@ class TeamRuntime:
             "summary": self.summary(),
         }
 
+    @_session_operation
     def accept_task(self, task_id: str, evidence: str) -> dict:
         return self._record_verdict(task_id, evidence=evidence)
 
+    @_session_operation
     def reject_task(self, task_id: str, reason: str) -> dict:
         return self._record_verdict(task_id, reason=reason)
 
@@ -1697,6 +1738,7 @@ class TeamRuntime:
             )
         return recorded
 
+    @_session_operation
     def review_subtask(self, delegation_id: str, verdict: str, evidence: str) -> dict:
         recorded = self._record_subtask_reviews(
             [{"delegation_id": delegation_id, "verdict": verdict, "evidence": evidence}],
@@ -1713,6 +1755,7 @@ class TeamRuntime:
         }
         return {"agent_id": agent_id, "records": records, "counts": counts}
 
+    @_session_operation
     def validate_memory(self, agent_id: str, memory_id: str, evidence: str) -> dict:
         store = self.memory_store(agent_id)
         record = store.get(memory_id)
@@ -1736,6 +1779,7 @@ class TeamRuntime:
         self._save()
         return record
 
+    @_session_operation
     def revoke_memory(self, agent_id: str, memory_id: str, reason: str) -> dict:
         record = self.memory_store(agent_id).revoke(memory_id, reason)
         self._event(
@@ -2309,6 +2353,7 @@ class TeamRuntime:
                 or item.get("kind") != "delegation"
                 or item.get("continuation") is True
                 or (item.get("task_id"), item.get("parent"), item.get("depth")) != identity
+                or item.get("delegation_chain", [])[:-1] != first.get("delegation_chain", [])[:-1]
             ):
                 break
             recipient = item.get("recipient")
@@ -2372,6 +2417,7 @@ class TeamRuntime:
         )
         self._save()
 
+    @_session_operation
     def start_task(self, task_id: str) -> dict:
         task_id = str(task_id)
         if task_id not in self.state["tasks"]:
@@ -2430,6 +2476,7 @@ class TeamRuntime:
         self._save()
         return self.summary()
 
+    @_session_operation
     def send_human_message(self, text: str, recipient: str | None = None) -> dict:
         if not isinstance(text, str) or not text.strip():
             raise TeamError("Message text must be non-empty", "invalid_message")
@@ -3079,6 +3126,7 @@ class TeamRuntime:
             "idempotent": imported["idempotent"],
         }
 
+    @_session_operation
     def export_slides(
         self,
         agent_id: str,
@@ -3685,6 +3733,7 @@ class TeamRuntime:
             failed_agent,
         )
 
+    @_session_operation
     def retry_task(
         self,
         task_id: str,
@@ -3789,6 +3838,7 @@ class TeamRuntime:
             item.get("kind") == "delegation"
             and item.get("sender") == agent_id
             and item.get("task_id") == task_id
+            and self._descends_from(item, self.state["active_item"])
             for item in self.state["queue"]
         ):
             return False
@@ -3806,24 +3856,36 @@ class TeamRuntime:
 
     @staticmethod
     def _descends_from(candidate: dict, parent: dict) -> bool:
-        chain = parent.get("chain", [])
-        other = candidate["chain"]
+        # Role paths alone cannot distinguish two jobs sent to the same role.
+        # Legacy sessions may have only role paths.
+        chain = parent.get("delegation_chain")
+        other = candidate.get("delegation_chain")
+        if not chain or not other:
+            chain = parent.get("chain", [])
+            other = candidate["chain"]
         return (
             candidate["task_id"] == parent.get("task_id")
             and len(other) > len(chain)
             and other[: len(chain)] == chain
         )
 
+    def _active_task_failed(self) -> bool:
+        task = self.state["tasks"].get(self.state["active_task_id"])
+        return task is not None and task["status"] == "failed"
+
+    @_session_operation
     def step(self) -> dict:
         if self.state["pending_human"] is not None:
             return self._outcome("waiting_human")
         budget = self.state["budget"]
         if budget["exhausted"]:
             return self._outcome("budget_exhausted")
+        if self._active_task_failed():
+            return self._outcome("failed")
         if self.state["active_item"] is None and not self.state["queue"]:
             return self._outcome("idle" if self.state["active_task_id"] else "no_task")
         if budget["steps_used"] >= budget["max_steps"]:
-            self._exhaust_budget("step_budget")
+            self._exhaust_budget("step_budget", resumable=True)
             return self._outcome("budget_exhausted")
         item = self.state["active_item"]
         if item is None:
@@ -3847,7 +3909,7 @@ class TeamRuntime:
                 "live_not_allowed",
             )
         if budget["requests_used"] >= budget["max_requests"]:
-            self._exhaust_budget("request_budget", task_id)
+            self._exhaust_budget("request_budget", task_id, resumable=True)
             return self._outcome("budget_exhausted")
         task["status"] = "running"
         self.state["agents"][agent_id]["status"] = "working"
@@ -3879,6 +3941,7 @@ class TeamRuntime:
         self._save()
         return self._outcome(outcome, agent_id=agent_id)
 
+    @_session_operation
     def step_wave(self, max_parallel: int = 3) -> list[dict]:
         """Run ready sibling delegations with overlapping model inference.
 
@@ -3890,6 +3953,8 @@ class TeamRuntime:
         """
         _positive_int("max_parallel", max_parallel)
         budget = self.state["budget"]
+        if budget["exhausted"] or self._active_task_failed():
+            return [self.step()]
         candidates = self._wave_candidates(max_parallel)
         if not candidates:
             return [self.step()]
@@ -4083,6 +4148,7 @@ class TeamRuntime:
             "summary": self.summary(),
         }
 
+    @_session_operation
     def reply(
         self,
         request_id: str,
@@ -4348,34 +4414,7 @@ class TeamRuntime:
                 if descriptor.get("agent_id") != agent_id:
                     continue
                 relative = descriptor.get("path")
-                valid_name = (
-                    isinstance(relative, str)
-                    and relative
-                    and "\\" not in relative
-                    and "\x00" not in relative
-                    and not relative.startswith("/")
-                )
-                actual = None
-                candidate = None
-                if valid_name:
-                    parts = relative.split("/")
-                    if all(part not in {"", ".", ".."} for part in parts):
-                        candidate = workspace.agent_dir.joinpath(*parts)
-                if candidate is not None:
-                    try:
-                        resolved = candidate.resolve(strict=False)
-                    except (OSError, RuntimeError):
-                        resolved = None
-                    if (
-                        resolved is not None
-                        and resolved.is_relative_to(workspace.agent_dir)
-                        and resolved.is_file()
-                        and resolved.suffix.lower() == ".html"
-                    ):
-                        try:
-                            actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
-                        except OSError:
-                            actual = None
+                actual = html_export_digest(workspace.agent_dir, relative)
                 recorded = descriptor.get("sha256")
                 entries.append(
                     {

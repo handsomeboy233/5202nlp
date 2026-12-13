@@ -29,7 +29,7 @@ from nlp_agents.team import (
     _validate_state,
     resolve_session_path,
 )
-from nlp_agents.workspace import source_manifest
+from nlp_agents.workspace import html_export_digest, source_manifest
 
 REPORT_TITLE = "Mid-test Six-Task Report"
 EXPECTED_SCENARIOS = 3
@@ -258,38 +258,30 @@ def _human_waits(state: dict, generated: datetime) -> dict:
     }
 
 
-def _safe_workspace_path(agent_dir: Path, relative: object) -> Path | None:
-    if not isinstance(relative, str) or not relative or "\x00" in relative or "\\" in relative:
-        return None
-    if relative.startswith("/"):
-        return None
-    parts = relative.split("/")
-    if any(part in {"", ".", ".."} for part in parts):
-        return None
-    candidate = agent_dir.joinpath(*parts)
-    try:
-        resolved = candidate.resolve(strict=False)
-    except (OSError, RuntimeError):
-        return None
-    if not resolved.is_relative_to(agent_dir.resolve(strict=False)):
-        return None
-    return resolved
-
-
 def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]:
     root = session_path.parent / state["workspace_root"]
     manifest: dict[str, list[dict]] = {}
     # The shared workspace can change across tasks. Compare to the most
     # recent accepted workspace snapshot, not every historical task at once.
+    review_order = {
+        event["task_id"]: index
+        for index, event in enumerate(state["event_log"])
+        if event["type"] == "task_accepted" and isinstance(event["task_id"], str)
+    }
     reviews = [
-        (item.get("reviewed_at") or "", task_id, state["tasks"][task_id].get("reviewed_files"))
+        (
+            _parse_time(item.get("reviewed_at")) or datetime.min.replace(tzinfo=UTC),
+            review_order.get(task_id, -1),
+            task_id,
+            state["tasks"][task_id].get("reviewed_files"),
+        )
         for task_id, item in state["acceptance"].items()
         if item["verdict"] == "accepted"
     ]
-    _, review_id, baseline = max(reviews, default=("", None, None))
+    _, _, review_id, baseline = max(reviews, default=(None, None, None, None))
     for agent_id in state["agents"]:
         agent_dir = root / agent_id
-        entries = [] if root.is_symlink() else source_manifest(agent_dir)
+        entries = source_manifest(agent_dir)
         previous = {row["path"]: row for row in (baseline or {}).get(agent_id, [])}
         for current in entries:
             saved = previous.pop(current["path"], None)
@@ -315,13 +307,7 @@ def _artifact_manifest(state: dict, session_path: Path) -> dict[str, list[dict]]
         for descriptor in state.get("exports", []):
             if descriptor.get("agent_id") != agent_id:
                 continue
-            resolved = _safe_workspace_path(agent_dir, descriptor.get("path"))
-            actual = None
-            if resolved is not None and resolved.is_file() and resolved.suffix.lower() == ".html":
-                try:
-                    actual = hashlib.sha256(resolved.read_bytes()).hexdigest()
-                except OSError:
-                    actual = None
+            actual = html_export_digest(agent_dir, descriptor.get("path"))
             recorded = descriptor.get("sha256")
             entries.append(
                 {
@@ -448,7 +434,7 @@ def _task_metric(
             terminal = _parse_time(event.get("timestamp"))
         if terminal is None and isinstance(task.get("error"), dict):
             terminal = _parse_time(task["error"].get("at"))
-    if terminal is None and status == "UNREVIEWED":
+    if terminal is None and status in {"ACCEPTED", "REJECTED", "UNREVIEWED"}:
         event = _event_for_task(state, task_id, {"finish_task"})
         if event is not None:
             terminal = _parse_time(event.get("timestamp"))
@@ -669,14 +655,21 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
     report_commit, report_commit_source = _current_commit()
     scenario_rows = []
     for scenario in scenarios:
-        scenario_sessions = [sessions.get(scenario.scenario_id)]
+        session = sessions.get(scenario.scenario_id)
+        # The event log and private role histories are inputs to the metrics
+        # only. Keep both the structured report and Markdown free of raw state.
+        public_session = (
+            {key: value for key, value in session.items() if key != "state"}
+            if session is not None
+            else None
+        )
         scenario_rows.append(
             {
                 "scenario_id": scenario.scenario_id,
                 "title": scenario.title,
                 "source_name": scenario.source_name,
                 "source_fingerprint": _scenario_fingerprint(scenario),
-                "session": scenario_sessions[0],
+                "session": public_session,
                 "tasks": [item for item in metrics if item["scenario_id"] == scenario.scenario_id],
             }
         )
@@ -706,17 +699,29 @@ def _artifact_lines(session: dict | None) -> list[str]:
         return ["- No session supplied for this scenario."]
     lines = []
     for agent_id, entries in session["artifacts"].items():
-        text_entries = [entry for entry in entries if entry.get("format") == "text"]
-        python_entries = [entry for entry in entries if entry.get("format") == "python"]
-        sources = text_entries + python_entries
+        sources = [row for row in entries if row.get("format") in {"text", "python"}]
+        text_count = sum(row["exists"] for row in sources if row["format"] == "text")
+        python_count = sum(row["exists"] for row in sources if row["format"] == "python")
         changed = sum(row["hash_matches"] is False for row in sources)
         unknown = sum(row["hash_matches"] is None for row in sources)
         html_entries = [entry for entry in entries if entry.get("format") == "html"]
         lines.append(
-            f"- `{_md(agent_id)}` text files={len(text_entries)}, HTML exports={len(html_entries)}, "
-            f"Python files={len(python_entries)}, source hashes changed or missing={changed}, "
+            f"- `{_md(agent_id)}` text files={text_count}, HTML exports={len(html_entries)}, "
+            f"Python files={python_count}, source hashes changed or missing={changed}, "
             f"source hashes without review baseline={unknown}"
         )
+        for row in sources:
+            match = row["hash_matches"]
+            line = (
+                f"  - {row['format']} `{_md(row['path'])}` exists={row['exists']} "
+                f"hash_matches={match if match is not None else 'unknown'} "
+                f"sha256 `{row['sha256'] or 'unavailable'}`"
+            )
+            if row["reference_task_id"] is not None:
+                line += f" reviewed in task `{_md(row['reference_task_id'])}`"
+            if match is False:
+                line += f" reviewed_sha256 `{row['reviewed_sha256']}`"
+            lines.append(line)
         for entry in html_entries:
             lines.append(
                 f"  - HTML `{_md(entry.get('path'))}` task `{_md(entry.get('task_id'))}` "

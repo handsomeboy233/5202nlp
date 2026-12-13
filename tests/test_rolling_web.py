@@ -1,0 +1,286 @@
+"""Offline regressions for web jobs, role privacy and provider selection."""
+
+import json
+import os
+import shutil
+import subprocess
+
+import pytest
+
+from nlp_agents.providers import ProviderError
+from nlp_agents.team import ScriptedTeamProvider
+from nlp_agents.team_web import APIError, ChatApplication
+
+
+def _call(tool, **kwargs):
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": "fake-" + tool,
+                "type": "function",
+                "function": {"name": tool, "arguments": json.dumps(kwargs)},
+            }
+        ],
+    }
+
+
+def _session(scenario_root, replies, **options):
+    def factory(agent, state, budget):
+        script = replies[agent] if isinstance(replies, dict) else replies
+        return ScriptedTeamProvider(agent, script, state)
+
+    app = ChatApplication(
+        scenario_root, scenario_root.parent / "web", allow_live=True, provider_factory=factory
+    )
+    snap = app.create_session(
+        {
+            "profile": "scenario_1_software_engineering",
+            "provider": "school",
+            "task": "Check a draft",
+            "max_requests": 4,
+            **options,
+        }
+    )
+    return app, app.records[snap["id"]]
+
+
+def _run(app, record, **body):
+    app.start_run(record, body)
+    record.thread.join(5)
+    assert not record.thread.is_alive()
+    return app.snapshot(record, "lead")
+
+
+@pytest.mark.parametrize("last_batch", [1, 3])
+def test_manual_limit_preserves_exact_turn_and_resumes_once(scenario_root, last_batch):
+    script = [_call("count_words", text="test")] * 4 + [_call("finish_task", summary="Done")]
+    app, rec = _session(scenario_root, script)
+    _run(app, rec, steps=3)
+    snap = _run(app, rec, steps=last_batch)
+    assert snap["job"]["status"] == "error"
+    assert snap["job"]["error"]["code"] == "budget_exhausted"
+    assert snap["job"]["steps_completed"] == 1
+    assert snap["summary"]["tasks"]["1"]["status"] == "budget_exhausted"
+    assert snap["summary"]["active_item"]["recipient"] == "lead"
+    with pytest.raises(APIError, match="预算"):
+        app.start_run(rec, {"steps": 1})
+    change = app.raise_budget(rec, {"max_requests": 5})
+    assert "未找到" not in change["message"]
+    assert change["summary"]["budget"]["requests_used"] == 4
+    result = _run(app, rec, auto=True)
+    assert result["summary"]["tasks"]["1"]["delivered"] is True
+    assert result["summary"]["budget"]["requests_used"] == 5
+    assert result["job"]["status"] == "done"
+
+
+def test_last_request_preserves_human_reply_before_budget_stop(scenario_root):
+    script = [_call("count_words", text="abc")] * 3 + [_call("ask_human", question="Scope?")]
+    app, rec = _session(scenario_root, script + [_call("finish_task", summary="Done")])
+    snap = _run(app, rec, auto=True)
+    assert snap["job"]["status"] == "paused"
+    assert not snap["summary"]["budget"]["exhausted"]
+    reply = app.reply(rec, {"request_id": snap["pending"]["request_id"], "text": "Small"})
+    assert reply["summary"]["budget"]["exhausted"]
+    assert reply["summary"]["tasks"]["1"]["status"] == "budget_exhausted"
+    app.raise_budget(rec, {"max_requests": 5})
+    assert _run(app, rec, auto=True)["summary"]["tasks"]["1"]["delivered"]
+
+
+@pytest.mark.parametrize("auto", [False, True])
+def test_mismatched_provider_cannot_start_job(scenario_root, auto):
+    app, rec = _session(scenario_root, [_call("finish_task", summary="Done")])
+    rec.meta["provider"] = "deepseek"
+    before = rec.session_path.read_bytes()
+    with pytest.raises(APIError) as exc:
+        app.start_run(rec, {"auto": auto})
+    assert exc.value.status == 409
+    assert exc.value.code == "provider_mismatch"
+    assert rec.session_path.read_bytes() == before
+
+
+def test_provider_diagnostic_is_not_a_channel_message(scenario_root, monkeypatch):
+    app, rec = _session(scenario_root, [])
+
+    def fail(self, messages, tools):
+        raise ProviderError("Private draft text in provider diagnostic")
+
+    monkeypatch.setattr(ScriptedTeamProvider, "respond", fail)
+    snap = _run(app, rec, steps=1)
+    assert snap["job"]["status"] == "error"
+    assert "Private draft" in rec.session_path.read_text()
+    for channel in ["group", "dev"]:
+        assert "Private draft" not in json.dumps(app.snapshot(rec, channel))
+
+
+def test_interrupted_approval_is_flagged_only_to_its_role(scenario_root):
+    app, rec = _session(
+        scenario_root, [_call("execute_python", code="print(1)")], require_execution_approval=True
+    )
+    snapshot = _run(app, rec, steps=1)
+    pending = snapshot["pending"]
+    runtime = app._load_runtime(rec, with_factory=False)
+    runtime.state["pending_human"]["execution_claimed_at"] = pending_time = "2026-01-01T00:00:00Z"
+    runtime._save()
+    assert app.snapshot(rec, "lead")["pending"]["execution_claimed"] is True
+    assert app.snapshot(rec, "group")["pending"] is None
+    assert pending_time not in json.dumps(app.snapshot(rec, "dev"))
+    with pytest.raises(APIError) as exc:
+        app.reply(rec, {"request_id": pending["request_id"], "decision": "approve"})
+    assert exc.value.status == 409
+    assert exc.value.code == "approval_in_progress"
+
+
+def test_stop_before_output_recovery_waits_for_explicit_resume(scenario_root, monkeypatch):
+    script = [{"finish_reason": "length"}, _call("finish_task", summary="Recovered")]
+    app, rec = _session(scenario_root, script)
+    respond = ScriptedTeamProvider.respond
+
+    def stop_then_return(self, messages, tools):
+        app.stop_run(rec)
+        return respond(self, messages, tools)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(ScriptedTeamProvider, "respond", stop_then_return)
+        snap = _run(app, rec, auto=True)
+    assert snap["job"]["status"] == "paused"
+    assert snap["summary"]["budget"]["requests_used"] == 1
+    assert snap["can_retry_output_limit"] is True
+    assert not snap["summary"]["queue_length"]
+    assert json.loads(rec.session_path.read_text())["config"]["requested_output_tokens"] == 4096
+    resumed = _run(app, rec, auto=True)
+    assert resumed["summary"]["tasks"]["1"]["delivered"]
+    assert resumed["summary"]["budget"]["requests_used"] == 2
+    assert resumed["can_retry_output_limit"] is False
+
+
+@pytest.mark.parametrize("quota", [4, 5])
+def test_budget_raise_retries_failed_sibling_once_before_remaining_queue(scenario_root, quota):
+    batch = _call("delegate_task", recipient="dev", task="Read draft")
+    second = _call("delegate_task", recipient="qa", task="Review test")["tool_calls"][0]
+    batch["tool_calls"].append({**second, "id": "second-delegation"})
+    done = _call("finish_task", summary="Reviewed")
+    scripts = {
+        "lead": [_call("count_words", text="abc")] * 2 + [batch, done],
+        "dev": [],  # raises an offline ProviderError during the first wave
+        "qa": [done],
+    }
+    app, rec = _session(scenario_root, scripts, max_requests=quota)
+    stopped = _run(app, rec, auto=True)
+    assert stopped["summary"]["budget"]["exhausted"]
+    assert stopped["job"]["steps_completed"] == quota
+    assert stopped["summary"]["queue"][0]["recipient"] == "qa"
+    scripts["dev"] = [done]
+    raised = app.raise_budget(rec, {"max_requests": quota + 1})
+    assert raised["budget_change"]["requeued"]
+    assert [row["recipient"] for row in raised["summary"]["queue"]][:2] == ["dev", "qa"]
+    retried = _run(app, rec, auto=True)
+    assert retried["summary"]["budget"]["requests_used"] == quota + 1
+    assert retried["summary"]["queue"][0]["recipient"] == "qa"
+    # A normal limit stop now must not reactivate the already completed dev.
+    raised = app.raise_budget(rec, {"max_requests": 8})
+    assert not raised["budget_change"]["requeued"]
+    assert raised["summary"]["queue"][0]["recipient"] == "qa"
+    result = _run(app, rec, auto=True)
+    assert result["summary"]["tasks"]["1"]["delivered"]
+    assert result["summary"]["budget"]["requests_used"] == quota + 3
+
+
+def test_step_cap_retains_active_turn_without_replaying_a_failed_request(scenario_root):
+    app, rec = _session(
+        scenario_root,
+        [
+            _call("count_words", text="simple"),
+            _call("finish_task", summary="Ready"),
+        ],
+    )
+    runtime = app._load_runtime(rec, with_factory=False)
+    runtime.state["budget"]["max_steps"] = 1
+    runtime._save()
+    stopped = _run(app, rec, steps=3)
+    assert stopped["summary"]["budget"]["exhausted_reason"] == "step_budget"
+    assert stopped["job"]["steps_completed"] == 1
+    assert stopped["job"]["max_steps"] == 1
+    raised = app.raise_budget(rec, {"max_requests": 5})
+    assert not raised["budget_change"]["requeued"]
+    assert _run(app, rec, auto=True)["summary"]["tasks"]["1"]["delivered"]
+
+
+@pytest.mark.ui
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_path):
+    app, rec = _session(scenario_root, [{"finish_reason": "length"}])
+    snap = _run(app, rec, steps=1)
+    config = app.config_payload()
+    for provider in config["providers"]:
+        provider["model"] = "synthetic"
+    # The browser only receives synthetic data. Every write is intercepted.
+    fixture = json.dumps({"config": config, "snapshot": snap}).replace("<", "\\u003c")
+    harness = """
+    const {config, snapshot} = FIXTURE;
+    let writes = 0;
+    let loads = 0;
+    window.fetch = async (url, options) => {
+      if (options.method !== 'GET') {
+        writes++;
+        throw new Error('unexpected write');
+      }
+      if (url === '/api/config') {
+        if (++loads > 1) config.providers.find(p => p.id === 'school').configured = false;
+        return Response.json(config);
+      }
+      if (url === '/api/sessions') return Response.json({sessions: [snapshot]});
+      return Response.json(snapshot);
+    };
+    window.addEventListener('load', async () => {
+      const wait = () => new Promise(resolve => setTimeout(resolve, 100));
+      const get = id => document.getElementById(id);
+      await wait();
+      if (get('continueBar').hidden || get('continueBtn').disabled) return;
+      get('newSessionBtn').click();
+      await wait();
+      if (!get('createSessionBtn').disabled || document.querySelector('[name=model-provider]:checked')) return;
+      document.querySelector('input[value=deepseek]').click();
+      if (get('createSessionBtn').disabled) return;
+      get('taskInput').value = 'Offline only';
+      for (const value of ['', '4.9', '1e2', '3', '513']) {
+        get('budgetInput').value = value;
+        get('createSessionBtn').click();
+        await wait();
+        if (get('newSessionError').hidden || writes) return;
+      }
+      document.body.dataset.passed = 'yes';
+    });
+    """.replace("FIXTURE", fixture)
+    html = (app.web_ui_dir / "index.html").read_text()
+    html = html.replace(
+        '<script src="/app.js" defer></script>',
+        f'<script>{harness}</script><script src="app.js"></script>',
+    )
+    (tmp_path / "index.html").write_text(html)
+    shutil.copy(app.web_ui_dir / "app.js", tmp_path / "app.js")
+    page = (tmp_path / "index.html").as_uri() + f"?session={rec.id}&channel=lead"
+    rendered = subprocess.run(
+        [
+            "chromium",
+            "--headless=new",
+            "--no-sandbox",
+            "--disable-background-networking",
+            "--no-first-run",
+            "--no-proxy-server",
+            "--host-resolver-rules=MAP * 0.0.0.0",
+            f"--user-data-dir={tmp_path / 'browser'}",
+            "--virtual-time-budget=2000",
+            "--dump-dom",
+            page,
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    assert 'data-passed="yes"' in rendered.stdout

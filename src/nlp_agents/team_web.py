@@ -1118,6 +1118,7 @@ class ChatApplication:
             "kind": str(pending.get("kind", "")),
             "question": str(pending.get("question", "")),
             "preview": preview,
+            "execution_claimed": bool(pending.get("execution_claimed_at")),
         }
 
     def _public_files(self, runtime: TeamRuntime, agent_id: str) -> list[dict]:
@@ -1177,6 +1178,13 @@ class ChatApplication:
                 }
             )
         summary = runtime.summary()
+        # Provider diagnostics may quote a private conversation. Only expose
+        # their status code here and leave the original in the local session.
+        for entry in [summary, *summary["tasks"].values()]:
+            key = "last_error" if entry is summary else "error"
+            error = entry.get(key)
+            if isinstance(error, dict):
+                entry[key] = {"code": error.get("code")}
         # Human review notes are not channel messages. Keep the verdict only.
         for review in summary["acceptance"].values():
             review.pop("evidence", None)
@@ -1232,6 +1240,10 @@ class ChatApplication:
             "summary": summary,
             "current_task_id": current_task_id,
             "can_start_next_task": can_start_next_task,
+            "can_retry_output_limit": (
+                job.get("status") != "running"
+                and self._output_limit_recovery(runtime)["status"] == "ready"
+            ),
             "execution_policy": {
                 "require_execution_approval": approval_required,
                 "sandbox_read_only": not approval_required,
@@ -1504,6 +1516,7 @@ class ChatApplication:
                 raise APIError(self._status_for_code(exc.code), exc.code, str(exc)) from exc
             except (WorkspaceError, ProviderError) as exc:
                 raise APIError(409, getattr(exc, "code", "reply_failed"), "回复处理失败") from exc
+            self._settle_budget(runtime)
             self._write_meta(record)
             agent_id = pending.get("agent_id") if isinstance(pending, dict) else None
             channel = (
@@ -1558,7 +1571,6 @@ class ChatApplication:
         try:
             runtime = self._load_runtime(record, with_factory=False)
             state = runtime.state
-            backup = copy.deepcopy(state)
             budget = state["budget"]
             current = int(budget["max_requests"])
             used = int(budget["requests_used"])
@@ -1599,29 +1611,40 @@ class ChatApplication:
                 "request_budget",
                 "step_budget",
             }
+            # A failed attempt can consume the final request with untouched
+            # siblings still queued. A normal limit stop, in contrast, may
+            # retain a retry_item from an earlier, already completed retry.
+            failed_step = bool(
+                task
+                and isinstance(task_error, dict)
+                and not budget_error
+                and (
+                    task["status"] == "budget_exhausted"
+                    or (task["status"] == "failed" and (used >= current or used_steps >= old_steps))
+                )
+            )
             needs_retry = bool(
                 task
                 and not task.get("delivered")
                 and task.get("status") != "delivered"
-                and (task.get("status") == "budget_exhausted" or budget_error)
+                and (task.get("status") == "budget_exhausted" or budget_error or failed_step)
             )
             queue_pending = bool(state.get("queue"))
             active_pending = state.get("active_item") is not None
             human_pending = state.get("pending_human") is not None
             can_retry = bool(
                 needs_retry
-                and not queue_pending
+                and failed_step
                 and not active_pending
                 and not human_pending
                 and verdict in {None, "unreviewed"}
                 and self._retry_context_available(state, task_id, task)
             )
             if needs_retry and task is not None:
-                if active_pending or queue_pending:
-                    task["status"] = "running"
-                    task["error"] = None
-                elif can_retry:
+                if can_retry:
                     task["status"] = "failed"
+                elif not failed_step and (active_pending or queue_pending):
+                    task["status"] = "running"
                     task["error"] = None
                 else:
                     task["status"] = "failed"
@@ -1648,21 +1671,22 @@ class ChatApplication:
                 requeued=can_retry,
                 reason="explicit_raise",
             )
-            runtime._save()
             if can_retry:
+                # retry_task saves once with both the raised limit and the
+                # failed work at the front of the original queue.
                 try:
                     runtime.retry_task(
                         task_id,
                         "Explicit budget raise requeues the saved retry context.",
                     )
                 except TeamError as exc:
-                    runtime.state = backup
-                    runtime._save()
                     raise APIError(
                         self._status_for_code(getattr(exc, "code", None)),
                         getattr(exc, "code", "retry_unavailable"),
                         str(exc),
                     ) from exc
+            else:
+                runtime._save()
 
             if can_retry:
                 notice = (
@@ -1671,10 +1695,10 @@ class ChatApplication:
                 )
             elif human_pending:
                 notice = f"预算上限已从 {current} 提高到 {target}；当前待处理回复保持不变。"
-            elif queue_pending:
+            elif (queue_pending or active_pending) and not failed_step:
                 notice = (
                     f"预算上限已从 {current} 提高到 {target}；"
-                    "现有队列会继续执行，累计用量保持不变。"
+                    "已保留进行中的工作，累计用量保持不变。"
                 )
             elif needs_retry:
                 notice = (
@@ -1717,6 +1741,9 @@ class ChatApplication:
             return 404
         if code in {
             "already_answered",
+            "approval_in_progress",
+            "session_busy",
+            "stale_session",
             "waiting_human",
             "budget_exhausted",
             "budget_not_increased",
@@ -1765,10 +1792,10 @@ class ChatApplication:
             "工作进度与累计用量已保留，请新建会话或缩短单次输出后重试。"
         )
 
-    def _auto_recover_output_limit(
+    def _output_limit_recovery(
         self, runtime: TeamRuntime, *, task_id: str | None = None
     ) -> dict:
-        """Resume one saved truncated turn in auto mode, with bounded cap growth."""
+        """Check whether a saved truncated turn can resume without mutating it."""
         state = runtime.state
         if state.get("pending_human") is not None:
             return {"status": "blocked", "reason": "pending_human"}
@@ -1798,11 +1825,20 @@ class ChatApplication:
         # Use only the exact saved work item; retry_task must never infer a new one.
         if not runtime._valid_retry_item(task.get("retry_item"), selected):
             return {"status": "unrecoverable"}
+        return {"status": "ready", "task_id": selected, "old_cap": current, "new_cap": next_cap}
+
+    def _auto_recover_output_limit(
+        self, runtime: TeamRuntime, *, task_id: str | None = None
+    ) -> dict:
+        """Resume one saved truncated turn in auto mode, with bounded cap growth."""
+        plan = self._output_limit_recovery(runtime, task_id=task_id)
+        if plan["status"] != "ready":
+            return plan
         try:
             result = runtime.retry_task(
-                selected,
+                plan["task_id"],
                 AUTO_OUTPUT_RETRY_REASON,
-                max_output_tokens=next_cap,
+                max_output_tokens=plan["new_cap"],
                 automatic=True,
             )
         except TeamError as exc:
@@ -1810,13 +1846,35 @@ class ChatApplication:
             if code in {"waiting_human", "task_active", "budget_exhausted"}:
                 return {"status": "blocked", "reason": code}
             return {"status": "unrecoverable"}
-        return {
-            "status": "retried",
-            "task_id": selected,
-            "old_cap": current,
-            "new_cap": next_cap,
-            "result": result,
-        }
+        return {**plan, "status": "retried", "result": result}
+
+    @staticmethod
+    def _settle_budget(runtime: TeamRuntime) -> bool:
+        """Preserve unfinished work when the last allowed request or step completes."""
+        state = runtime.state
+        budget = state["budget"]
+        if budget["exhausted"]:
+            return True
+        if budget["requests_used"] >= budget["max_requests"]:
+            reason = "request_budget"
+        elif budget["steps_used"] >= budget["max_steps"]:
+            reason = "step_budget"
+        else:
+            return False
+        task = state["tasks"].get(state["active_task_id"])
+        if (
+            state["pending_human"] is None
+            and (state["active_item"] or state["queue"])
+            and task
+            and task["status"] not in {"failed", "delivered"}
+        ):
+            runtime._exhaust_budget(reason, resumable=True)
+        return True
+
+    @staticmethod
+    def _check_provider(record: _SessionRecord, runtime: TeamRuntime) -> None:
+        if record.meta["provider"] != runtime.state["provider"]["name"]:
+            raise APIError(409, "provider_mismatch", "会话与运行配置的模型提供方不一致，已停止调用")
 
     def start_run(self, record: _SessionRecord, body: object) -> dict:
         if not isinstance(body, dict):
@@ -1845,35 +1903,26 @@ class ChatApplication:
             with record.job_lock:
                 if record.job.get("status") == "running":
                     raise APIError(409, "job_busy", "会话已有运行中的任务")
-            auto_quota = steps
-            if auto:
-                try:
-                    runtime = self._load_runtime(record, with_factory=False)
-                except (TeamError, WorkspaceError, ScenarioError) as exc:
-                    raise APIError(409, "invalid_state", "会话状态无法读取") from exc
-                state = runtime.state
-                if state.get("pending_human") is not None:
-                    raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
-                budget = state["budget"]
-                remaining_requests = max(
-                    0, int(budget["max_requests"]) - int(budget["requests_used"])
-                )
-                remaining_steps = max(0, int(budget["max_steps"]) - int(budget["steps_used"]))
-                if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
-                    raise APIError(
-                        409,
-                        "budget_exhausted",
-                        "会话预算已用尽，请先显式提高预算",
-                    )
-                auto_quota = min(remaining_requests, remaining_steps)
-                # Resume a persisted truncated turn before the worker can observe
-                # an empty queue and report a misleading idle completion.
-                self._auto_recover_output_limit(runtime)
+            try:
+                runtime = self._load_runtime(record, with_factory=False)
+            except (TeamError, WorkspaceError, ScenarioError) as exc:
+                raise APIError(409, "invalid_state", "会话状态无法读取") from exc
+            self._check_provider(record, runtime)
+            state = runtime.state
+            if state["pending_human"] is not None:
+                raise APIError(409, "waiting_human", "请先审阅并回复待处理请求")
+            if self._settle_budget(runtime):
+                raise APIError(409, "budget_exhausted", "会话预算已用尽，请先显式提高预算")
+            budget = state["budget"]
+            quota = min(
+                budget["max_requests"] - budget["requests_used"],
+                budget["max_steps"] - budget["steps_used"],
+            )
             with record.job_lock:
                 record.job = {
                     "status": "running",
                     "steps_completed": 0,
-                    "max_steps": auto_quota,
+                    "max_steps": quota if auto else min(steps, quota),
                     "pause_requested": False,
                     "auto": auto,
                     "mode": "auto" if auto else "steps",
@@ -1926,6 +1975,7 @@ class ChatApplication:
         try:
             with record.lock:
                 runtime = self._load_runtime(record, with_factory=True)
+                self._check_provider(record, runtime)
                 # Web chat opts in to generic collaboration guidance; the CLI
                 # runtime keeps its original step-only behavior and prompts.
                 runtime.collaborative_mode = True
@@ -1934,9 +1984,13 @@ class ChatApplication:
                 else:
                     final_status, error_payload = self._run_step_worker(record, runtime, steps)
                 with record.job_lock:
-                    if bool(record.job.get("pause_requested")) and final_status != "error":
+                    if (
+                        record.job.get("pause_requested")
+                        and final_status == "done"
+                        and (runtime.state["active_item"] or runtime.state["queue"])
+                    ):
                         final_status = "paused"
-        except (TeamError, WorkspaceError, ScenarioError, ProviderError) as exc:
+        except (APIError, TeamError, WorkspaceError, ScenarioError, ProviderError) as exc:
             final_status = "error"
             error_payload = {
                 "code": str(getattr(exc, "code", "job_failed")),
@@ -1957,36 +2011,23 @@ class ChatApplication:
     def _run_step_worker(
         self, record: _SessionRecord, runtime: TeamRuntime, steps: int
     ) -> tuple[str, dict | None]:
-        final_status = "done"
-        error_payload: dict | None = None
-        completed = 0
-        while completed < steps:
+        initial_steps = runtime.state["budget"]["steps_used"]
+        for _ in range(steps):
             with record.job_lock:
                 if bool(record.job.get("pause_requested")):
                     return "paused", None
-            outcomes = [runtime.step()]
-            stop = False
-            for outcome in outcomes:
-                completed += 1
-                with record.job_lock:
-                    record.job["steps_completed"] = completed
-                status = str(outcome.get("status", ""))
-                if status == "waiting_human":
-                    final_status = "paused"
-                    stop = True
-                    break
-                if status in _FINISHED_STEP_STATUSES:
-                    final_status = "done"
-                    stop = True
-                    break
-                if status in _FAILED_STEP_STATUSES:
-                    final_status = "error"
-                    error_payload = self._job_error_payload(runtime, status)
-                    stop = True
-                    break
-            if stop:
-                break
-        return final_status, error_payload
+            status = runtime.step()["status"]
+            with record.job_lock:
+                record.job["steps_completed"] = runtime.state["budget"]["steps_used"] - initial_steps
+            if status == "waiting_human":
+                return "paused", None
+            if status in _FINISHED_STEP_STATUSES:
+                return "done", None
+            if status in _FAILED_STEP_STATUSES:
+                return "error", self._job_error_payload(runtime, status)
+            if self._settle_budget(runtime):
+                return "error", self._job_error_payload(runtime, "budget_exhausted")
+        return "done", None
 
     def _run_auto_worker(
         self, record: _SessionRecord, runtime: TeamRuntime
@@ -2017,28 +2058,27 @@ class ChatApplication:
                 remaining_steps,
             )
             if quota <= 0:
-                if budget.get("exhausted") or remaining_requests <= 0 or remaining_steps <= 0:
-                    if not budget.get("exhausted") and (
-                        runtime.state["active_item"] or runtime.state["queue"]
-                    ):
-                        reason = "request_budget" if remaining_requests <= 0 else "step_budget"
-                        runtime._exhaust_budget(reason, resumable=True)
+                if self._settle_budget(runtime):
                     return "error", self._job_error_payload(runtime, "budget_exhausted")
                 return "done", None
+            # Siblings can consume budget even if an earlier failure prevents
+            # applying their replies. Count all reserved steps in that wave.
+            prior_steps = budget["steps_used"]
             outcomes = runtime.step_wave(max_parallel=quota)
+            with record.job_lock:
+                record.job["steps_completed"] = completed + budget["steps_used"] - prior_steps
             outcomes = [item for item in outcomes if isinstance(item, dict)]
             if not outcomes:
                 return "done", None
             terminal_status: str | None = None
             for outcome in outcomes:
-                completed += 1
-                with record.job_lock:
-                    record.job["steps_completed"] = completed
                 status = str(outcome.get("status", ""))
                 if status not in NONTERMINAL_STEP_STATUSES:
                     terminal_status = status
                     break
             if terminal_status is None:
+                if self._settle_budget(runtime):
+                    return "error", self._job_error_payload(runtime, "budget_exhausted")
                 continue
             if terminal_status == "waiting_human":
                 return "paused", None

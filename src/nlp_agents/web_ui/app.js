@@ -799,8 +799,10 @@
     if (snapshot.pending || waitingHumanRoles(snapshot).length > 0) return false;
     if (snapshot.busy || snapshot.job?.status === 'running') return false;
     if (budgetStats(snapshot).exhausted) return false;
-    if (!hasQueuedWork(snapshot)) return false;
-    return true;
+    if (snapshot.can_retry_output_limit) return true;
+    if (effectiveTaskStatus(currentTaskRecord(snapshot)) === 'failed') return false;
+    return hasQueuedWork(snapshot) && (state.continueVisible ||
+      ['paused', 'idle', 'done'].includes(snapshot.job?.status));
   }
 
   function shouldAutoRun(snapshot) {
@@ -916,6 +918,9 @@
       return safeErrorMessage(error.message, 'No safe recovery context was found. Start a new session or send a new message in the role channel.');
     }
     if (code === 'invalid_state') return 'The session state is invalid. Start a new session.';
+    if (code === 'provider_mismatch') return 'The saved provider differs from the session configuration. Model calls were blocked. · 模型配置不一致，已停止调用';
+    if (code === 'provider_not_configured') return 'The selected model provider is not configured, so this cannot run. · 模型服务未配置';
+    if (code === 'approval_in_progress') return 'This approval may already have run. Check its outcome before rejecting. · 此审批可能已执行，请先核对结果';
     if (code === 'stale_task') {
       return 'This session has already advanced to another task. Your text is still in the composer; refresh and try again. · 当前任务已变化。文字仍保留在输入框，请刷新后重试。';
     }
@@ -929,7 +934,7 @@
       return 'The next task request is incomplete. Your text is still in the composer. · 下一题请求不完整，文字仍保留在输入框。';
     }
     if (error.status === 409) {
-      if (/budget/i.test(error.message)) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
+      if (code === 'budget_exhausted' || /budget/i.test(error.message)) return 'The request budget is exhausted. Raise it explicitly in Team details. · 请求预算已用尽';
       if (code === 'waiting_human') return 'Please resolve the pending review or reply first. · 请先处理待审阅或待回复事项';
       if (code === 'task_busy' || code === 'job_busy') return 'The team is still working. Wait for it to finish, then try again. · 团队仍在处理，请完成后再试';
       return 'Another operation is running in this session. Try again shortly.';
@@ -1591,13 +1596,14 @@
 
     const pendingButtons = document.querySelectorAll('[data-pending-action]');
     for (const button of pendingButtons) {
-      button.disabled = state.writeDepth > 0 || state.replyBusy;
+      button.disabled = state.writeDepth > 0 || state.replyBusy ||
+        (button.dataset.pendingAction === 'approve' && snapshot?.pending?.execution_claimed === true);
       button.classList.toggle('is-loading', state.replyBusy);
     }
     const pendingInput = document.getElementById('pendingReplyInput');
     if (pendingInput) pendingInput.readOnly = state.writeDepth > 0;
     if (els.continueBtn) {
-      const canContinue = state.continueVisible && canRunExplicitly();
+      const canContinue = canRunExplicitly();
       els.continueBar.hidden = !canContinue;
       els.continueBtn.disabled = state.writeDepth > 0 || state.runBusy;
       els.continueBtn.classList.toggle('is-loading', state.runBusy);
@@ -1605,14 +1611,16 @@
       if (els.continueText && canContinue) {
         els.continueText.textContent = state.runBusy
           ? 'Starting the automatic run…'
-          : 'The automatic run has not started yet. Restart it here.';
+          : snapshot.can_retry_output_limit
+            ? 'The last reply was truncated. Continue to retry with a higher output limit. Model charges may apply.'
+            : 'Saved work is ready to continue.';
       }
     }
   }
 
   function renderContinueBar() {
     if (!els.continueBar) return;
-    const show = state.continueVisible && canRunExplicitly();
+    const show = canRunExplicitly();
     els.continueBar.hidden = !show;
   }
 
@@ -2032,6 +2040,7 @@
     const signature = [
       pending.request_id,
       pending.kind,
+      pending.execution_claimed,
       pending.agent_id,
       pending.question,
       safeStringify(pending.preview)
@@ -2084,6 +2093,10 @@
     }
 
     if (pending.kind === 'approval' && pending.preview) {
+      if (pending.execution_claimed) {
+        body.appendChild(makeNode('p', 'job-note is-warning',
+          'An earlier approval may already have run. Check its outcome before rejecting. Approval cannot be repeated.'));
+      }
       body.appendChild(renderPreview(pending.preview));
     }
 
@@ -2641,9 +2654,12 @@
     parent.appendChild(wrapper);
   }
 
+  function parseBudget(value) {
+    return /^\d+$/.test(value) && Number.isSafeInteger(Number(value)) ? Number(value) : NaN;
+  }
+
   function validBudgetTarget(value, stats, limits) {
-    const target = Number.parseInt(value, 10);
-    if (!Number.isFinite(target)) return false;
+    const target = parseBudget(value);
     if (!stats.maxKnown) return false;
     return target > stats.max && target >= limits.min && target <= limits.max;
   }
@@ -2653,7 +2669,7 @@
     if (!snapshot || String(snapshot.id) !== String(sessionId)) return;
     const stats = budgetStats(snapshot);
     const limits = budgetLimits();
-    const target = Number.parseInt(rawValue, 10);
+    const target = parseBudget(rawValue);
     if (!validBudgetTarget(rawValue, stats, limits)) {
       showError(`The new budget must be greater than ${stats.max} and no more than ${limits.max} requests.`);
       return;
@@ -3384,9 +3400,11 @@
     state.newSessionProfiles = safeArray(config.profiles);
     state.newSessionProviders = safeArray(config.providers);
     state.newSessionProfile = config.profiles[0]?.id || '';
-    const configured = config.providers.find((p) => p.id === 'school' && p.configured === true)
-      || config.providers.find((provider) => provider.configured === true);
-    state.newSessionProvider = configured?.id || config.providers[0]?.id || '';
+    const school = config.providers.find((p) => p.id === 'school');
+    // Keep other live providers opt-in even if only one is configured.
+    state.newSessionProvider = config.allow_live
+      ? (school?.configured === true ? school.id : '')
+      : (school?.id || config.providers[0]?.id || '');
     applyGitOption(config);
     renderProfileCards();
     renderProviderCards();
@@ -3557,8 +3575,10 @@
     let note = '';
     if (!live) {
       note = 'Models are not enabled. Starting a task only creates and saves a session; models will not run.';
-    } else if (provider && !provider.configured) {
-      note = 'The selected model provider is not configured. Starting a task only creates a session; it will not run automatically.';
+    } else if (!provider) {
+      note = 'The school provider is not configured. Select a configured provider explicitly to run a task.';
+    } else if (!provider.configured) {
+      note = 'The selected model provider is not configured. Choose a configured provider before starting.';
     }
     if (note) {
       els.newSessionNotice.hidden = false;
@@ -3571,7 +3591,7 @@
     if (canRun) {
       els.newSessionCostNote.textContent = 'Starting a task creates a session and runs automatically until it finishes, needs your reply or approval, is stopped, or runs out of budget. Model calls may incur charges.';
     } else if (live) {
-      els.newSessionCostNote.textContent = 'The selected model provider is not configured; starting a task only creates and saves a session.';
+      els.newSessionCostNote.textContent = 'Starting a task with a configured provider may incur charges.';
     } else {
       els.newSessionCostNote.textContent = 'Models are not enabled; starting a task only creates and saves a session.';
     }
@@ -3583,19 +3603,10 @@
       !state.newSessionProviders.length;
   }
 
-  function normalizeBudgetValue() {
-    const limits = budgetLimits();
-    let value = Number.parseInt(els.budgetInput.value, 10);
-    if (!Number.isFinite(value)) value = limits.default;
-    value = clamp(value, limits.min, limits.max);
-    els.budgetInput.value = String(value);
-    return value;
-  }
-
   function stepBudget(delta) {
     const limits = budgetLimits();
-    let value = Number.parseInt(els.budgetInput.value, 10);
-    if (!Number.isFinite(value)) value = limits.default;
+    let value = parseBudget(els.budgetInput.value);
+    if (!Number.isFinite(value)) value = limits.min;
     value = clamp(value + delta, limits.min, limits.max);
     els.budgetInput.value = String(value);
   }
@@ -3623,7 +3634,13 @@
       showNewSessionError('Choose a model provider.');
       return;
     }
-    const maxRequests = normalizeBudgetValue();
+    const maxRequests = parseBudget(els.budgetInput.value);
+    const limits = budgetLimits();
+    if (!Number.isFinite(maxRequests) || maxRequests < limits.min || maxRequests > limits.max) {
+      showNewSessionError(`Enter a whole request budget between ${limits.min} and ${limits.max}.`);
+      els.budgetInput.focus();
+      return;
+    }
     const title = els.sessionTitle.value.trim();
     const body = {
       profile: state.newSessionProfile,
@@ -3657,8 +3674,10 @@
       loadSessions({ silent: true });
       announce('Session created.');
       const activeSnapshot = state.snapshot;
+      if (state.sessionId !== snapshot.id || activeSnapshot?.id !== snapshot.id ||
+          activeSnapshot.provider !== body.provider) return;
       if (!state.loadError && shouldAutoRun(activeSnapshot)) {
-        const started = await runSession(activeSnapshot.id, { auto: true, source: 'create' });
+        const started = await runSession(snapshot.id, { auto: true, source: 'create' });
         if (!started) state.continueVisible = true;
       } else {
         announce(state.config?.allow_live
@@ -4021,7 +4040,6 @@
     });
     els.budgetMinus?.addEventListener('click', () => stepBudget(-1));
     els.budgetPlus?.addEventListener('click', () => stepBudget(1));
-    els.budgetInput?.addEventListener('blur', normalizeBudgetValue);
 
     els.fileClose?.addEventListener('click', closeFileDialog);
     els.fileDialog?.addEventListener('cancel', () => {

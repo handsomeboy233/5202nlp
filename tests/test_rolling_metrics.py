@@ -1,0 +1,192 @@
+"""Offline checks for audit evidence collected from synthetic sessions."""
+
+import json
+
+import pytest
+
+from nlp_agents import evaluation
+from nlp_agents.slides import render_slides
+from nlp_agents.team import ScriptedTeamProvider, TeamRuntime
+
+
+@pytest.fixture
+def delivered(tmp_path, scenario_root):
+    def factory(role, state, budget):
+        replies = [
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": f"finish-{i}",
+                        "type": "function",
+                        "function": {
+                            "name": "finish_task",
+                            "arguments": '{"summary":"Delivered."}',
+                        },
+                    }
+                ],
+            }
+            for i in (1, 2)
+        ]
+        return ScriptedTeamProvider(role, replies, state)
+
+    runtime = TeamRuntime.create(
+        tmp_path / "session.json",
+        scenario_root,
+        "scenario_1_software_engineering",
+        provider_factory=factory,
+    )
+    runtime.start_task("1")
+    assert runtime.step()["status"] == "delivered"
+    return runtime
+
+
+def _report(scenario_root, runtime):
+    return evaluation.evaluate(scenario_root, [runtime.session_path])
+
+
+def _rows(report):
+    entries = report["scenarios"][0]["session"]["artifacts"]["lead"]
+    return {entry["path"]: entry for entry in entries}
+
+
+def test_reviewed_deletions_are_retained_but_not_counted_as_present(scenario_root, delivered):
+    workspace = delivered.workspaces["lead"]
+    workspace.write_text("a.md", "Original")
+    workspace.write_text("b.txt", "Old")
+    script = workspace.agent_dir / "removed.py"
+    workspace.write_python("removed.py", "print(1)")
+    delivered.accept_task("1", "Both files and Python reviewed")
+    workspace.update_text("a.md", "PRIVATE_SOURCE_MARKER")
+    workspace.delete_file("b.txt")
+    script.unlink()
+    workspace.write_text("new.txt", "Added")
+
+    report = _report(scenario_root, delivered)
+    rows = _rows(report)
+    assert rows["a.md"]["exists"] and rows["a.md"]["hash_matches"] is False
+    for path in ("b.txt", "removed.py"):
+        assert rows[path]["exists"] is False
+        assert rows[path]["hash_matches"] is False
+        assert rows[path]["reviewed_sha256"] and rows[path]["sha256"] is None
+    assert rows["new.txt"]["hash_matches"] is None
+    assert report["counts"]["ACCEPTED"] == 1
+    assert report["counts"]["NOT_RUN"] == 5
+    markdown = evaluation.render_markdown(report)
+    assert "PRIVATE_SOURCE_MARKER" not in markdown
+    assert rows["a.md"]["sha256"] in markdown
+    assert rows["removed.py"]["reviewed_sha256"] in markdown
+    assert "`removed.py` exists=False" in markdown
+    assert "`new.txt` exists=True hash_matches=unknown" in markdown
+    assert (
+        "`lead` text files=2, HTML exports=0, Python files=0, "
+        "source hashes changed or missing=3, source hashes without review baseline=1" in markdown
+    )
+
+
+@pytest.mark.parametrize("reapproved", [False, True])
+def test_shared_workspace_uses_latest_review(scenario_root, delivered, reapproved):
+    workspace = delivered.workspaces["lead"]
+    workspace.write_text("shared.md", "First")
+    delivered.accept_task("1", "First version reviewed")
+    delivered.start_task("2")
+    assert delivered.step()["status"] == "delivered"
+    workspace.update_text("shared.md", "Second")
+    delivered.accept_task("2", "Second version reviewed")
+    if reapproved:
+        workspace.update_text("shared.md", "Shared corrected copy")
+        delivered.accept_task("1", "Reviewed again after corrections")
+
+    path = delivered.session_path
+    state = json.loads(path.read_text())
+    state["acceptance"]["1"]["reviewed_at"] = "2026-11-01T10:00:00+08:00"
+    # An offset changes the ordering. Tied timestamps need review event order.
+    state["acceptance"]["2"]["reviewed_at"] = (
+        "2026-11-01T02:00:00+00:00" if reapproved else "2026-11-01T03:00:00+00:00"
+    )
+    path.write_text(json.dumps(state))
+    report = _report(scenario_root, delivered)
+    row = _rows(report)["shared.md"]
+    assert row["reference_task_id"] == ("1" if reapproved else "2")
+    assert row["hash_matches"] is True
+    assert report["rates"]["accepted"] == 2
+    assert report["aggregate"]["requests_used"] == 2
+    assert [task["requests_used"] for task in report["tasks"][:2]] == [1, 1]
+
+
+@pytest.mark.parametrize("verdict", ["ACCEPTED", "REJECTED", "UNREVIEWED"])
+def test_legacy_delivery_time_uses_finish_event_for_all_verdicts(scenario_root, delivered, verdict):
+    if verdict == "ACCEPTED":
+        delivered.accept_task("1", "Reviewed")
+    elif verdict == "REJECTED":
+        delivered.reject_task("1", "Incomplete")
+    path = delivered.session_path
+    state = json.loads(path.read_text())
+    state["tasks"]["1"].pop("finished_at")
+    state["tasks"]["1"].pop("requests_used")
+    state["tasks"]["1"]["started_at"] = "2026-11-01T02:45:00+00:00"
+    finish = next(event for event in state["event_log"] if event["type"] == "finish_task")
+    finish["timestamp"] = "2026-11-01T02:45:17+00:00"
+    path.write_text(json.dumps(state))
+
+    task = _report(scenario_root, delivered)["tasks"][0]
+    assert task["status"] == verdict
+    assert task["requests_used"] is None
+    assert task["terminal_at"] == finish["timestamp"]
+    assert task["wall_seconds"] == 17
+
+
+@pytest.mark.parametrize("link", ["workspace", "role", "export"])
+def test_export_requires_regular_workspace_and_artifact(scenario_root, delivered, link):
+    workspace = delivered.workspaces["lead"]
+    export = workspace.agent_dir / "deck.html"
+    workspace.write_text("deck.md", "One")
+    descriptor = render_slides(
+        workspace, "deck.md", "deck.html", "One", task_id="1", agent_id="lead"
+    )
+    delivered.state["exports"].append(descriptor)
+    delivered._save()
+    assert _rows(_report(scenario_root, delivered))["deck.html"]["hash_matches"] is True
+    target = {"workspace": export.parent.parent, "role": export.parent, "export": export}[link]
+    target.rename(target.with_name("moved.html"))
+    target.symlink_to(target.with_name("moved.html"))
+    row = _rows(_report(scenario_root, delivered))["deck.html"]
+    assert row["exists"] is False and row["hash_matches"] is False
+    assert row["actual_sha256"] is None
+
+
+def test_evaluation_keeps_counts_without_sharing_raw_dialogue(scenario_root, delivered):
+    path = delivered.session_path
+    state = json.loads(path.read_text())
+    messages = state["agents"]["lead"]["messages"]
+    messages.append({"role": "user", "content": "PRIVATE_MESSAGE_MARKER"})
+    state["event_log"][0]["content"] = "PRIVATE_EVENT_MARKER"
+    path.write_text(json.dumps(state))
+
+    report = _report(scenario_root, delivered)
+    session = report["scenarios"][0]["session"]
+    assert session["agent_message_counts"]["lead"] == len(messages)
+    assert session["event_count"] == len(state["event_log"])
+    target = path.parent / "report.md"
+    args = ["--scenario-dir", str(scenario_root), "--session", str(path), "--output", str(target)]
+    assert evaluation.main(args) == 0
+    assert "**UNREVIEWED**" in target.read_text()
+    for output in (json.dumps(report), evaluation.render_markdown(report), target.read_text()):
+        assert "PRIVATE_MESSAGE_MARKER" not in output
+        assert "PRIVATE_EVENT_MARKER" not in output
+
+
+def test_legacy_approval_without_snapshot_retains_unknown_hash(scenario_root, delivered):
+    delivered.workspaces["lead"].write_text("legacy.txt", "Content")
+    delivered.accept_task("1", "Legacy review")
+    path = delivered.session_path
+    state = json.loads(path.read_text())
+    state["tasks"]["1"].pop("reviewed_files")
+    path.write_text(json.dumps(state))
+
+    report = _report(scenario_root, delivered)
+    assert report["counts"]["ACCEPTED"] == 1
+    row = _rows(report)["legacy.txt"]
+    assert row["exists"] and row["hash_matches"] is None
+    assert row["reviewed_sha256"] is None and row["reference_task_id"] is None

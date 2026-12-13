@@ -32,10 +32,36 @@ class WorkspaceError(ValueError):
         self.code = code
 
 
+def html_export_digest(agent_dir: Path, relative: object) -> str | None:
+    """Check an existing slide export under the same path rules as the renderer."""
+    if not isinstance(relative, str) or not relative or "\x00" in relative or "\\" in relative:
+        return None
+    parts = relative.split("/")
+    if _WINDOWS_DRIVE_RE.match(relative) or any(not part or part.startswith(".") for part in parts):
+        return None
+    try:
+        if agent_dir.parent.is_symlink() or agent_dir.is_symlink():
+            return None
+        candidate = agent_dir
+        for part in parts:
+            candidate /= part
+            if candidate.is_symlink():
+                return None
+        if candidate.suffix.lower() != ".html" or not candidate.is_file():
+            return None
+        resolved = candidate.resolve(strict=True)
+        if not resolved.is_relative_to(agent_dir.resolve(strict=True)):
+            return None
+        with resolved.open("rb") as handle:
+            return hashlib.file_digest(handle, "sha256").hexdigest()
+    except (OSError, RuntimeError):
+        return None
+
+
 def source_manifest(agent_dir: Path) -> list[dict]:
     """Hash regular, in-bounds source files without returning their content."""
     entries = []
-    if agent_dir.is_symlink() or not agent_dir.is_dir():
+    if agent_dir.parent.is_symlink() or agent_dir.is_symlink() or not agent_dir.is_dir():
         return entries
     try:
         paths = sorted(agent_dir.rglob("*"))
