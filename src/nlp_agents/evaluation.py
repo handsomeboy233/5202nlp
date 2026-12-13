@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from nlp_agents.scenario import Scenario, ScenarioError, discover_suite
-from nlp_agents.subtasks import summarize_subtask_reviews
+from nlp_agents.subtasks import summarize_subtask_returns, summarize_subtask_reviews
 from nlp_agents.team import (
     TeamError,
     _atomic_write_text,
@@ -714,6 +714,9 @@ def evaluate(scenario_dir: str | Path, session_paths: list[str | Path] | None = 
         "aggregate": aggregate,
         "memory_usage": _memory_usage(sessions),
         "subtask_delivery": _subtask_delivery(sessions),
+        "subtask_returns": summarize_subtask_returns(
+            session["state"] for session in sessions.values()
+        ),
         "subtask_acceptance_rate": summarize_subtask_reviews(
             session["state"] for session in sessions.values()
         ),
@@ -858,6 +861,17 @@ def render_markdown(report: dict) -> str:
             f"lesson occurrences={memory['lesson_occurrences']}, "
             f"unobserved requests={memory['unobserved_requests']}. "
             "Retrieval alone cannot establish a successful response or a quality gain."
+        )
+    returns = report.get("subtask_returns")
+    if returns:
+        share = _rate_fraction(returns["returned"], returns["delegations"], returns["rate"])
+        mean = returns["mean_seconds"]
+        elapsed = "unavailable" if mean is None else f"{mean:.6f}s"
+        lines.append(
+            f"- Subtask returns: {share}, explicit={returns['explicit']}, text={returns['text']}, "
+            f"failed={returns['failed']}, pending={returns['pending']}. "
+            f"Mean assignment-to-return time is {elapsed} across {returns['timed']} timed returns. "
+            "Review outcomes follow separately."
         )
     lines.extend(_subtask_acceptance_lines(report["subtask_acceptance_rate"]))
     lines.extend(

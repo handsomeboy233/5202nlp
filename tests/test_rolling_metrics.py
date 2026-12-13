@@ -247,3 +247,42 @@ def test_missing_or_partial_memory_evidence_is_not_counted_as_a_miss(scenario_ro
     assert report["memory_usage"]["prepared"] == 0
     assert report["memory_usage"]["unobserved_requests"] == 1
     assert "unobserved requests=1" in evaluation.render_markdown(report)
+
+
+def test_subtask_return_counts_include_text_without_inventing_acceptance(source):
+    from test_audit_regression import batch, delegate, done, make
+
+    run = make(
+        source,
+        scripts={
+            "lead": [batch(delegate(), delegate("editor")), batch(done())],
+            "checker": [{"role": "assistant", "content": "PRIVATE_REPLY"}],
+            "editor": [batch(done())],
+        },
+    )
+    run.start_task("1")
+    run.step()
+    pending = _report(source, run)["subtask_returns"]
+    assert pending["pending"] == 2 and pending["rate"] == 0
+    run.run()
+    report = _report(source, run)
+    totals = report["subtask_returns"]
+    assert totals["delegations"] == totals["returned"] == totals["timed"] == 2
+    assert totals["explicit"] == totals["text"] == totals["rate"] == 1
+    assert totals["failed"] == totals["pending"] == 0
+    assert report["subtask_delivery"]["matched_completions"] == 1
+    assert report["subtask_acceptance_rate"]["accepted"] == 0
+    assert "PRIVATE_REPLY" not in json.dumps(report)
+    assert "explicit=1, text=1" in evaluation.render_markdown(report)
+
+
+def test_subtask_return_counts_exclude_failures_and_unknown_times(source):
+    from test_audit_regression import batch, delegate, make
+
+    run = make(source, scripts={"lead": [batch(delegate())]})
+    run.start_task("1")
+    assert _report(source, run)["subtask_returns"]["rate"] is None
+    run.run()
+    totals = _report(source, run)["subtask_returns"]
+    assert totals["failed"] == 1 and totals["pending"] == totals["returned"] == 0
+    assert totals["mean_seconds"] is None

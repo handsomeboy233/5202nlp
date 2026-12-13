@@ -143,3 +143,34 @@ def summarize_subtask_reviews(states: Iterable[dict]) -> dict:
         "human_reviews": human_reviews,
         "parent_reviews": parent_reviews,
     }
+
+
+def summarize_subtask_returns(states: Iterable[dict]) -> dict:
+    """Separate return method, outstanding work and final failures from review outcomes."""
+    explicit = text = failed = pending = 0
+    times = []
+    for state in states:
+        for task in collect_subtasks(state).values():
+            if task["result"] == "subtask_completed":
+                explicit += 1
+            elif task["result"] == "subtask_returned":
+                text += 1
+            elif task["failed_at"] is not None:
+                failed += 1
+            else:
+                pending += 1
+            if task["elapsed_seconds"] is not None:
+                times.append(task["elapsed_seconds"])
+    returned = explicit + text
+    assigned = returned + failed + pending
+    return {
+        "delegations": assigned,
+        "returned": returned,
+        "explicit": explicit,
+        "text": text,
+        "failed": failed,
+        "pending": pending,
+        "rate": returned / assigned if assigned else None,
+        "timed": len(times),
+        "mean_seconds": round(sum(times) / len(times), 6) if times else None,
+    }
