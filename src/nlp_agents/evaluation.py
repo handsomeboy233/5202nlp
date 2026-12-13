@@ -207,11 +207,22 @@ def _check_completion_evidence(state: dict) -> None:
         verdict = entry["verdict"]
         if verdict == "unreviewed":
             continue
-        # Review changes are allowed. Only the last decision is authoritative.
-        last = _event_for_task(state, task_id, {"task_accepted", "task_rejected"})
+        # A revision or a new delivery invalidates all earlier review events.
+        finish = last = None
+        for event in state["event_log"]:
+            if event.get("task_id") != task_id:
+                continue
+            if event["type"] in ("session_revision", "task_started"):
+                finish = last = None
+            elif event["type"] == "finish_task":
+                finish, last = event, None
+            elif event["type"] in ("task_accepted", "task_rejected"):
+                last = event
         if (
             not task["delivered"]
             or _parse_time(entry.get("reviewed_at")) is None
+            or not finish
+            or finish["status"] != "delivered"
             or not last
             or last["sender"] != "human"
             or last["type"] != f"task_{verdict}"
