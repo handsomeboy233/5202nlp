@@ -2,9 +2,17 @@
 
 [项目仓库](https://github.com/handsomeboy233/5202nlp) · [原四张截图对应的提交](https://github.com/handsomeboy233/5202nlp/commit/c191f2f72a6b8a5d93c12db6ca5e6b05544ad79a) · [完整增量记录](https://github.com/handsomeboy233/5202nlp/compare/c191f2f72a6b8a5d93c12db6ca5e6b05544ad79a...main)
 
-Go8Team 按单人项目记录贡献。六张终端截图覆盖截至 [dde2aac0](https://github.com/handsomeboy233/5202nlp/commit/dde2aac00d213fbb52c2f141840e55f960e7235a) 的 103 条提交，跨 9 个日期。最后收录截图本身的提交在截屏之后产生。所有日期按香港时间记录。
+Go8Team 按单人项目记录贡献。七张终端截图覆盖截至 [bd796d02](https://github.com/handsomeboy233/5202nlp/commit/bd796d02a3a979f6ad90c9902672afd762cd6924) 的 109 条提交，跨 9 个日期。截图归档与报告用量小计的更新在截屏之后提交。所有日期按香港时间记录。
 
-## 12 月 14 日补充记录
+## 12 月 14 日限额复测与修复
+
+### 第 104 至 109 条提交
+
+第 104 条归档上一批截图。第 105 至 109 条记录了写稿后的词数核对、最后可送审回合的提示、额度不足时暂停、网页端恢复和双文件回归测试。这五轮均使用 AI 编程辅助。第 109 条收录[真实运行的失败记录和离线回放说明](performance_report.md#12-月-14-日限额复测)。截屏时本地与远端跟踪分支均指向 `bd796d02`。
+
+![第 104 至 109 条提交与主线同步状态](git-history/supplement-104-109.png)
+
+## 12 月 14 日首次补充记录
 
 新增 23 条提交涵盖经验检索、评测证据、课堂实测、双人审稿、用量控制和记忆对照。以下两张截图按从早到晚的顺序展示。拍摄时本地 main 与远端跟踪分支指向同一版本。新增改动使用了 AI 编程辅助，评测中的模型和具体限制见[性能报告](performance_report.md)。
 
