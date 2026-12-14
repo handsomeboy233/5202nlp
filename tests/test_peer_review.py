@@ -352,7 +352,10 @@ def test_short_history_retains_review_inputs_and_evaluation_counts(source):
             assert ("Simulated example for readers" if i else "Missing disclosure") in content
     for _, tools in captured["lead"]:
         assert "request_review" in tools
-        assert "review_decision" not in tools["finish_task"]["properties"]
+        if "finish_task" in tools:
+            assert "review_decision" not in tools["finish_task"]["properties"]
+        else:
+            assert set(tools) == {"request_review", "write_text", "update_text", "ask_human"}
     report = evaluate(source, [run.session_path])
     exported = _summary_metrics(report)
     assert (
@@ -516,3 +519,36 @@ def test_reviewed_writes_report_exact_counts_before_submission(source):
         counts = submitted["counts"][row["path"]]
         assert row["word_count"] == counts["whitespace_fields"]
         assert row["fields_with_letters_or_digits"] == counts["fields_with_letters_or_digits"]
+
+
+@pytest.mark.parametrize("limit", ["max_requests", "max_steps"])
+def test_last_viable_turn_preserves_explicit_selection_and_final_delivery(source, limit):
+    scripts = {
+        "lead": [batch(call("list_files")), batch(request()), batch(done())],
+        "checker": [decision()],
+        "editor": [decision()],
+    }
+    run = reviewed_run(source, scripts, **{limit: 5})
+    seen = []
+    real = run._provider_for("lead")
+    respond = real.respond
+
+    def observe(messages, tools):
+        seen.append((messages[0]["content"], {t["function"]["name"] for t in tools}))
+        return respond(messages, tools)
+
+    real.respond = observe
+    run.step()
+    assert not run.state["queue"]
+    run.step()
+    assert "list_files" in seen[0][1] and "Last review opportunity" not in seen[0][0]
+    assert "Last review opportunity" in seen[1][0]
+    assert seen[1][1] == {"request_review", "write_text", "update_text", "ask_human"}
+    assert all(
+        "PRIVATE NOTES" not in json.dumps(run.state["agents"][role]["messages"])
+        for role in ("checker", "editor")
+    )
+    run.step_wave()
+    assert run.step()["status"] == "delivered"
+    assert "finish_task" in seen[-1][1]
+    assert "Last review opportunity" not in seen[-1][0]

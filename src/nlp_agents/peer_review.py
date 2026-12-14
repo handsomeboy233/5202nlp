@@ -286,3 +286,42 @@ def instructions(agent_id: str) -> str:
 def file_counts(texts: dict[str, str]) -> dict[str, dict[str, int]]:
     """Use both raw fields and the English report convention, without inferring task limits."""
     return {path: text_counts(text) for path, text in texts.items()}
+
+
+def review_slack(
+    state: dict, item: dict, workspaces: dict[str, Workspace], *, reserved: bool
+) -> int | None:
+    """Spare turns beyond lead submission, one per reviewer, and final delivery.
+
+    Preflight runs before reserving the current request. Prompt assembly runs
+    after reservation, so count that in-flight lead turn once.
+    """
+    peers = state["config"]["reviewers"]
+    if (
+        not peers
+        or item.get("kind") != "task"
+        or item.get("depth") != 0
+        or state["queue"]
+        or item["recipient"] != state["scenario"]["roles"][0]["agent_id"]
+    ):
+        return None
+    lead = item["recipient"]
+    if delivery_problem(state, item["task_id"], lead, workspaces[lead]) is None:
+        return None
+    budget = state["budget"]
+    turns = min(
+        budget["max_requests"] - budget["requests_used"], budget["max_steps"] - budget["steps_used"]
+    )
+    return turns + int(reserved) - (len(peers) + 2)
+
+
+def focus_last_turn(messages: list[dict], tools: list[dict]) -> None:
+    """Guide the lead without sharing drafts or selecting paths on its behalf."""
+    allowed = {REQUEST, "write_text", "update_text", "ask_human"}
+    tools[:] = [t for t in tools if t["function"]["name"] in allowed]
+    messages[0]["content"] += (
+        "\nLast review opportunity. Use the current turn to call request_review "
+        "with all final text paths. Put any needed writes before it in the same response. "
+        "Only select intended deliverables. Ask the user if essential information is missing. "
+        "There is no spare turn for listing files, rereading, recounting or delegation."
+    )

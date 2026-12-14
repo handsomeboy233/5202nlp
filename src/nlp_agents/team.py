@@ -2269,6 +2269,8 @@ class TeamRuntime:
             html_enabled=task_id in self.state["config"].get("html_tasks", []),
         )
         peer_review.add_tools(tools, self.state, item)
+        if peer_review.review_slack(self.state, item, self.workspaces, reserved=True) == 0:
+            peer_review.focus_last_turn(messages, tools)
         return {
             "agent_id": agent_id,
             "task_id": task_id,
