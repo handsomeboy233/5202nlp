@@ -488,3 +488,31 @@ def test_reviewers_and_lead_get_the_same_counts_without_markdown_padding(source)
         packet = json.loads(body.split("\n", 1)[1])
         assert packet["counts"] == payload["counts"]
         assert packet["files"]["reply.txt"] == "Thanks for writing."
+
+
+def test_reviewed_writes_report_exact_counts_before_submission(source):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [
+                batch(
+                    call("write_text", path="reply.md", content="# Heading\n| one | 25% |"),
+                    call("update_text", path="story.md", content="* Revision — two"),
+                    call("read_text", path="story.md"),
+                    request("reply.md", "story.md"),
+                )
+            ]
+        },
+    )
+    run.step()
+    a, b, c, submitted = [
+        json.loads(m["content"])
+        for m in run.state["agents"]["lead"]["messages"]
+        if m["role"] == "tool"
+    ]
+    assert a["word_count"] == 7 and a["fields_with_letters_or_digits"] == 3
+    assert b["fields_with_letters_or_digits"] == c["fields_with_letters_or_digits"] == 2
+    for row in (a, b, c):
+        counts = submitted["counts"][row["path"]]
+        assert row["word_count"] == counts["whitespace_fields"]
+        assert row["fields_with_letters_or_digits"] == counts["fields_with_letters_or_digits"]

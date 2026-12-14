@@ -2072,7 +2072,8 @@ class TeamRuntime:
                 "Write all outputs efficiently. You may write files and call request_review "
                 "last in the same batch with ALL final text paths. This schedules each reviewer. "
                 "For English word ranges aim near the midpoint in plain prose. "
-                "Markup tokens may inflate raw counts. Check each standalone reply for "
+                "Use fields_with_letters_or_digits from write results. Avoid recounting or "
+                "rereading unchanged files. Check each standalone reply for "
                 "necessary disclosures, including mock sources where applicable. "
                 "After revise, address feedback and resubmit every file. Once all approve, "
                 "finish_task without changing the approved files. Any edit needs a fresh review.",
@@ -3944,6 +3945,7 @@ class TeamRuntime:
                     self.workspaces[agent_id],
                     self.sandboxes[agent_id],
                     include_word_count=True,
+                    include_review_counts=bool(self.state["config"]["reviewers"]),
                 )
 
             self._append_observation(agent_id, call, payload)

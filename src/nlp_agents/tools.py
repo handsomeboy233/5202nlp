@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -25,6 +26,15 @@ def _object_schema(properties: dict, required: list[str]) -> dict:
         "properties": properties,
         "required": required,
         "additionalProperties": False,
+    }
+
+
+def text_counts(text: str) -> dict[str, int]:
+    """Report raw whitespace fields and those containing English letters or digits."""
+    fields = text.split()
+    return {
+        "whitespace_fields": len(fields),
+        "fields_with_letters_or_digits": sum(bool(re.search(r"[A-Za-z0-9]", f)) for f in fields),
     }
 
 
@@ -273,6 +283,7 @@ def execute_tool(
     sandbox: DockerSandbox | None = None,
     *,
     include_word_count: bool = False,
+    include_review_counts: bool = False,
 ) -> dict:
     """Execute a tool call and always return a structured tool observation.
 
@@ -315,7 +326,12 @@ def execute_tool(
             raise ToolCallError("Tool returned a non-object result", code="tool_error")
         if include_word_count and name in {"read_text", "write_text", "update_text"}:
             text = result["content"] if name == "read_text" else arguments["content"]
-            result["word_count"] = len(text.split())
+            if include_review_counts:
+                counts = text_counts(text)
+                result["word_count"] = counts["whitespace_fields"]
+                result["fields_with_letters_or_digits"] = counts["fields_with_letters_or_digits"]
+            else:
+                result["word_count"] = len(text.split())
     except WorkspaceError as exc:
         result = {"error": str(exc), "code": exc.code}
     except SandboxError as exc:
