@@ -76,7 +76,7 @@ uv run python experiments/memory_date_probe.py --self-check
 
 ## 独立审稿与记忆对照
 
-[独立审稿记录](results/hall-04-review.json)保留第 4 号题未交付状态、文件摘要、审稿结果和用量。先按相同题面、相同角色、相同网关和已记录版本复查。原始会话和课堂题面保存在本地。重新运行会产生新结果，不应覆盖原有记录。
+[独立审稿记录](results/hall-04-review.json)保留第 4 号题未交付状态、文件摘要、审稿结果和用量。先按相同题面、相同角色、相同网关和已记录版本复查。[限额复测](results/hall-04-review-retest.json)另列提出送审的回合、被拒原因和实际派发数。两份记录可按 `source_hashes` 核对输入，按 `aggregate.usage` 核对用量。`test_ten_request_two_file_review_cutoff` 用合成文本测试 10 次请求内的两条路径，覆盖第 7 次送审和错过后暂停。原始会话和课堂题面保存在本地。重新运行会产生新结果，不应覆盖原有记录。
 
 以下命令不会访问模型。第一条在临时记忆库中检查候选、验证、角色隔离和撤销。第二条重新计算[四组答复](results/reply-memory.json)的分数与用量，检查实验脚本摘要，并用本地替身验证调用上限与模型不匹配时的处理。
 

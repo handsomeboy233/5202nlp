@@ -30,6 +30,8 @@
 
 快照中的 `summary.peer_review` 返回 `reviewers`、`file_count`、`decisions` 和 `status`。状态可能为 `off`、`required`、`pending`、`revise`、`approved` 或 `stale`。审稿人可选择 `approve` 或 `revise`，只返回普通文字会记录为 `no_decision`。摘要省略稿件路径、正文、散列值和审稿意见。当前题重新开启或启动下一题后需重新审批。
 
+当剩余请求或步数不足以完成新一轮审稿和交付时，`job.error.code` 为 `budget_exhausted`，`job.error.reason` 与 `summary.budget.exhausted_reason` 均为 `review_budget`。这时剩余额度可以大于零。以快照中的实际用量为准，暂停不收费，系统保留当前回合，用户决定是否提高上限。
+
 以下路径相对于 `/api/sessions/{id}`，均使用 POST。忙碌或状态已变化时刷新快照再做决定。不要自动重复审批。
 
 | 路径 | 请求与效果 |

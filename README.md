@@ -1,6 +1,6 @@
 # NLP Agent Platform
 
-**2026 年 12 月 13 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。[期末评测对照](docs/performance_report.md#期末评测对照)暂用课堂第 4 号任务包。课堂与复跑分别耗时 168.32 秒和 28.85 秒，复跑仅主编参与。两次均待人工验收。
+**2026 年 12 月 14 日复核**　中期六题保留人工验收记录。原版预约看板存在跨日漏算，历史工具日志至少有 34 次失败被标成成功。请先读[性能与问题复核](docs/performance_report.md#中期记录复核)，再查看[独立预约修正版](experiments/booking_regression/README.md)。[期末评测对照](docs/performance_report.md#期末评测对照)暂用课堂第 4 号任务包。课堂与首次复跑分别耗时 168.32 秒和 28.85 秒，首次复跑仅主编参与。两次均待人工验收。后续两次开启独立审稿均未交付，见[限额复测](docs/performance_report.md#12-月-14-日限额复测)。
 
 [架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md) · [从仓库重建预约修正版](docs/verification.md#从仓库重建预约修正版) · [开发分工与 Git 历史截图](docs/contributions.md)
 
@@ -125,7 +125,7 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 负责人调用 `request_review`，将所有交付文件的相对路径放进 `paths`。最多 4 个非空 UTF-8 文本文件，扩展名为 `.md` 或 `.txt`，合计最多 16 KiB。每位审稿人单独收到选中的稿件，使用 `finish_task` 返回意见和 `review_decision`。全部选择 `approve` 且文件内容未变时才能交付。要求修改时必须再次提交整组文件。工作台和 `nlp-team status` 会显示本轮进度。人工验收另行记录。
 
-每轮每位审稿人至少占用一次模型请求和一次委派，负责人还需请求模型完成送审和交付。默认整个会话最多委派 6 次，普通委派与复审共用额度。请根据题数、审稿人数和预计修改次数设置预算。额度不足会阻止交付，系统不会自动加额。负责人自行选择送审范围，首次漏选的文件无法得到复核保证。
+每轮每位审稿人至少占用一次模型请求和一次委派，负责人还需请求模型完成送审和交付。默认整个会话最多委派 6 次，普通委派与复审共用额度。请根据题数、审稿人数和预计修改次数设置预算。例如，两名审稿人需要保留至少四个回合。错过送审时机后，界面显示剩余额度和所需回合数，系统保留进度，不会自动加额。负责人自行选择送审范围，首次漏选的文件无法得到复核保证。
 
 ### 失败诊断与显式 `retry-task` 恢复
 
@@ -447,7 +447,7 @@ NLP_DOCKER_TESTS=1 NLP_UI_TESTS=1 uv run pytest -q -rs
 ## 已实现与待完成
 
 - 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 六个中期任务已辅助验收；架构、性能报告、MD展示提纲和Git历史截图已归档。个人记忆合成对照两条件均3/3，未观察到收益。[Git服务真实推送验收](docs/evidence/git_transport_check.md)已通过；尚待最终未见测试集及真实组员贡献材料核对。课程允许简单 CLI，现有界面满足形式要求，Telegram/Slack/Gradio 不列入必做。离线/scripted 检查和本地技术验收不代表课程正式成绩。
+- 六个中期任务已辅助验收；架构、性能报告、MD展示提纲和Git历史截图已归档。个人记忆合成对照两条件均3/3，未观察到收益。[Git服务真实推送验收](docs/evidence/git_transport_check.md)已通过；当前按单人项目记录贡献，课堂第 4 号题是否覆盖全部终测仍待确认。课程允许简单 CLI，现有界面满足形式要求，Telegram/Slack/Gradio 不列入必做。离线/scripted 检查和本地技术验收不代表课程正式成绩。
 
 ## 结构
 

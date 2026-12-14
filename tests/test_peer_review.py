@@ -593,3 +593,46 @@ def test_rejection_needs_new_round_even_if_one_final_turn_remains(source):
     assert run.summary()["peer_review"]["status"] == "revise"
     assert not run.state["tasks"]["1"]["delivered"]
     assert run.state["budget"]["requests_used"] == 3
+
+
+@pytest.mark.parametrize("submit_now", [True, False])
+def test_ten_request_two_file_review_cutoff(source, submit_now):
+    """Replay the call order only, with local text and scripted decisions."""
+    reread = batch(call("read_text", path="story.md"), call("read_text", path="reply.txt"))
+    scripts = {
+        "lead": [
+            batch(call("list_files")),
+            batch(call("write_text", path="story.md", content="Already exists")),
+            batch(call("update_text", path="story.md", content="Version two")),
+            batch(call("write_text", path="reply.txt", content="Short reply")),
+            batch(call("count_words", text="Short reply")),
+            batch(call("count_words", text="Version two")),
+            *([] if submit_now else [reread]),
+            batch(request("story.md", "reply.txt")),
+            batch(done()),
+        ],
+        "checker": [decision()],
+        "editor": [decision()],
+    }
+    run = reviewed_run(source, scripts, max_requests=10)
+    for _ in range(7):
+        assert run.step_wave()[0]["status"] == "continue"
+    run = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+    if submit_now:
+        assert [r["status"] for r in run.step_wave()] == ["subtask_completed"] * 2
+        assert run.step_wave()[0]["status"] == "delivered"
+        review = run.summary()["peer_review"]
+        assert review["status"] == "approved" and review["file_count"] == 2
+        assert run.state["acceptance"]["1"]["verdict"] == "unreviewed"
+        assert run.state["budget"]["requests_used"] == 10
+    else:
+        assert run.step_wave()[0]["status"] == "budget_exhausted"
+        assert run.state["budget"]["requests_used"] == 7
+        assert run.state["budget"]["exhausted_reason"] == "review_budget"
+        assert not run.list_subtasks() and not run.state["tasks"]["1"]["delivered"]
+        assert run.summary()["peer_review"]["decisions"] == {}
+    for role in ("checker", "editor"):
+        messages = json.dumps(run.state["agents"][role]["messages"])
+        assert ("Version two" in messages) is submit_now
+        assert ("Short reply" in messages) is submit_now
+        assert "PRIVATE NOTES" not in messages
