@@ -497,3 +497,64 @@ def test_browser_switching_profiles_resets_reviewers(scenario_root, tmp_path):
     });
     """.replace("FIXTURE", fixture)
     _exercise_web_page(app, rec, tmp_path, harness, "group")
+
+
+def _missed_window(scenario_root):
+    vote = _call("finish_task", summary="Independently checked", review_decision="approve")
+    scripts = {
+        "lead": [
+            _call("write_text", path="reply.md", content="For review"),
+            _call("request_review", paths=["reply.md"]),
+            _call("finish_task", summary="Delivered"),
+        ],
+        "qa": [vote],
+        "release": [vote],
+    }
+    app, rec = _session(scenario_root, scripts, reviewers=["qa", "release"], max_requests=4)
+    return app, rec, _run(app, rec, auto=True)
+
+
+def test_review_shortfall_preserves_actual_counts_until_explicit_raise(scenario_root):
+    app, rec, snap = _missed_window(scenario_root)
+    assert snap["job"]["error"]["reason"] == "review_budget"
+    assert "4" in snap["job"]["error"]["message"]
+    assert snap["job"]["steps_completed"] == 1
+    assert snap["summary"]["budget"]["requests_used"] == 1
+    assert snap["summary"]["budget"]["max_requests"] == 4
+    assert snap["summary"]["budget"]["exhausted_reason"] == "review_budget"
+    change = app.raise_budget(rec, {"max_requests": 5})
+    assert change["summary"]["budget"]["requests_used"] == 1
+    final = _run(app, rec, auto=True)["summary"]
+    assert final["tasks"]["1"]["delivered"] and final["peer_review"]["status"] == "approved"
+    assert final["budget"]["requests_used"] == 5
+
+
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_browser_explains_remaining_quota_with_too_few_turns(scenario_root, tmp_path):
+    app, rec, _ = _missed_window(scenario_root)
+    snap = app.snapshot(rec, "group")
+    config = app.config_payload()
+    for p in config["providers"]:
+        p["model"] = "synthetic"
+    fixture = json.dumps({"config": config, "snapshot": snap}).replace("<", "\\u003c")
+    harness = """
+    const {config,snapshot}=FIXTURE;
+    window.fetch=async(url,options)=>{
+      if(options.method!=='GET') throw new Error('no writes expected');
+      if(url==='/api/config') return Response.json(config);
+      if(url==='/api/sessions') return Response.json({sessions:[snapshot]});
+      return Response.json(snapshot);
+    };
+    window.addEventListener('load',async()=>{
+      await new Promise(resolve=>setTimeout(resolve,150));
+      const help=document.querySelector('.budget-help')?.textContent || '';
+      if(help.includes('3 requests remaining') && help.includes('4 turns') &&
+          document.getElementById('budgetIncreaseInput').value==='4'){
+        document.body.dataset.passed='yes';
+      }
+    });
+    """.replace("FIXTURE", fixture)
+    _exercise_web_page(app, rec, tmp_path, harness, "group")

@@ -537,6 +537,9 @@
     const taskDelivered = taskStatus === 'delivered';
     const taskBudgetExhausted = taskStatus === 'budget_exhausted';
     const taskFailed = taskStatus === 'failed';
+    if (snapshot.summary?.budget?.exhausted_reason === 'review_budget') {
+      return { label: 'Review budget too low · 复核额度不足', tone: 'error', taskId };
+    }
     if (taskBudgetExhausted || (budgetStats(snapshot).exhausted && !taskDelivered)) {
       return { label: 'Budget exhausted · 预算用尽', tone: 'error', taskId };
     }
@@ -896,6 +899,9 @@
     }
     if (code === 'provider_output_limit') {
       return 'The model reply reached the single-response output limit. Work progress was saved.';
+    }
+    if (code === 'budget_exhausted' && error?.reason === 'review_budget') {
+      return 'Too few turns for review and delivery. Progress saved. · 复核额度不足，进度已保存';
     }
     if (code === 'budget_exhausted') {
       return 'The request budget is exhausted. Raise it above to continue. · 请求预算已用尽';
@@ -2579,7 +2585,11 @@
     meter.setAttribute('aria-label', `Request budget: ${ariaParts.join(', ')}`);
     budget.appendChild(meter);
     let budgetHelp = 'Budget information is unavailable.';
-    if (stats.exhausted) {
+    if (snapshot.summary?.budget?.exhausted_reason === 'review_budget' && stats.remaining !== null) {
+      const required = safeArray(snapshot.summary?.peer_review?.reviewers).length + 2;
+      budgetHelp = stats.remaining + ' requests remaining. Review and delivery need at least ' +
+        required + ' turns. Progress saved. · 复核和交付至少需要 ' + required + ' 个回合，进度已保存。';
+    } else if (stats.exhausted) {
       budgetHelp = 'The request budget is exhausted. Raise it below; used requests will not reset.';
     } else if (stats.usedKnown && stats.remaining !== null) {
       budgetHelp = `${stats.remaining} requests remaining.`;

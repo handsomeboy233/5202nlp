@@ -2039,6 +2039,13 @@ class ChatApplication:
             or budget["steps_used"] >= budget["max_steps"]
         ):
             code = "budget_exhausted"
+        if budget.get("exhausted_reason") == "review_budget":
+            needed = len(runtime.state["config"]["reviewers"]) + 2
+            return {
+                "code": "budget_exhausted",
+                "reason": "review_budget",
+                "message": f"剩余额度不足以完成复核和交付，至少需要 {needed} 个回合，已保留进度。",
+            }
         if code == "provider_output_limit":
             return {
                 "code": code,
