@@ -140,9 +140,15 @@ def test_request_validation_is_atomic(source, paths):
 
 def test_insufficient_budget_does_not_start_partial_review(source):
     run = reviewed_run(source, {"lead": [batch(request())]}, max_requests=3)
-    assert run.step()["status"] == "continue"
+    assert run.step()["status"] == "budget_exhausted"
     assert not run.list_subtasks()
-    assert "review_budget" in run.state["agents"]["lead"]["messages"][-1]["content"]
+    assert run.state["budget"]["exhausted_reason"] == "review_budget"
+    assert run.state["budget"]["requests_used"] == 0
+    assert run.state["budget"]["steps_used"] == 0
+    # The tool independently rejects underfunded requests in a resumed batch.
+    run.state["budget"]["requests_used"] = 1
+    assert run._request_review("lead", "1", {"paths": ["story.md"]})["code"] == "review_budget"
+    assert not run.list_subtasks()
 
 
 def test_correction_requires_a_second_review_for_both_files(source):
@@ -552,3 +558,38 @@ def test_last_viable_turn_preserves_explicit_selection_and_final_delivery(source
     assert run.step()["status"] == "delivered"
     assert "finish_task" in seen[-1][1]
     assert "Last review opportunity" not in seen[-1][0]
+
+
+@pytest.mark.parametrize("limit", ["max_requests", "max_steps"])
+def test_missed_review_window_stops_before_further_provider_charges_and_survives_reload(
+    source, limit
+):
+    scripts = {"lead": [batch(call("list_files")), batch(request())]}
+    run = reviewed_run(source, scripts, **{limit: 4})
+    assert run.step()["status"] == "continue"
+    assert run.step()["status"] == "budget_exhausted"
+    assert run.state["budget"]["exhausted_reason"] == "review_budget"
+    assert run.state["budget"]["steps_used"] == run.state["budget"]["requests_used"] == 1
+    assert not run.state["queue"] and not run.list_subtasks()
+    assert run.state["active_item"]["recipient"] == "lead"
+    resumed = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+    assert resumed.step_wave()[0]["status"] == "budget_exhausted"
+    assert resumed.state["budget"]["requests_used"] == 1
+
+
+def test_rejection_needs_new_round_even_if_one_final_turn_remains(source):
+    run = reviewed_run(
+        source,
+        {
+            "lead": [batch(request()), batch(done())],
+            "checker": [decision()],
+            "editor": [decision("revise")],
+        },
+        max_requests=4,
+    )
+    run.step()
+    run.step_wave()
+    assert run.step()["status"] == "budget_exhausted"
+    assert run.summary()["peer_review"]["status"] == "revise"
+    assert not run.state["tasks"]["1"]["delivered"]
+    assert run.state["budget"]["requests_used"] == 3

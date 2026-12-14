@@ -4311,6 +4311,12 @@ class TeamRuntime:
         if budget["requests_used"] >= budget["max_requests"]:
             self._exhaust_budget("request_budget", task_id, resumable=True)
             return self._outcome("budget_exhausted")
+        slack = peer_review.review_slack(self.state, item, self.workspaces, reserved=False)
+        if slack is not None and slack < 0:
+            # Preserve the exact lead turn for an explicit budget raise. A
+            # smaller remaining quota cannot pay for all required decisions.
+            self._exhaust_budget("review_budget", task_id, resumable=True)
+            return self._outcome("budget_exhausted")
         task["status"] = "running"
         self.state["agents"][agent_id]["status"] = "working"
         budget["steps_used"] += 1
