@@ -239,31 +239,40 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
       return Response.json(snapshot);
     };
     window.addEventListener('load', async () => {
-      const wait = () => new Promise(resolve => setTimeout(resolve, 100));
       const get = id => document.getElementById(id);
-      await wait();
-      if (get('continueBar').hidden || get('continueBtn').disabled) return;
+      // Response.json() resolves asynchronously. Wait for the condition under
+      // test, not a fixed delay on Chromium's independent virtual clock.
+      const until = async (name, ready) => {
+        document.body.dataset.stage = name;
+        for (let i = 0; i < 80; i++) {
+          if (ready()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error(name);
+      };
+      await until('resume', () => !get('continueBar').hidden && !get('continueBtn').disabled);
       get('newSessionBtn').click();
-      await wait();
+      await until('provider list', () => !get('newSessionFields').hidden &&
+        loads >= 2 && document.querySelector('input[value=deepseek]'));
       if (!get('createSessionBtn').disabled || document.querySelector('[name=model-provider]:checked')) return;
       document.querySelector('input[value=deepseek]').click();
       if (get('createSessionBtn').disabled) return;
       get('taskInput').value = 'Offline only';
       for (const value of ['', '4.9', '1e2', '3', '513']) {
+        document.body.dataset.stage = 'invalid budget ' + value;
         get('budgetInput').value = value;
         get('createSessionBtn').click();
-        await wait();
         if (get('newSessionError').hidden || writes) return;
       }
       const approval = get('requireApprovalInput');
       if (!approval || !approval.checked) return;
       get('budgetInput').value = '4';
       get('createSessionBtn').click();
-      await wait();
+      await until('approval on', () => writes === 1 && !get('createSessionBtn').disabled);
       approval.click();
       get('createSessionBtn').click();
-      await wait();
-      if (writes !== 2 || policies[0] !== true || policies[1] !== false) return;
+      await until('approval off', () => writes === 2 && !get('createSessionBtn').disabled);
+      if (policies[0] !== true || policies[1] !== false) return;
       document.body.dataset.passed = 'yes';
     });
     """.replace("FIXTURE", fixture)
@@ -289,7 +298,7 @@ def _exercise_web_page(app, rec, tmp_path, harness, channel):
             "--no-proxy-server",
             "--host-resolver-rules=MAP * 0.0.0.0",
             f"--user-data-dir={tmp_path / 'browser'}",
-            "--virtual-time-budget=2000",
+            "--virtual-time-budget=7000",
             "--dump-dom",
             page,
         ],
@@ -453,6 +462,7 @@ def test_workbench_reviews_survive_reload_and_reset_on_revision(scenario_root):
     assert changed["summary"]["peer_review"]["decisions"] == {}
 
 
+@pytest.mark.ui
 @pytest.mark.skipif(
     os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
     reason="opt-in offline headless browser",
@@ -529,6 +539,7 @@ def test_review_shortfall_preserves_actual_counts_until_explicit_raise(scenario_
     assert final["budget"]["requests_used"] == 5
 
 
+@pytest.mark.ui
 @pytest.mark.skipif(
     os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
     reason="opt-in offline headless browser",
