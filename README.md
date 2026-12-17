@@ -55,6 +55,8 @@ Draft approvals 4
 
 `Human acceptances 0` is expected. Only the requester can accept a delivery. To keep the files and `report.md`, append `--output runs/library-demo` and use a fresh directory.
 
+To inspect the six mid-test deliveries in a browser, [start NLP Studio offline](docs/cli_guide.md#工作台与中期归档) and open **Mid-test results**. Preview the workspace on [desktop](docs/evidence/studio-desktop.png) or [mobile](docs/evidence/studio-mobile.png).
+
 ## Inspect the implementation
 
 | What to check | Code | Evidence |
@@ -67,6 +69,6 @@ Draft approvals 4
 | External tools | [Web search](src/nlp_agents/web_research.py#L582) · [Git push](src/nlp_agents/git_service.py#L668) | [Push check](docs/evidence/git_transport_check.md) |
 | Rates and timing | [Evaluator](src/nlp_agents/evaluation.py#L835) | [Definitions](FINAL_REPORT.md#method-and-scope) |
 
-On Python 3.12, `uv run --locked pytest -q -rs` passed 742 tests and skipped 15 optional checks. With [Docker, Chromium and the original mid-test files](docs/verification.md#安装与测试), all **757 tests passed**.
+On Python 3.12, `uv run --locked pytest -q -rs` passed 742 tests and skipped 16 optional checks. With [Docker, Chromium and the original mid-test files](docs/verification.md#安装与测试), all **758 tests passed**.
 
-[Browse the mid-test archive](docs/cli_guide.md#工作台与中期归档) · [Reproduce the final case](docs/verification.md#复现第-4-号终测题) · [Review the final-test runner](experiments/final_case.py)
+[Reproduce the final case](docs/verification.md#复现第-4-号终测题) · [Review the final-test runner](experiments/final_case.py)

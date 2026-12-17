@@ -45,7 +45,7 @@ uv run --locked nlp-chat \
 
 打开[本地工作台](http://127.0.0.1:7862/)或[中期测试归档](http://127.0.0.1:7862/midtest)。工作台可新建团队、群聊与私聊、处理澄清与审批，并查看预算和交付物。归档保留不同时期的样例。[中期配对记录](results/mid-paired.json)标明正式报告采用的六次交付。结束服务时在终端按 `Ctrl+C`。
 
-[桌面预览](evidence/chat-ui-desktop.png) · [手机预览](evidence/chat-ui-mobile.png) · [课程要求与展示安排](course_requirements.md)
+[桌面预览](evidence/studio-desktop.png) · [手机预览](evidence/studio-mobile.png) · [课程要求与展示安排](course_requirements.md)
 
 下文命令均从仓库根目录执行。示例中用 `/path/to/` 开头的路径需要替换为持有的原始题库目录。
 
