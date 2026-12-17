@@ -242,6 +242,12 @@ def _start_task(args: argparse.Namespace) -> int:
     return 0
 
 
+def _queue_review(args: argparse.Namespace) -> int:
+    runtime = _load_runtime(args, needs_provider=False)
+    _print_json(runtime.queue_review(args.task_id))
+    return 0
+
+
 def _step(args: argparse.Namespace) -> int:
     runtime = _load_runtime(args, needs_provider=True)
     result = runtime.step()
@@ -485,6 +491,14 @@ def build_parser() -> argparse.ArgumentParser:
     _add_common(start, allow_live=True)
     start.add_argument("--task", required=True)
     start.set_defaults(handler=_start_task)
+
+    queue_review = sub.add_parser(
+        "queue-review",
+        help="After a review-budget pause, share only the configured files with the preset reviewers",
+    )
+    _add_common(queue_review)
+    queue_review.add_argument("--task-id", required=True)
+    queue_review.set_defaults(handler=_queue_review)
 
     step = sub.add_parser("step", help="Run one bounded model/tool step")
     _add_common(step, allow_live=True)

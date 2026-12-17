@@ -735,6 +735,8 @@ def _peer_review(sessions: dict[str, dict]) -> dict:
                 continue
             votes = [choices.get(ref) for ref in event["delegations"].values()]
             counts["rounds"] += 1
+            if event.get("initiated_by") == "operator":
+                counts["operator_rounds"] = counts.get("operator_rounds", 0) + 1
             counts["assignments"] += len(votes)
             counts["approvals"] += votes.count("approve")
             counts["revision_requests"] += votes.count("revise")
@@ -1194,6 +1196,8 @@ def render_markdown(report: dict) -> str:
             f"{review['revision_requests']} requested changes and "
             f"{review['without_decision']} lack a decision. Human verdicts are separate."
         )
+        if review.get("operator_rounds"):
+            lines.append(f"- Review rounds queued by an operator: {review['operator_rounds']}.")
     lines.extend(
         [
             (

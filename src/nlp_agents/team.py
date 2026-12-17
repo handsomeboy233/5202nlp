@@ -2812,7 +2812,48 @@ class TeamRuntime:
             return f"Unexpected argument(s): {', '.join(extra)}"
         return None
 
-    def _request_review(self, agent_id: str, task_id: str, args: dict) -> dict:
+    @_session_operation
+    def queue_review(self, task_id: str) -> dict:
+        """Let an operator spend the remaining turns on a predeclared review.
+
+        No inference or decision happens here. This is only a recovery from
+        the missed submission window. Never infer file paths from a workspace.
+        """
+        state = self.state
+        item = state.get("active_item") or {}
+        budget = state["budget"]
+        task = state["tasks"].get(task_id, {})
+        files = state["config"]["review_rules"].get(task_id)
+        if (
+            not files
+            or state["pending_human"] is not None
+            or state["active_task_id"] != task_id
+            or item.get("task_id") != task_id
+            or item.get("batch_in_progress")
+            or task.get("status") != "budget_exhausted"
+            or task.get("delivered")
+            or not budget["exhausted"]
+            or budget["exhausted_reason"] != "review_budget"
+            or peer_review.review_slack(state, item, self.workspaces, reserved=False) != -1
+        ):
+            raise TeamError(
+                "Requires a paused lead with preset files and one turn per reviewer plus delivery.",
+                "review_unavailable",
+            )
+        lead = item["recipient"]
+        result = self._request_review(lead, task_id, {"paths": sorted(files)}, operator=True)
+        if "error" in result:
+            raise TeamError(result["error"], result["code"])
+        if not self._yield_to_queued_delegation(lead, task_id):
+            raise TeamError("Unable to yield to reviewers", "invalid_state")
+        budget.update(exhausted=False, exhausted_reason=None)
+        task.update(status="running", error=None)
+        self._save()
+        return result
+
+    def _request_review(
+        self, agent_id: str, task_id: str, args: dict, *, operator: bool = False
+    ) -> dict:
         config = self.state["config"]
         peers = config["reviewers"]
         item = self.state.get("active_item") or {}
@@ -2850,6 +2891,13 @@ class TeamRuntime:
         except WorkspaceError as exc:
             return {"error": str(exc), "code": exc.code}
         previous = peer_review.latest(self.state, task_id)
+        if (
+            operator
+            and previous
+            and previous["files"] == hashes
+            and "revise" in peer_review.decisions(self.state, previous).values()
+        ):
+            return {"code": "review_unchanged", "error": "Address the requested changes first."}
         if previous and not previous["files"].keys() <= hashes.keys():
             return {
                 "code": "review_scope_changed",
@@ -2882,6 +2930,7 @@ class TeamRuntime:
             files=hashes,
             rules_sha256=file_rules.fingerprint(rules),
             delegations=refs,
+            initiated_by="operator" if operator else "lead",
             private=True,
         )
         return {"status": "queued", "delegations": refs, "files": list(hashes), "counts": counts}

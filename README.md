@@ -144,6 +144,16 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 检查失败时只给负责人返回文件名、规则与问题，尚未分发稿件或扣减委派次数。校验通过后，系统将规则摘要和文件摘要与本轮审稿绑定。若修改规则，须新建会话。检查失败仍消耗产生此次送审动作的模型请求。详见[工作台接口](docs/chat_api_contract.md)和[回归测试](tests/test_review_rules.py)。
 
+#### 负责人错过最后一次送审机会
+
+若任务因 `review_budget` 暂停，且恰好还够每位审稿人各处理一次并由负责人交付，操作者可以先核实当前文件，再显式运行下列命令。它只使用初始化时为该题指定的全部文件和审稿人。未配置逐文件规则时无法使用。
+
+```bash
+uv run nlp-team queue-review --session runs/example/session.json --task-id 1
+```
+
+命令本身不调用模型，不提高预算。通过相同的文件检查后，它会消耗相应的委派次数，并在事件和评测报告中标明操作者送审。再用原会话的 `run` 命令继续。任何一人要求修改或文件内容发生变化，都不能交付。人工验收仍需另行记录。
+
 ### 失败诊断与显式 `retry-task` 恢复
 
 2026-11-16 的一个真实 HKGAI session（不是本仓库测试的成功案例）：第一次请求检查 workspace，人工批准后 `execute_python` 成功返回 exit0（workspace 为空）；第二次响应 `completion_tokens=512`（当时 per-request cap 为 512），既没有 `content` 也没有 `tool_calls`。运行时记录 `invalid_model_reply`，task 1 变为 `failed`，`active_item=None`，`queue=[]`，`requests_used=2`，全局 `max_requests=12`，usage total=3936。该 session 当时未保存 `finish_reason`，因此不能事后断言其值。**已完成的工具调用和人工审批不得重跑。**

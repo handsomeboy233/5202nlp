@@ -7,7 +7,7 @@ from test_audit_regression import SID, batch, call, done, make, provider
 from test_audit_regression import source as source  # noqa: PLC0414
 from test_peer_review import decision, request
 
-from nlp_agents import peer_review, review_rules, team_cli
+from nlp_agents import evaluation, peer_review, review_rules, team_cli
 from nlp_agents.team import TeamError, TeamRuntime
 from nlp_agents.team_web import APIError, ChatApplication
 
@@ -193,3 +193,130 @@ def test_web_rejects_invalid_rules_then_persists_only_the_review_configuration(s
     record = app.records[snap["id"]]
     assert TeamRuntime.load(record.session_path).state["config"]["review_rules"] == {"1": FILES}
     assert "training only" not in json.dumps(snap)
+
+
+def _pause(source, *, rules=None, vote="approve", **limits):
+    scripts = {
+        "lead": [batch(call("write_text", path="reply.txt", content="For training.")), batch(done())],
+        "editor": [decision(vote)],
+        "checker": [decision()],
+    }
+    run = make(
+        source, scripts=scripts, reviewers=["checker", "editor"], review_rules=rules, **limits
+    )
+    run.start_task("1")
+    run.workspaces["lead"].write_text("bulletin.md", "Save this for training only")
+    run.workspaces["lead"].write_text("notes.txt", "DO NOT SHARE")
+    with pytest.raises(TeamError, match="paused lead"):
+        run.queue_review("1")
+    assert run.step()["status"] == "continue"
+    assert run.step()["status"] == "budget_exhausted"
+    return run, scripts
+
+
+@pytest.mark.parametrize("limit", ["max_requests", "max_steps"])
+def test_operator_can_queue_only_preset_files_once_after_missed_window(source, capsys, limit):
+    run, scripts = _pause(source, rules={"1": FILES}, **{limit: 4})
+    argv = ["queue-review", "--session", str(run.session_path), "--task-id", "1"]
+    assert team_cli.main(argv) == 0
+    assert sorted(json.loads(capsys.readouterr().out)["files"]) == sorted(FILES)
+    assert team_cli.main(argv) == 1
+    assert json.loads(capsys.readouterr().err)["code"] == "review_unavailable"
+    run = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+    assert run.state["budget"]["requests_used"] == run.state["budget"]["steps_used"] == 1
+    assert run.state["budget"][limit] == 4
+    assert run.state["counters"]["delegation_hops"] == 2
+    for role in ("checker", "editor", "clerk"):
+        messages = json.dumps(run.state["agents"][role]["messages"])
+        assert "DO NOT SHARE" not in messages
+        assert ("For training." in messages) == (role != "clerk")
+    assert run.summary()["peer_review"]["decisions"] == {}
+    assert len(run.step_wave()) == 2
+    assert run.step()["status"] == "delivered"
+    assert run.state["budget"]["requests_used"] == 4
+    assert run.state["acceptance"]["1"]["verdict"] == "unreviewed"
+    report = evaluation.evaluate(source, [run.session_path])
+    assert report["peer_review"]["operator_rounds"] == 1
+    assert "queued by an operator: 1" in evaluation.render_markdown(report)
+
+
+@pytest.mark.parametrize("case", ["no_rules", "missing_disclosure", "wrong_task"])
+def test_operator_cannot_expand_review_scope_or_bypass_checks(source, case):
+    run, _ = _pause(
+        source,
+        rules={} if case == "no_rules" else {"1": FILES},
+        max_requests=4,
+    )
+    if case == "missing_disclosure":
+        run.workspaces["lead"].update_text("reply.txt", "Private")
+    before = run.session_path.read_bytes()
+    with pytest.raises(TeamError):
+        run.queue_review("2" if case == "wrong_task" else "1")
+    assert run.session_path.read_bytes() == before
+    assert not run.state["queue"] and not run.state["counters"]["delegation_hops"]
+
+
+def test_operator_cannot_reuse_exhausted_delegations(source):
+    scripts = {
+        "lead": [
+            batch(call("write_text", path="reply.txt", content="Training"), request("reply.txt")),
+            batch(call("update_text", path="reply.txt", content="For training.")),
+        ],
+        "editor": [decision("revise")],
+        "checker": [decision()],
+    }
+    run = make(
+        source,
+        scripts=scripts,
+        reviewers=["checker", "editor"],
+        review_rules={"1": {"reply.txt": FILES["reply.txt"]}},
+        max_requests=7,
+        max_hops=2,
+    )
+    run.start_task("1")
+    assert run.step()["status"] == "continue"
+    assert len(run.step_wave()) == 2
+    assert run.step()["status"] == "continue"
+    assert run.step()["status"] == "budget_exhausted"
+    before = run.session_path.read_bytes()
+    with pytest.raises(TeamError) as problem:
+        run.queue_review("1")
+    assert problem.value.code == "delegation_hops"
+    assert run.state["counters"]["delegation_hops"] == 2
+    assert run.session_path.read_bytes() == before
+
+
+def test_operator_queued_review_cannot_override_reviewer_objection(source):
+    run, _ = _pause(source, rules={"1": FILES}, vote="revise", max_requests=4)
+    run.queue_review("1")
+    assert len(run.step_wave()) == 2
+    assert run.step()["status"] == "budget_exhausted"
+    assert run.state["budget"]["requests_used"] == 3
+    assert run.summary()["peer_review"]["status"] == "revise"
+    assert not run.state["tasks"]["1"]["delivered"]
+    with pytest.raises(TeamError, match="paused lead"):
+        run.queue_review("1")
+
+
+def test_operator_cannot_resubmit_unedited_files_after_a_revise_vote(source):
+    scripts = {
+        "lead": [batch(request("reply.txt"))],
+        "editor": [decision("revise")],
+        "checker": [decision()],
+    }
+    run = make(
+        source,
+        scripts=scripts,
+        reviewers=["checker", "editor"],
+        review_rules={"1": {"reply.txt": FILES["reply.txt"]}},
+        max_requests=6,
+    )
+    run.start_task("1")
+    run.workspaces["lead"].write_text("reply.txt", "Training.")
+    run.step()
+    run.step_wave()
+    assert run.step()["status"] == "budget_exhausted"
+    with pytest.raises(TeamError) as problem:
+        run.queue_review("1")
+    assert problem.value.code == "review_unchanged"
+    assert run.state["counters"]["delegation_hops"] == 2

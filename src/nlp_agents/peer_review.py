@@ -229,6 +229,8 @@ def valid_log(state: dict) -> bool:
             if (
                 task not in state["tasks"]
                 or event["sender"] != lead
+                or event.get("initiated_by", "lead") not in ("lead", "operator")
+                or (event.get("initiated_by") == "operator" and not rules)
                 or event["recipients"] != peers
                 or event["status"] != "requested"
                 or event.get("private") is not True
