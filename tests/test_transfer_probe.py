@@ -58,7 +58,7 @@ def test_fixed_gateway_capped_and_no_retry_or_overwrite(tmp_path, monkeypatch, w
         assert url == "https://test-new-api.hkchat.app/v1/chat/completions"
         assert headers == {"Authorization": "Bearer " + key}
         assert json["model"] == probe.COURSE_HKGAI_MODEL and json["max_tokens"] == 512
-        assert not json["tools"]
+        assert "tools" not in json
         seen.append(json["model"])
         return httpx.Response(
             200,

@@ -476,6 +476,9 @@ class SchoolProvider:
         self.endpoint = _validate_school_base_url(base_url)
         _validate_school_selection(self.endpoint, self.model, self.api_key)
         host = (urlsplit(self.endpoint).hostname or "").rstrip(".")
+        # This deployment returns HTTP 400 for an empty array. Retain each
+        # other gateway's existing wire format, including replayed diagnostics.
+        self._omit_empty_tools = host == COURSE_HKGAI_HOST
         # Both verified course routes echo the selected deployment. Keep
         # custom aliases usable on other, independently configured gateways.
         self.verify_response_model = verify_response_model or host in {
@@ -512,16 +515,18 @@ class SchoolProvider:
             headers = {"Authorization": f"Bearer {self.api_key}"}
         else:
             headers = {"api-key": self.api_key}
+        body = {
+            "model": self.model,
+            "messages": messages,
+            self.token_parameter: self.budget.max_output_tokens,
+        }
+        if tools or not self._omit_empty_tools:
+            body["tools"] = tools
         return _post_chat(
             "School",
             self.endpoint,
             headers,
-            {
-                "model": self.model,
-                "messages": messages,
-                "tools": tools,
-                self.token_parameter: self.budget.max_output_tokens,
-            },
+            body,
             self.budget,
             expected_model=self.model if self.verify_response_model else None,
         )

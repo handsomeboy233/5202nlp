@@ -272,13 +272,18 @@ def test_misrouted_answers_are_not_delivered_or_retried(monkeypatch, config, act
 
 
 @pytest.mark.parametrize("suffix", ["", "/", "/chat/completions/"])
-def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffix):
+@pytest.mark.parametrize("tools", [[], [{"type": "function", "function": {"name": "count_words"}}]])
+def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffix, tools):
     import httpx
 
     def send(client, url, *, headers, json):
         assert url == HKGAI + "/chat/completions"
         assert headers == {"Authorization": "Bearer dummy-local-value"}
         assert json["model"] == HKGAI_MODEL and "max_tokens" in json
+        if tools:
+            assert json["tools"] == tools
+        else:
+            assert "tools" not in json
         assert not client.follow_redirects
         return httpx.Response(
             200,
@@ -293,7 +298,7 @@ def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffi
     del config["SCHOOL_AUTH_MODE"]
     provider = SchoolProvider(settings=config)
     assert provider.verify_response_model
-    assert provider.respond([{"role": "user", "content": "hello"}], [])["content"] == "ok"
+    assert provider.respond([{"role": "user", "content": "hello"}], tools)["content"] == "ok"
     assert provider.budget.request_count == 1
 
 
