@@ -2,6 +2,8 @@
 
 ARIN5202 / MAIE5221 · Go8Team · [Source and history](https://github.com/handsomeboy233/5202nlp)
 
+[Final report](FINAL_REPORT.md) · [Architecture](ARCHITECTURE.md) · [Commit screenshots](docs/contributions.md) · [Release records](docs/results/release-index.json)
+
 Four agents share a task queue. Each owns a separate message history, workspace and memory store. A requester can answer questions, approve sensitive actions and review the resulting files.
 
 ## Run the two-task example
@@ -24,6 +26,21 @@ uv run --locked pytest -q -rs
 ```
 
 The [file requirements](examples/review-rules.json) apply separately to each task. The CLI can also load this suite from `examples/desk`. Real model requests require an explicit `--allow-live` and an approved DeepSeek or HKGAI configuration. Keep API keys outside the repository. See the [empty template](.env.example).
+
+## Verify the submitted outputs
+
+Run the first command from any checkout. The second also checks the 54 output files in the extracted Canvas package, including six Git trees and the separately repaired booking application. Neither command needs third-party packages. Run it before creating any local databases or Python caches in the evidence directories.
+
+```sh
+python3 -I -S experiments/verify_release.py
+python3 -I -S experiments/verify_release.py --artifacts artifacts
+```
+
+To open the local workbench and browse the built-in mid-test archive, run the following command and visit [the local archive](http://127.0.0.1:7862/midtest).
+
+```sh
+uv run --locked nlp-chat --scenario-dir examples/desk --sessions-root runs/library-web --port 7862
+```
 
 ## 12 月 17 日项目复核
 
