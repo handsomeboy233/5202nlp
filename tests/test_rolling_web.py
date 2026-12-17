@@ -279,12 +279,15 @@ def test_browser_resume_provider_opt_in_and_invalid_budget(scenario_root, tmp_pa
     _exercise_web_page(app, rec, tmp_path, harness, "lead")
 
 
-def _exercise_web_page(app, rec, tmp_path, harness, channel):
+def _exercise_web_page(app, rec, tmp_path, harness, channel, *, mobile=False):
     html = (app.web_ui_dir / "index.html").read_text()
     html = html.replace(
         '<script src="/app.js" defer></script>',
         f'<script>{harness}</script><script src="app.js"></script>',
     )
+    if mobile:
+        html = html.replace('href="/styles.css"', 'href="styles.css"')
+        shutil.copy(app.web_ui_dir / "styles.css", tmp_path / "styles.css")
     (tmp_path / "index.html").write_text(html)
     shutil.copy(app.web_ui_dir / "app.js", tmp_path / "app.js")
     page = (tmp_path / "index.html").as_uri() + f"?session={rec.id}&channel={channel}"
@@ -298,6 +301,7 @@ def _exercise_web_page(app, rec, tmp_path, harness, channel):
             "--no-proxy-server",
             "--host-resolver-rules=MAP * 0.0.0.0",
             f"--user-data-dir={tmp_path / 'browser'}",
+            *(["--window-size=390,844"] if mobile else []),
             "--virtual-time-budget=7000",
             "--dump-dom",
             page,
@@ -310,6 +314,90 @@ def _exercise_web_page(app, rec, tmp_path, harness, channel):
     assert 'data-passed="yes"' in rendered.stdout, rendered.stdout.partition("<body")[2].split(">")[
         0
     ][:220]
+
+
+@pytest.mark.ui
+@pytest.mark.skipif(
+    os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),
+    reason="opt-in offline headless browser",
+)
+def test_browser_studio_navigation_keeps_private_files_and_drafts_scoped(scenario_root, tmp_path):
+    app, rec = _session(scenario_root, [], title="Meeting draft")
+    config = app.config_payload()
+    for provider in config["providers"]:
+        provider["model"] = "synthetic"
+    group = app.snapshot(rec, "group")
+    lead = app.snapshot(rec, "lead")
+    lead["files"] = [{"path": "draft.md", "agent_id": "lead", "size_bytes": 24}]
+    data = {"config": config, "group": group, "lead": lead}
+    fixture = json.dumps(data).replace("<", "\\u003c")
+    harness = """
+    const {config, group, lead} = FIXTURE;
+    let writes = 0;
+    window.fetch = async (url, options) => {
+      if (options.method !== 'GET') {
+        writes++;
+        throw new Error('Unexpected write');
+      }
+      if (url === '/api/config') return Response.json(config);
+      if (url === '/api/sessions') return Response.json({sessions: [group]});
+      if (url.includes('/file?')) return Response.json({content: 'Private preview'});
+      return Response.json(url.endsWith('?channel=lead') ? lead : group);
+    };
+    window.addEventListener('load', async () => {
+      const get = selector => document.querySelector(selector);
+      const until = async (stage, ready) => {
+        document.body.dataset.stage = stage;
+        for (let i = 0; i < 80; i++) {
+          if (ready()) return;
+          await new Promise(resolve => setTimeout(resolve, 20));
+        }
+        throw new Error(stage);
+      };
+      await until('lead', () => get('#fileCount').textContent === '1');
+      get('#inspectorToggle').click();
+      get('[data-view="files"]').click();
+      get('[data-file-path="draft.md"]').click();
+      await until('preview', () => get('#fileContent').textContent === 'Private preview');
+      get('#fileDialog').dispatchEvent(new Event('cancel', {cancelable: true}));
+      if (get('#fileDialog').open || get('#fileContent').textContent) return;
+      get('#inspectorClose').click();
+      get('#messageInput').value = 'Private note';
+      get('[data-channel="group"]').click();
+      await until('group files', () => get('.files-empty'));
+      if (get('[data-file-path]') || get('#messageInput').value || !get('#fileCount').hidden) return;
+      get('#inspectorToggle').click();
+      get('[data-view="roles"]').click();
+      get('[data-open-channel="lead"]').click();
+      await until('restore draft', () => get('#fileCount').textContent === '1' &&
+        get('#messageInput').value === 'Private note');
+      get('#railToggle').click();
+      get('.brand-link').click();
+      await until('home', () => !get('#homeView').hidden && get('.recent-item'));
+      if (get('#inspectorBody').children.length || get('#messageInput').value) return;
+      if (innerWidth > 780 || document.documentElement.scrollWidth > innerWidth) return;
+      get('#railToggle').click();
+      const search = get('#sessionSearch');
+      for (const [term, count] of [['missing', '0'], ['MEETING', '1'], ['软件工程', '1']]) {
+        document.body.dataset.stage = 'search ' + term;
+        search.value = term;
+        search.dispatchEvent(new Event('input'));
+        if (get('#sessionCount').textContent !== count) return;
+      }
+      get('#railCloseBtn').click();
+      get('[data-template="scenario_2_newsroom"]').click();
+      await until('template', () => get('input[name="team-profile"]:checked'));
+      if (get('input[name="team-profile"]:checked').value !== 'scenario_2_newsroom') return;
+      get('#newSessionCancel').click();
+      get('.recent-item').click();
+      await until('reopen', () => get('#fileCount').textContent === '1' &&
+        get('#messageInput').value === 'Private note');
+      if (writes === 0 && get('[data-view="overview"][aria-pressed="true"]')) {
+        document.body.dataset.passed = 'yes';
+      }
+    });
+    """.replace("FIXTURE", fixture)
+    _exercise_web_page(app, rec, tmp_path, harness, "lead", mobile=True)
 
 
 def test_last_truncated_request_uses_larger_cap_once_then_stops(scenario_root):

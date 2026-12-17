@@ -739,6 +739,7 @@
       const session = params.get('session');
       const channel = params.get('channel');
       return {
+        home: params.has('home'),
         session: session ? String(session).trim() : '',
         channel: channel ? String(channel).trim() : ''
       };
@@ -748,9 +749,14 @@
   }
 
   function syncLocationFromState() {
-    if (!state.sessionId) return;
     try {
       const url = new URL(window.location.href);
+      if (!state.sessionId) {
+        url.search = '?home';
+        url.hash = '';
+        window.history.replaceState(window.history.state, '', url.toString());
+        return;
+      }
       const sessionId = String(state.sessionId);
       const channel = state.channel ? String(state.channel) : 'group';
       if (url.searchParams.get('session') === sessionId && url.searchParams.get('channel') === channel) {
@@ -1221,10 +1227,11 @@
         description.lang = 'zh-CN';
         copy.appendChild(description);
       }
-      const count = profile.roles.length;
+      const rolesInTeam = safeArray(profile.roles);
+      const count = rolesInTeam.length;
       const roles = makeNode('span', 'team-choice-roles', count + (count === 1 ? ' role' : ' roles'));
       roles.prepend(makeIcon('users'));
-      button.title = profile.roles.map((role) => roleDisplayLabel(role.agent_id, role.role)).join(' · ');
+      button.title = rolesInTeam.map((role) => roleDisplayLabel(role.agent_id, role.role)).join(' · ');
       button.append(copy, roles);
       button.addEventListener('click', () => openNewSession(profile.id));
       cards.appendChild(button);
@@ -1272,7 +1279,8 @@
     saveSelectedSession(null);
     resetTimeline();
     clearError();
-    window.history.replaceState(null, '', '/?home');
+    syncLocationFromState();
+    schedulePoll();
     renderAll();
     els.conversationScroll.scrollTop = 0;
     els.workspaceTitle.focus();
@@ -1307,6 +1315,9 @@
       return;
     }
     const fragment = document.createDocumentFragment();
+    const focusedId = els.sessionList.contains(document.activeElement)
+      ? document.activeElement.dataset.sessionId : null;
+    let restore = null;
     for (const session of sessions) {
       const active = session.id === state.sessionId;
       const item = makeNode('div', 'session-item-wrap');
@@ -1314,6 +1325,7 @@
       const button = makeNode('button', 'session-item' + (active ? ' is-active' : ''));
       button.type = 'button';
       button.dataset.sessionId = String(session.id);
+      if (button.dataset.sessionId === focusedId) restore = button;
       button.setAttribute('aria-current', active ? 'true' : 'false');
       const busy = session.busy === true || session.status === 'running';
       const tone = busy ? 'running' : statusTone(session.status);
@@ -1350,6 +1362,7 @@
       fragment.appendChild(item);
     }
     els.sessionList.replaceChildren(fragment);
+    restore?.focus({ preventScroll: true });
   }
 
   function renderHeader() {
@@ -1490,7 +1503,7 @@
       els.configNotice.className = 'config-notice is-warning';
       els.configNotice.textContent = state.snapshot
         ? 'Models are not enabled. Sessions and messages are saved, but runs will not start automatically.'
-        : 'Models are not enabled. You can create and save sessions, but models will not run.';
+        : 'Offline · No model calls. 会话仅保存在本机。';
       return;
     }
     if (state.snapshot && !providerConfigured(state.snapshot.provider)) {
@@ -1601,6 +1614,7 @@
 
   function renderComposer() {
     if (!els.composerArea) return;
+    applyDraftForCurrentChannel();
     const snapshot = state.snapshot;
     if (!snapshot) {
       els.composerArea.hidden = true;
@@ -1612,7 +1626,6 @@
       return;
     }
     els.composerArea.hidden = false;
-    applyDraftForCurrentChannel();
 
     if (els.composerChannel) {
       els.composerChannel.replaceChildren();
@@ -2568,6 +2581,7 @@
     if (!snapshot || state.channel !== snapshot.channel) {
       els.inspectorBody.replaceChildren();
       els.fileCount.hidden = true;
+      els.fileCount.textContent = '';
       return;
     }
     const fileCount = safeArray(snapshot.files).length;
@@ -2580,7 +2594,8 @@
     // Polling should not interrupt budget entry, file actions or keyboard navigation.
     const focused = document.activeElement;
     const active = els.inspectorBody.contains(focused) ? focused : null;
-    const expanded = els.inspectorBody.querySelector('.budget-increase')?.open;
+    const sameSession = els.inspectorBody.dataset.session === String(snapshot.id);
+    const expanded = sameSession && els.inspectorBody.querySelector('.budget-increase')?.open;
     const body = document.createDocumentFragment();
     if (view === 'files') {
       body.appendChild(renderFilesCard(snapshot));
@@ -2591,13 +2606,18 @@
       const gitCard = renderGitTargetCard(snapshot);
       if (gitCard) body.appendChild(gitCard);
       body.appendChild(renderJobCard(snapshot));
-      if (expanded !== undefined) {
+      if (expanded) {
         const increase = body.querySelector('.budget-increase');
-        if (increase) increase.open = expanded;
+        if (increase) increase.open = true;
       }
     }
+    // Keep the existing controls and caret when a poll returns unchanged content.
+    const current = els.inspectorBody.children;
+    if (sameSession && current.length === body.children.length &&
+        Array.from(current).every((node, i) => node.isEqualNode(body.children[i]))) return;
+    els.inspectorBody.dataset.session = snapshot.id;
     els.inspectorBody.replaceChildren(body);
-    if (active) {
+    if (active && sameSession) {
       const controls = els.inspectorBody.querySelectorAll('button, a, input, summary');
       const next = Array.from(controls).find((el) =>
         (active.id && el.id === active.id) ||
@@ -2793,7 +2813,7 @@
     input.max = String(limits.max);
     input.step = '1';
     input.inputMode = 'numeric';
-    input.value = state.budgetDraft || String(stats.max);
+    input.value = state.budgetDraft;
     const button = makeNode('button', 'btn subtle small', state.budgetBusy ? 'Increasing…' : 'Increase budget and continue · 提高预算');
     button.type = 'button';
     button.id = 'budgetIncreaseBtn';
@@ -3479,7 +3499,7 @@
     state.newSessionLoading = false;
     state.newSessionProfiles = [];
     state.newSessionProviders = [];
-    state.newSessionProfile = typeof templateId === 'string' ? templateId : '';
+    state.newSessionProfile = templateId;
     els.sessionExtras.open = false;
     state.newSessionProvider = '';
     state.newSessionGitEnabled = false;
@@ -3590,7 +3610,7 @@
     els.createSessionBtn.disabled = !(state.newSessionProfile && state.newSessionProvider) || state.newSessionBusy;
     window.setTimeout(() => {
       if (state.newSessionOpen && !els.newSessionFields.hidden) {
-        els.taskInput.focus({ preventScroll: true });
+        if (!mqRailDrawer.matches) els.taskInput.focus({ preventScroll: true });
         els.newSessionFields.parentElement.scrollTop = 0;
       }
     }, 30);
@@ -3898,7 +3918,10 @@
 
   async function activateSession(snapshot) {
     if (!snapshot || !snapshot.id) return;
+    saveCurrentDraft();
     state.sessionId = String(snapshot.id);
+    state.detailView = 'overview';
+    els.inspectorBody.scrollTop = 0;
     saveSelectedSession(state.sessionId);
     state.sessionEpoch += 1;
     state.channelEpoch += 1;
@@ -3958,7 +3981,7 @@
     const role = agentId ? roleName(agentId) : 'Team';
     const filename = String(path || '').split('/').pop() || String(path || '');
     els.fileDialogTitle.textContent = filename || 'File preview';
-    els.fileMeta.textContent = `${role} · ${path}`;
+    els.fileMeta.textContent = filename === path ? role : `${role} · ${path}`;
     els.fileContent.textContent = '';
     els.fileContent.classList.toggle('is-source', /\.(py|js|html|css|json)$/i.test(path));
     els.fileContent.scrollTop = 0;
@@ -3990,8 +4013,14 @@
   function closeFileDialog() {
     state.fileEpoch += 1;
     if (els.fileDialog.open) els.fileDialog.close();
+    els.fileContent.textContent = '';
+    els.fileMeta.textContent = '';
+    els.fileDialogTitle.textContent = 'File preview';
+    els.fileDownload.removeAttribute('href');
+    els.fileDownload.removeAttribute('download');
     document.body.classList.remove('dialog-open');
     restoreFocus(state.fileTrigger);
+    state.fileTrigger = null;
   }
 
   function clearErrorOnAction() {
@@ -4138,8 +4167,8 @@
       renderInspector();
       els.inspectorBody.scrollTop = 0;
     });
-    els.newSessionBtn?.addEventListener('click', openNewSession);
-    els.newSessionTopBtn?.addEventListener('click', openNewSession);
+    els.newSessionBtn?.addEventListener('click', () => openNewSession());
+    els.newSessionTopBtn?.addEventListener('click', () => openNewSession());
     els.emptyAction?.addEventListener('click', () => {
       if (state.emptyActionMode === 'retry') {
         state.loadError = '';
@@ -4259,12 +4288,9 @@
     els.budgetPlus?.addEventListener('click', () => stepBudget(1));
 
     els.fileClose?.addEventListener('click', closeFileDialog);
-    els.fileDialog?.addEventListener('cancel', () => {
-      state.fileEpoch += 1;
-      document.body.classList.remove('dialog-open');
-    });
-    els.fileDialog?.addEventListener('close', () => {
-      document.body.classList.remove('dialog-open');
+    els.fileDialog?.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      closeFileDialog();
     });
     els.fileDialog?.addEventListener('click', (event) => {
       if (event.target === els.fileDialog) closeFileDialog();
@@ -4297,7 +4323,7 @@
   async function init() {
     cacheElements();
     const deepLink = readDeepLink();
-    state.sessionId = new URLSearchParams(location.search).has('home') ? null : readSelectedSession();
+    state.sessionId = deepLink.home ? null : readSelectedSession();
     bindEvents();
     syncDrawersOnResize();
     setRailOpen(false, false);
@@ -4313,7 +4339,7 @@
       loadSessions()
     ]);
 
-    const deepSession = deepLink.session && state.sessions.some(
+    const deepSession = !deepLink.home && deepLink.session && state.sessions.some(
       (session) => String(session.id) === deepLink.session
     )
       ? deepLink.session

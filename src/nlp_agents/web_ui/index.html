@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#workspaceTitle">Skip to workspace <span class="ui-translation ui-translation-inline" lang="zh-CN">跳到工作台</span></a>
   <a class="skip-link" href="#messageInput">Skip to message input <span class="ui-translation ui-translation-inline" lang="zh-CN">跳到消息输入框</span></a>
 
   <div class="app-shell is-home" id="appShell">
@@ -186,6 +187,14 @@
             <h3>Recent sessions <span class="ui-translation ui-translation-inline" lang="zh-CN">最近会话</span></h3>
             <div class="recent-list" id="recentList"></div>
           </div>
+          <section class="archive-start" aria-labelledby="archiveStartTitle">
+            <div>
+              <h3 id="archiveStartTitle">Explore six completed tasks</h3>
+              <p>Read the teams’ files and reviews without a model key.</p>
+              <p lang="zh-CN">查看六道中期题的交付物和验收记录，无需模型密钥。</p>
+            </div>
+            <a href="/midtest" class="btn primary">View results <span aria-hidden="true">→</span></a>
+          </section>
         </section>
 
         <div class="empty-state" id="emptyState" hidden>

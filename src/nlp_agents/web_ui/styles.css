@@ -323,6 +323,7 @@
   .error-banner, .form-error, .pending-error, .job-error, .file-error { background: var(--error-bg); color: var(--error); }
   .error-banner p, .continue-copy { flex: 1; }
   .config-notice.inline-notice { margin-inline: 0; }
+  .is-home .config-notice { font-size: .8rem; border-radius: .45rem; margin-block-end: 0; }
 
   .channel-bar {
     display: flex;
@@ -438,6 +439,24 @@
   .team-choice-description { display: block; margin-top: .25rem; font-size: .825rem; color: var(--muted); }
   .team-choice-roles { display: flex; align-items: center; gap: .4rem; font-size: .78rem; color: var(--muted); }
   .recent-block { margin-block-start: 2.35rem; }
+  .archive-start { display: none; }
+  .recent-block[hidden] + .archive-start {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-block: 2rem;
+    padding: clamp(1rem, 2vw, 1.55rem);
+    border-radius: 1rem;
+    border: 1px solid var(--accent-line);
+    background: linear-gradient(110deg, #efedff, #f3f2ff);
+  }
+  .archive-start h3 { font-size: 1rem; letter-spacing: -.035em; margin-bottom: .35rem; }
+  .archive-start p { color: var(--muted); font-size: .84rem; }
+  .archive-start p[lang] { margin-top: .26rem; font-size: .77rem; }
+  .archive-start a { gap: .8rem; font-size: .83rem; }
+  .archive-start a span { font-size: 1.2rem; }
   .recent-block h3 { display: flex; align-items: baseline; gap: .4rem; font-size: 1.04rem; letter-spacing: -.045em; margin-block-end: .8rem; }
   .recent-list {
     overflow: hidden;
@@ -692,9 +711,8 @@
   .meta-row { display: grid; grid-template-columns: 4.2rem minmax(0, 1fr); gap: .4rem; font-size: .8rem; }
   .meta-row dt, .budget-label, .role-meta, .file-meta-row, .job-note, .budget-help, .profile-description, .inspector-note, .inspector-empty, .files-empty { color: var(--muted); }
   .meta-row dd, .inspector-note, .job-note, .budget-help, .job-error, .file-meta-row { overflow-wrap: anywhere; }
-  .task-status-block { margin-block-start: .68rem; }
   .task-status-head, .task-status-row { display: flex; align-items: center; gap: .4rem; min-inline-size: 0; }
-  .task-status-head { justify-content: space-between; margin-block-end: .34rem; }
+  .task-status-head { justify-content: space-between; margin-block-end: .6rem; }
   .task-status-title { font-size: .81rem; font-weight: 720; }
   .task-status-count, .task-status-note { color: var(--muted); font-size: .74rem; }
   .task-status-list { display: grid; gap: .5rem; }
@@ -706,15 +724,12 @@
     font-size: .78rem;
     flex-wrap: wrap;
   }
-  .task-status-metrics { flex-basis: 100%; color: var(--muted); font-size: .74rem; }
+  .task-status-metrics { flex-basis: 100%; color: var(--muted); font-size: .73rem; }
   .task-status-row.is-current { border-color: #d4d0fb; background: var(--tint); }
-  .task-status-name { order: -2; font-weight: 700; }
+  .task-status-name { order: -2; font-size: .82rem; font-weight: 700; }
   .task-status-value { flex-basis: 100%; color: var(--state-ink, var(--muted)); font-weight: 680; }
-  .task-status-review { flex-basis: 100%; color: var(--muted); font-size: .74rem; font-weight: 650; }
+  .task-status-review { flex-basis: 100%; color: var(--muted); font-size: .75rem; font-weight: 500; line-height: 1.55; }
   .task-status-review[data-verdict="accepted"] { color: #156656; }
-  .task-status-review { font-weight: 500; line-height: 1.55; }
-  .task-status-name { font-size: .82rem; }
-  .task-status-head { margin-bottom: .6rem; }
   .task-status-block { border-top: 1px solid var(--line); padding-top: .85rem; margin-top: .85rem; }
   .task-status-note, .inspector-note { font-size: .75rem; line-height: 1.57; }
   .task-status-review[data-verdict="rejected"] { color: var(--error); }
@@ -965,6 +980,7 @@
     opacity: .82;
   }
   .skip-link .ui-translation { color: inherit; }
+  body:has(.app-shell.is-home) .skip-link[href="#messageInput"] { display: none; }
 
   .rail-new-label {
     min-inline-size: 0;
@@ -975,7 +991,6 @@
 
   .topbar { flex-wrap: nowrap; }
   .topbar-heading { flex: 1 1 0; }
-
 
   .midtest-entry { max-inline-size: 19rem; white-space: normal; line-height: 1.3; }
   .midtest-entry-label { display: inline-flex; flex-wrap: wrap; align-items: baseline; min-inline-size: 0; }
@@ -1134,8 +1149,6 @@
   .rail-foot .ui-translation { font-size: .72rem; }
   .task-status-current, .task-status-previous { font-size: .68rem; }
   .task-status-current { font-weight: 650; }
-  .task-status-row .task-status-metrics { font-size: .73rem; }
-  .task-status-row .task-status-review { font-size: .75rem; }
   .budget-increase .budget-increase-row { flex-wrap: wrap; }
   .budget-increase-row .btn { flex: 1 1 7rem; }
   .pending-card :where(.preview-entry, .pending-body) { grid-template-columns: minmax(0,1fr); }
@@ -1282,7 +1295,17 @@
     .home-art { display: none; }
     .home-intro p { max-width: none; }
     .is-home .midtest-count { display: none; }
-    .modal .modal-foot-actions { gap: .35rem; }
+    .modal .modal-foot-actions { gap: .35rem; flex-wrap: nowrap; justify-content: flex-end; }
+    #newSessionTitle .ui-translation { display: block; margin: .2rem 0 0; }
+    #newSessionTitle .ui-translation::before { content: none; }
+    .new-session-modal .modal-head { padding-block: .55rem; }
+    .new-session-modal .modal-foot { padding-block: .65rem; }
+    .new-session-modal .modal-foot-actions .btn .ui-translation { display: none; }
+    .new-session-modal .modal-foot-actions .btn { padding-inline: .95rem; }
+    .new-session-modal .profile-title-wrap .profile-count { display: none; }
+    .field-label .required-mark { display: none; }
+    .app-shell.is-home .midtest-entry { inline-size: auto; padding-inline: .6rem; }
+    .app-shell.is-home .midtest-entry-short { display: inline; }
     .modal-foot .btn { padding-inline: .5rem; font-size: .81rem; }
   }
   @media (height <= 560px) {
