@@ -13,6 +13,11 @@
   const FILE_LIMIT_NOTE = 'File is large; only the first 64 KiB is shown.';
 
   const ICONS = {
+    terminal: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="3"/><path d="m6.5 9 3 3-3 3M13 15h4"/></svg>',
+    news: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20a2 2 0 0 1-2-2V7h4m-2 13h14a3 3 0 0 0 3-3V4H6v14a2 2 0 0 1-2 2Z"/><path d="M10 8h7m-7 4h7m-7 4h4"/></svg>',
+    chart: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19v-4m5 4v-7m5 7v-5m5 5v-9M3 10l6-5 5 4 6-6m-5 0h5v5"/></svg>',
+    outward: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 18 18 6M6.5 6H18v11.5"/></svg>',
+    chevron: '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>',
     plus: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><path d="M12 5v14M5 12h14" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
     close: '<svg viewBox="0 0 24 24" width="17" height="17" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>',
     users: '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true"><circle cx="9" cy="8.5" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M3.8 19c.5-3 2.5-4.7 5.2-4.7s4.7 1.7 5.2 4.7" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/><path d="M15.5 6.4a2.6 2.6 0 0 1 0 5M16.8 14.6c2 .5 3.2 2 3.6 4.4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>',
@@ -40,9 +45,9 @@
   };
 
   const TASK_REVIEW_LABELS = {
-    accepted: 'Human review passed · 人工验收已通过',
-    rejected: 'Human review failed · 人工验收未通过',
-    unreviewed: 'Awaiting human review · 待复核'
+    accepted: 'Accepted · 人工验收通过',
+    rejected: 'Rejected · 人工验收未通过',
+    unreviewed: 'Awaiting review · 待人工验收'
   };
 
   const ROLE_STATUS_LABELS = {
@@ -102,14 +107,17 @@
 
   const PROFILE_PRESENTATION = {
     scenario_1_software_engineering: {
+      icon: 'terminal', short: 'Software Engineering', zh: '软件工程',
       label: 'Software Engineering Team',
       description: 'From requirements and implementation to testing and release, the team works together to deliver software.'
     },
     scenario_2_newsroom: {
+      icon: 'news', short: 'Newsroom', zh: '新闻编辑室',
       label: 'Newsroom Team',
       description: 'From story selection and source checks to editing, the team works together on news reporting.'
     },
     scenario_3_securities_fund: {
+      icon: 'chart', short: 'Investment Research', zh: '投资研究',
       label: 'Investment Research Team',
       description: 'From research and portfolio management to risk and market communication, the team works together on investment research.'
     }
@@ -208,6 +216,7 @@
     sessionsLoading: true,
     sessionsError: false,
     sessionId: null,
+    detailView: 'overview',
     snapshot: null,
     snapshotLoading: false,
     loadError: '',
@@ -273,6 +282,8 @@
   function cacheElements() {
     const names = [
       'appShell', 'workspace', 'drawerScrim', 'sessionRail', 'railCloseBtn', 'newSessionBtn',
+      'homeView', 'teamChoices', 'recentBlock', 'recentList', 'sessionSearch',
+      'detailSwitch', 'fileCount', 'sessionExtras',
       'sessionCount', 'sessionList', 'railToggle', 'workspaceTitle', 'topbarStatus',
       'workspaceSubtitle', 'topbarBudget', 'budgetUsed', 'budgetFill', 'providerChip',
       'newSessionTopBtn', 'inspectorToggle', 'errorBanner', 'errorText', 'errorDismiss',
@@ -1077,6 +1088,7 @@
     } finally {
       state.sessionsLoading = false;
       renderSessions();
+      if (!state.sessionId && !els.recentList.contains(document.activeElement)) renderRecentSessions();
       if (state.newSessionOpen) renderMemorySourceOptions();
       scheduleSessionRefresh();
     }
@@ -1184,11 +1196,97 @@
     }
   }
 
+  function sessionTitle(session) {
+    // A pasted rich-text marker from the course handout has no visible glyph.
+    return String(session.title || '').replace(/^[\uEC03\s]+/u, '') || 'Untitled session';
+  }
+
+  function teamIcon(id) {
+    const icon = PROFILE_PRESENTATION[id]?.icon || 'users';
+    return makeIcon(icon, 'team-icon team-' + icon);
+  }
+
+  function renderTeamChoices() {
+    const cards = document.createDocumentFragment();
+    for (const profile of safeArray(state.config?.profiles)) {
+      const info = PROFILE_PRESENTATION[profile.id];
+      const button = makeNode('button', 'team-choice');
+      button.type = 'button';
+      button.dataset.template = profile.id;
+      button.append(teamIcon(profile.id), makeIcon('outward', 'team-link-icon'));
+      const copy = makeNode('span', 'team-choice-copy');
+      copy.appendChild(makeNode('strong', '', info?.short || profile.label));
+      if (info?.zh) {
+        const description = makeNode('span', 'team-choice-description', info.zh);
+        description.lang = 'zh-CN';
+        copy.appendChild(description);
+      }
+      const count = profile.roles.length;
+      const roles = makeNode('span', 'team-choice-roles', count + (count === 1 ? ' role' : ' roles'));
+      roles.prepend(makeIcon('users'));
+      button.title = profile.roles.map((role) => roleDisplayLabel(role.agent_id, role.role)).join(' · ');
+      button.append(copy, roles);
+      button.addEventListener('click', () => openNewSession(profile.id));
+      cards.appendChild(button);
+    }
+    els.teamChoices.replaceChildren(cards);
+  }
+
+  function renderRecentSessions() {
+    const recent = state.sessions.slice(0, 4);
+    els.recentBlock.hidden = recent.length === 0;
+    const rows = document.createDocumentFragment();
+    for (const session of recent) {
+      const button = makeNode('button', 'recent-item');
+      button.type = 'button';
+      const title = sessionTitle(session);
+      const name = makeNode('span', 'recent-title', title);
+      name.title = title;
+      const info = makeNode('span', 'recent-copy');
+      info.append(name, makeNode('span', 'recent-profile', profileLabel(session.profile)));
+      const status = session.busy ? 'running' : session.status;
+      const badge = makeNode('span', 'status-pill tone-' + statusTone(status), statusLabel(status));
+      badge.prepend(makeNode('span', 'status-pill-dot'));
+      const date = session.updated_at || session.created_at;
+      const time = makeNode('span', 'recent-time', formatRelative(date));
+      time.title = formatDateTime(date);
+      button.append(teamIcon(session.profile), info, badge, time, makeIcon('chevron'));
+      button.addEventListener('click', () => selectSession(session.id));
+      rows.appendChild(button);
+    }
+    els.recentList.replaceChildren(rows);
+  }
+
+  function showHome() {
+    saveCurrentDraft();
+    closeDrawers({ restoreFocus: false });
+    state.sessionEpoch += 1;
+    state.channelEpoch += 1;
+    state.sessionId = null;
+    state.snapshot = null;
+    state.snapshotLoading = false;
+    state.channel = 'group';
+    state.channelExplicit = false;
+    state.loadError = '';
+    state.detailView = 'overview';
+    saveSelectedSession(null);
+    resetTimeline();
+    clearError();
+    window.history.replaceState(null, '', '/?home');
+    renderAll();
+    els.conversationScroll.scrollTop = 0;
+    els.workspaceTitle.focus();
+  }
+
   function renderSessions() {
     if (!els.sessionList) return;
-    if (els.sessionCount) {
-      els.sessionCount.textContent = String(state.sessions.length);
-    }
+    const query = els.sessionSearch.value.trim().toLowerCase();
+    const sessions = query ? state.sessions.filter((session) => {
+      const values = [sessionTitle(session), profileLabel(session.profile),
+        PROFILE_PRESENTATION[session.profile]?.zh, providerLabel(session.provider)];
+      return values.join(' ').toLowerCase().includes(query);
+    }) : state.sessions;
+    els.sessionCount.textContent = String(sessions.length);
     if (state.sessionsLoading) {
       const fragment = document.createDocumentFragment();
       for (let index = 0; index < 3; index += 1) {
@@ -1201,14 +1299,15 @@
       els.sessionList.replaceChildren(fragment);
       return;
     }
-    if (!state.sessions.length) {
+    if (!sessions.length) {
       const empty = makeNode('p', 'rail-empty');
-      empty.textContent = state.sessionsError ? 'Sessions could not be loaded yet.' : 'No sessions yet.';
+      empty.textContent = state.sessionsError ? 'Could not load sessions.'
+        : query ? 'No matching sessions · 未找到会话' : 'No sessions yet · 暂无会话';
       els.sessionList.replaceChildren(empty);
       return;
     }
     const fragment = document.createDocumentFragment();
-    for (const session of state.sessions) {
+    for (const session of sessions) {
       const active = session.id === state.sessionId;
       const item = makeNode('div', 'session-item-wrap');
       item.setAttribute('role', 'listitem');
@@ -1223,7 +1322,7 @@
       dot.setAttribute('aria-hidden', 'true');
       const body = makeNode('div', 'session-item-body');
       const title = makeNode('span', 'session-item-title');
-      title.textContent = session.title ? String(session.title) : 'Untitled session';
+      title.textContent = sessionTitle(session);
       const meta = makeNode('span', 'session-item-meta');
       const time = makeNode('span', 'session-item-time');
       time.textContent = formatRelative(session.updated_at || session.created_at);
@@ -1239,13 +1338,12 @@
       }
       body.appendChild(title);
       body.appendChild(meta);
-      button.appendChild(dot);
-      button.appendChild(body);
+      button.append(teamIcon(session.profile), body, dot);
       const profileText = profileLabel(session.profile);
-      button.title = `${session.title || 'Untitled session'} · ${profileText}`;
+      button.title = `${sessionTitle(session)} · ${profileText}`;
       button.setAttribute(
         'aria-label',
-        `${session.title || 'Untitled session'} · ${profileText} · ${busy ? 'Running · 运行中' : statusLabel(session.status)} · ${formatRelative(session.updated_at || session.created_at)}`
+        `${sessionTitle(session)} · ${profileText} · ${busy ? 'Running · 运行中' : statusLabel(session.status)} · ${formatRelative(session.updated_at || session.created_at)}`
       );
       button.addEventListener('click', () => selectSession(session.id));
       item.appendChild(button);
@@ -1256,9 +1354,14 @@
 
   function renderHeader() {
     const snapshot = state.snapshot;
+    els.appShell.classList.toggle('is-home', !state.sessionId);
+    els.workspaceTitle.title = snapshot ? sessionTitle(snapshot) : '';
     if (!snapshot) {
-      if (els.workspaceTitle) els.workspaceTitle.textContent = 'Team Workspace';
-      if (els.workspaceSubtitle) els.workspaceSubtitle.textContent = 'Choose a team and start a task';
+      if (els.workspaceTitle) els.workspaceTitle.textContent = state.sessionId ? 'Team Workspace' : 'Workspace';
+      if (els.workspaceSubtitle) {
+        els.workspaceSubtitle.textContent = '团队工作台';
+        els.workspaceSubtitle.removeAttribute('title');
+      }
       if (els.topbarStatus) els.topbarStatus.hidden = true;
       if (els.providerChip) els.providerChip.hidden = true;
       if (els.topbarBudget) els.topbarBudget.hidden = true;
@@ -1266,21 +1369,14 @@
       return;
     }
 
-    const title = snapshot.title ? String(snapshot.title) : 'Untitled session';
+    const title = sessionTitle(snapshot);
     const taskId = currentTaskId(snapshot);
     if (els.workspaceTitle) els.workspaceTitle.textContent = title;
     if (els.workspaceSubtitle) {
-      const pieces = [profileLabel(snapshot.profile)];
-      if (snapshot.provider) {
-        const model = snapshot.model || providerModel(snapshot.provider);
-        if (model) pieces.push(model);
-      }
-      const previousDelivered = deliveredTaskIds(snapshot).filter((id) => id !== taskId);
-      if (previousDelivered.length) {
-        pieces.push(`Task ${previousDelivered.join(', ')} delivered · 已交付`);
-      }
-      pieces.push(`Current task ${taskId} · 当前任务 ${taskId}`);
+      const pieces = [profileLabel(snapshot.profile), `Task ${taskId}`];
+      if (snapshot.provider) pieces.push(providerLabel(snapshot.provider));
       els.workspaceSubtitle.textContent = pieces.filter(Boolean).join(' · ');
+      els.workspaceSubtitle.title = els.workspaceSubtitle.textContent;
     }
     document.title = `${title} · Team Workspace`;
 
@@ -1360,6 +1456,7 @@
     }
     const stats = budgetStats(snapshot);
     els.topbarBudget.hidden = false;
+    els.topbarBudget.title = 'Model requests used / budget · 请求用量与上限';
     els.topbarBudget.classList.toggle('is-exhausted', stats.exhausted);
     if (els.budgetUsed) {
       const usedText = stats.usedKnown ? String(stats.used) : '—';
@@ -1411,9 +1508,12 @@
     const snapshot = state.snapshot;
     if (!snapshot) {
       els.channelBar.hidden = true;
+      delete els.channelBar.dataset.visibleChannel;
       els.channelBar.replaceChildren();
       return;
     }
+    const focusedChannel = els.channelBar.contains(document.activeElement)
+      ? document.activeElement.dataset.channel : '';
     els.channelBar.hidden = false;
     els.channelBar.replaceChildren();
     els.channelBar.setAttribute('role', 'tablist');
@@ -1443,6 +1543,15 @@
     });
 
     const activeTab = els.channelBar.querySelector('[aria-selected="true"]');
+    if (focusedChannel) activeTab?.focus({ preventScroll: true });
+    if (activeTab && els.channelBar.dataset.visibleChannel !== state.channel) {
+      els.channelBar.dataset.visibleChannel = state.channel;
+      const bar = els.channelBar.getBoundingClientRect();
+      const tab = activeTab.getBoundingClientRect();
+      if (tab.right > bar.right || tab.left < bar.left) {
+        els.channelBar.scrollLeft += tab.left - bar.left - (bar.width - tab.width) / 2;
+      }
+    }
     if (els.conversationScroll) {
       els.conversationScroll.setAttribute('role', 'tabpanel');
       if (activeTab?.id) els.conversationScroll.setAttribute('aria-labelledby', activeTab.id);
@@ -1725,6 +1834,17 @@
   function renderConversation(options) {
     const opts = options || {};
     if (!els.conversationScroll) return;
+    const home = !state.sessionId && !state.snapshotLoading && safeArray(state.config?.profiles).length > 0;
+    els.homeView.hidden = !home;
+    if (home) {
+      els.thread.hidden = true;
+      els.emptyState.hidden = true;
+      els.conversationLoading.hidden = true;
+      els.jumpLatest.hidden = true;
+      renderTeamChoices();
+      renderRecentSessions();
+      return;
+    }
     if (state.snapshotLoading) {
       if (els.conversationLoading) els.conversationLoading.hidden = false;
       if (els.emptyState) els.emptyState.hidden = true;
@@ -2442,27 +2562,52 @@
   }
 
   function renderInspector() {
-    if (!els.inspectorBody) return;
     const snapshot = state.snapshot;
-    if (!snapshot) {
+    const view = state.detailView;
+    els.detailSwitch.hidden = !snapshot;
+    if (!snapshot || state.channel !== snapshot.channel) {
       els.inspectorBody.replaceChildren();
-      const placeholder = makeNode('div', 'inspector-placeholder');
-      placeholder.appendChild(makeIcon('info', 'placeholder-icon'));
-      placeholder.appendChild(makeNode(
-        'p',
-        '',
-        'Select a session to see team roles, request budget and output files here.'
-      ));
-      els.inspectorBody.appendChild(placeholder);
+      els.fileCount.hidden = true;
       return;
     }
-    els.inspectorBody.replaceChildren();
-    els.inspectorBody.appendChild(renderOverviewCard(snapshot));
-    const gitCard = renderGitTargetCard(snapshot);
-    if (gitCard) els.inspectorBody.appendChild(gitCard);
-    els.inspectorBody.appendChild(renderJobCard(snapshot));
-    els.inspectorBody.appendChild(renderRolesCard(snapshot));
-    els.inspectorBody.appendChild(renderFilesCard(snapshot));
+    const fileCount = safeArray(snapshot.files).length;
+    els.fileCount.hidden = fileCount === 0;
+    els.fileCount.textContent = String(fileCount);
+    for (const button of els.detailSwitch.querySelectorAll('button')) {
+      button.setAttribute('aria-pressed', String(button.dataset.view === view));
+    }
+
+    // Polling should not interrupt budget entry, file actions or keyboard navigation.
+    const focused = document.activeElement;
+    const active = els.inspectorBody.contains(focused) ? focused : null;
+    const expanded = els.inspectorBody.querySelector('.budget-increase')?.open;
+    const body = document.createDocumentFragment();
+    if (view === 'files') {
+      body.appendChild(renderFilesCard(snapshot));
+    } else if (view === 'roles') {
+      body.appendChild(renderRolesCard(snapshot));
+    } else {
+      body.appendChild(renderOverviewCard(snapshot));
+      const gitCard = renderGitTargetCard(snapshot);
+      if (gitCard) body.appendChild(gitCard);
+      body.appendChild(renderJobCard(snapshot));
+      if (expanded !== undefined) {
+        const increase = body.querySelector('.budget-increase');
+        if (increase) increase.open = expanded;
+      }
+    }
+    els.inspectorBody.replaceChildren(body);
+    if (active) {
+      const controls = els.inspectorBody.querySelectorAll('button, a, input, summary');
+      const next = Array.from(controls).find((el) =>
+        (active.id && el.id === active.id) ||
+        (active.dataset.openChannel && el.dataset.openChannel === active.dataset.openChannel) ||
+        (active.dataset.filePath && el.dataset.filePath === active.dataset.filePath) ||
+        (active.href && el.href === active.href) ||
+        (active.tagName === 'SUMMARY' && el.tagName === 'SUMMARY')
+      );
+      next?.focus({ preventScroll: true });
+    }
   }
 
   function inspectorCard(title, extraClass) {
@@ -2508,9 +2653,9 @@
       row.appendChild(makeNode('span', 'task-status-name', `Task ${taskId}`));
       row.appendChild(makeNode('span', `task-status-value tone-${displayState?.tone || statusTone(status)}`, taskLabel));
       if (isCurrent) {
-        row.appendChild(makeNode('span', 'task-status-current', 'Current · 当前'));
+        row.appendChild(makeNode('span', 'task-status-current', 'Current'));
       } else if (status === 'delivered') {
-        row.appendChild(makeNode('span', 'task-status-previous', 'Previous · 上一题'));
+        row.appendChild(makeNode('span', 'task-status-previous', 'Previous'));
       }
       if (status === 'delivered') {
         const verdict = ['accepted', 'rejected'].includes(task.verdict) ? task.verdict : 'unreviewed';
@@ -2522,11 +2667,11 @@
       }
       const measured = [];
       if (status !== 'pending' && Number.isInteger(task.requests_used)) {
-        measured.push(`${task.requests_used} requests / 次调用`);
+        measured.push(`${task.requests_used} requests`);
       }
       const elapsed = Date.parse(task.finished_at) - Date.parse(task.started_at);
       if (Number.isFinite(elapsed) && elapsed >= 0) {
-        measured.push(`${Math.round(elapsed / 1000)} s / 秒`);
+        measured.push(`${Math.round(elapsed / 1000)} s`);
       }
       if (measured.length) {
         const metrics = measured.join(' · ');
@@ -2548,18 +2693,13 @@
   function renderOverviewCard(snapshot) {
     const card = inspectorCard('Session overview');
     card.dataset.currentTaskId = currentTaskId(snapshot);
-    const stateInfo = deriveSessionState(snapshot);
-    const stateRow = makeNode('div', 'overview-state');
-    stateRow.appendChild(makeNode('span', `overview-state-dot tone-${stateInfo?.tone || 'idle'}`));
-    stateRow.appendChild(makeNode('span', '', stateInfo?.label || 'Ready · 就绪'));
-    card.appendChild(stateRow);
 
     const profile = profileById(snapshot.profile);
     const dl = makeNode('dl', 'meta-list');
     dl.appendChild(metaRow('Team', profile?.label || profileLabel(snapshot.profile)));
-    dl.appendChild(metaRow('Model provider', providerLabel(snapshot.provider)));
+    dl.appendChild(metaRow('Provider', providerLabel(snapshot.provider)));
     dl.appendChild(metaRow('Model', snapshot.model || providerModel(snapshot.provider) || '—'));
-    dl.appendChild(metaRow('Current task', `Task ${currentTaskId(snapshot)}`));
+
     card.appendChild(dl);
     const taskStatus = renderTaskStatusBlock(snapshot);
     if (taskStatus) card.appendChild(taskStatus);
@@ -2638,8 +2778,10 @@
       state.budgetDraft = String(stats.max);
       state.budgetNotice = '';
     }
-    const wrapper = makeNode('div', 'budget-increase');
-    const label = makeNode('label', 'field-label', 'Increase request budget');
+    const wrapper = makeNode('details', 'budget-increase');
+    wrapper.open = stats.exhausted || Boolean(state.budgetNotice);
+    wrapper.appendChild(makeNode('summary', '', 'Increase budget · 提高预算'));
+    const label = makeNode('label', 'sr-only', 'Increase request budget');
     label.htmlFor = 'budgetIncreaseInput';
     wrapper.appendChild(label);
     const row = makeNode('div', 'budget-increase-row');
@@ -2868,7 +3010,9 @@
       row.appendChild(iconWrap);
       const info = makeNode('div', 'file-info');
       const filename = path.split('/').pop() || path;
-      info.appendChild(makeNode('span', 'file-name', filename));
+      const name = makeNode('span', 'file-name', filename);
+      name.title = path;
+      info.appendChild(name);
       const meta = makeNode('div', 'file-meta-row');
       meta.appendChild(makeNode('span', '', agentId ? roleName(agentId) : 'Team'));
       meta.appendChild(makeNode('span', '', formatBytes(file.size_bytes)));
@@ -2973,6 +3117,8 @@
     closeDrawers({ restoreFocus: true });
     saveCurrentDraft();
     state.sessionId = sessionKey;
+    state.detailView = 'overview';
+    els.inspectorBody.scrollTop = 0;
     saveSelectedSession(state.sessionId);
     state.sessionEpoch += 1;
     state.channelEpoch += 1;
@@ -3034,6 +3180,7 @@
     state.loadError = '';
     state.draftKeyRendered = '';
     resetTimeline();
+    renderInspector();
     renderHeader();
     renderChannels();
     renderComposer();
@@ -3323,7 +3470,7 @@
     }
   }
 
-  function openNewSession() {
+  function openNewSession(templateId = '') {
     if (state.newSessionBusy) return;
     closeDrawers({ restoreFocus: true });
     state.newSessionTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -3332,7 +3479,8 @@
     state.newSessionLoading = false;
     state.newSessionProfiles = [];
     state.newSessionProviders = [];
-    state.newSessionProfile = '';
+    state.newSessionProfile = typeof templateId === 'string' ? templateId : '';
+    els.sessionExtras.open = false;
     state.newSessionProvider = '';
     state.newSessionGitEnabled = false;
     state.pendingSignature = '';
@@ -3426,7 +3574,9 @@
     els.newSessionFields.hidden = false;
     state.newSessionProfiles = safeArray(config.profiles);
     state.newSessionProviders = safeArray(config.providers);
-    state.newSessionProfile = config.profiles[0]?.id || '';
+    if (!config.profiles.some((profile) => profile.id === state.newSessionProfile)) {
+      state.newSessionProfile = config.profiles[0]?.id || '';
+    }
     const school = config.providers.find((p) => p.id === 'school');
     // Keep other live providers opt-in even if only one is configured.
     state.newSessionProvider = config.allow_live
@@ -3439,7 +3589,10 @@
     updateNewSessionNotice();
     els.createSessionBtn.disabled = !(state.newSessionProfile && state.newSessionProvider) || state.newSessionBusy;
     window.setTimeout(() => {
-      if (state.newSessionOpen && !els.newSessionFields.hidden) els.taskInput.focus();
+      if (state.newSessionOpen && !els.newSessionFields.hidden) {
+        els.taskInput.focus({ preventScroll: true });
+        els.newSessionFields.parentElement.scrollTop = 0;
+      }
     }, 30);
     renderHeader();
     renderConfigNotice();
@@ -3453,7 +3606,7 @@
       els.profileEmpty.textContent = 'No team templates available.';
       return;
     }
-    profiles.forEach((profile, profileIndex) => {
+    profiles.forEach((profile) => {
       const label = makeNode('label', 'profile-card');
       const input = document.createElement('input');
       input.type = 'radio';
@@ -3471,9 +3624,7 @@
 
       const inner = makeNode('div', 'profile-card-inner');
       const head = makeNode('div', 'profile-card-head');
-      const mark = makeNode('span', `profile-mark avatar-tone-${profileIndex % 8}`);
-      mark.appendChild(makeNode('span', '', firstCharacter(profile.label)));
-      head.appendChild(mark);
+      head.appendChild(teamIcon(profile.id));
       const titleWrap = makeNode('div', 'profile-title-wrap');
       titleWrap.appendChild(makeNode('span', 'profile-name', profile.label));
       titleWrap.appendChild(makeNode('span', 'profile-count', `${safeArray(profile.roles).length} roles`));
@@ -3482,9 +3633,7 @@
       check.appendChild(makeIcon('check'));
       head.appendChild(check);
       inner.appendChild(head);
-      if (profile.description) {
-        inner.appendChild(makeNode('p', 'profile-description', profile.description));
-      }
+      if (profile.description) label.title = profile.description;
       const roleList = makeNode('div', 'profile-roles');
       safeArray(profile.roles).forEach((role, roleIndex) => {
         const chip = makeNode('span', 'profile-role-chip');
@@ -3630,11 +3779,11 @@
       els.newSessionNotice.textContent = '';
     }
     if (canRun) {
-      els.newSessionCostNote.textContent = 'Starting a task creates a session and runs automatically until it finishes, needs your reply or approval, is stopped, or runs out of budget. Model calls may incur charges.';
+      els.newSessionCostNote.textContent = 'The team runs automatically until it finishes, pauses or reaches its budget. Model calls may incur charges.';
     } else if (live) {
       els.newSessionCostNote.textContent = 'Starting a task with a configured provider may incur charges.';
     } else {
-      els.newSessionCostNote.textContent = 'Models are not enabled; starting a task only creates and saves a session.';
+      els.newSessionCostNote.textContent = 'Models are disabled. Starting a task only saves a session.';
     }
     els.createSessionBtn.disabled = state.newSessionBusy ||
       state.newSessionLoading ||
@@ -3811,7 +3960,9 @@
     els.fileDialogTitle.textContent = filename || 'File preview';
     els.fileMeta.textContent = `${role} · ${path}`;
     els.fileContent.textContent = '';
+    els.fileContent.classList.toggle('is-source', /\.(py|js|html|css|json)$/i.test(path));
     els.fileContent.scrollTop = 0;
+    els.fileContent.parentElement.scrollTop = 0;
     els.fileError.hidden = true;
     els.fileTruncated.hidden = true;
     els.fileLoading.hidden = false;
@@ -3972,6 +4123,21 @@
   }
 
   function bindEvents() {
+    els.sessionSearch.addEventListener('input', renderSessions);
+    for (const link of document.querySelectorAll('.home-link, .brand-link')) {
+      link.addEventListener('click', (event) => {
+        if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        showHome();
+      });
+    }
+    els.detailSwitch.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-view]');
+      if (!button || button.dataset.view === state.detailView) return;
+      state.detailView = button.dataset.view;
+      renderInspector();
+      els.inspectorBody.scrollTop = 0;
+    });
     els.newSessionBtn?.addEventListener('click', openNewSession);
     els.newSessionTopBtn?.addEventListener('click', openNewSession);
     els.emptyAction?.addEventListener('click', () => {
@@ -4131,7 +4297,7 @@
   async function init() {
     cacheElements();
     const deepLink = readDeepLink();
-    state.sessionId = readSelectedSession();
+    state.sessionId = new URLSearchParams(location.search).has('home') ? null : readSelectedSession();
     bindEvents();
     syncDrawersOnResize();
     setRailOpen(false, false);

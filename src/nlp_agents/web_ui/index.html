@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0f1d30">
+  <meta name="theme-color" content="#1c1e39">
   <meta name="color-scheme" content="light">
   <title>Team Workspace · NLP Studio</title>
   <link rel="stylesheet" href="/styles.css">
@@ -11,22 +11,22 @@
 <body>
   <a class="skip-link" href="#messageInput">Skip to message input <span class="ui-translation ui-translation-inline" lang="zh-CN">跳到消息输入框</span></a>
 
-  <div class="app-shell" id="appShell">
+  <div class="app-shell is-home" id="appShell">
     <div class="drawer-scrim" id="drawerScrim" hidden></div>
 
     <aside class="session-rail" id="sessionRail" aria-label="Session navigation">
       <div class="rail-brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 24 24" width="26" height="26" fill="none" aria-hidden="true">
-            <path d="M4.8 7.2a2.4 2.4 0 0 1 2.4-2.4h9.6a2.4 2.4 0 0 1 2.4 2.4v7a2.4 2.4 0 0 1-2.4 2.4H9.7l-3.8 3.1a.7.7 0 0 1-1.1-.5v-2.7a2.4 2.4 0 0 1-2-2.3v-7Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>
-            <path d="M8.6 9.4h6.8M8.6 12.4h4.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/>
+        <a class="brand-link" href="/?home" aria-label="NLP Studio · 工作台首页">
+          <svg class="brand-mark" viewBox="0 0 40 40" width="40" height="40" aria-hidden="true">
+            <path d="M3 25 20 16l17 9c1.6.8 1.6 2.6 0 3.4l-15.4 8a3.6 3.6 0 0 1-3.2 0L3 28.4c-1.6-.8-1.6-2.6 0-3.4" fill="#ffb080"/>
+            <path d="M3 17 20 8l17 9c1.6.8 1.6 2.6 0 3.4l-15.4 8a3.6 3.6 0 0 1-3.2 0L3 20.4c-1.6-.8-1.6-2.6 0-3.4" fill="#9288ff" stroke="#1c1e39" stroke-width="1.8"/>
+            <path d="M3 9.5 18.4 2a3.6 3.6 0 0 1 3.2 0L37 9.5c1.6.8 1.6 2.6 0 3.4l-15.4 8a3.6 3.6 0 0 1-3.2 0L3 12.9c-1.6-.8-1.6-2.6 0-3.4" fill="#e2dfff" stroke="#1c1e39" stroke-width="1.8"/>
           </svg>
-        </span>
-        <span class="brand-copy">
-          <span class="brand-name">Team Workspace</span>
-          <span class="brand-sub">NLP Studio</span>
-          <span class="brand-cn ui-translation ui-translation-block" lang="zh-CN">团队工作台</span>
-        </span>
+          <span class="brand-copy">
+            <span class="brand-name">NLP Studio</span>
+            <span class="brand-sub">Team Workspace</span>
+          </span>
+        </a>
         <button class="icon-btn rail-close" id="railCloseBtn" type="button" aria-label="Close session list">
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
@@ -37,6 +37,10 @@
         <span class="rail-new-label">New team <span class="ui-translation ui-translation-inline" lang="zh-CN">新建团队</span></span>
       </button>
 
+      <label class="rail-search">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.8"/><path d="m16 16 5 5"/></svg>
+        <input id="sessionSearch" type="search" placeholder="Find a session" aria-label="Find a session · 查找会话" autocomplete="off" aria-controls="sessionList">
+      </label>
       <div class="rail-section">
         <div class="rail-section-head">
           <h2>Sessions <span class="ui-translation ui-translation-inline" lang="zh-CN">会话</span></h2>
@@ -61,9 +65,12 @@
           <svg viewBox="0 0 24 24" width="20" height="20" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
 
+        <a class="home-link icon-btn" href="/?home" title="Workspace home · 工作台首页" aria-label="Workspace home · 工作台首页">
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="2"/><rect x="14" y="3" width="7" height="7" rx="2"/><rect x="3" y="14" width="7" height="7" rx="2"/><rect x="14" y="14" width="7" height="7" rx="2"/></svg>
+        </a>
         <div class="topbar-heading">
           <div class="title-line">
-            <h1 id="workspaceTitle">Team Workspace <span class="ui-translation ui-translation-inline" lang="zh-CN">团队工作台</span></h1>
+            <h1 id="workspaceTitle" tabindex="-1">Team Workspace <span class="ui-translation ui-translation-inline" lang="zh-CN">团队工作台</span></h1>
             <span class="status-pill" id="topbarStatus" hidden></span>
           </div>
           <p class="topbar-sub" id="workspaceSubtitle">Select a team to begin <span class="ui-translation ui-translation-inline" lang="zh-CN">选择团队并开始任务</span></p>
@@ -79,7 +86,8 @@
               </svg>
             </span>
             <span class="midtest-entry-label">Mid-test results <span class="ui-translation ui-translation-inline" lang="zh-CN">中期结果</span></span>
-            <span class="midtest-entry-short" aria-hidden="true">Mid-test · 6</span>
+            <span class="midtest-entry-short" aria-hidden="true">Mid-test</span>
+            <span class="midtest-count" aria-hidden="true">6</span>
           </a>
           <div class="budget-chip" id="topbarBudget" hidden aria-label="Request budget">
             <span class="budget-chip-label">Budget <span class="ui-translation ui-translation-inline" lang="zh-CN">预算</span></span>
@@ -117,7 +125,70 @@
           <div class="loading-line short"></div>
         </div>
 
-        <div class="empty-state" id="emptyState">
+        <section id="homeView" class="home-view" aria-labelledby="homeTitle" hidden>
+          <div class="home-intro">
+            <div class="home-intro-copy">
+              <h2 id="homeTitle">Choose a team<span aria-hidden="true">.</span></h2>
+              <p>Select a template to start a new task.</p>
+              <p lang="zh-CN">选择团队模板，开始一项新任务。</p>
+            </div>
+            <svg class="home-art" viewBox="0 0 330 154" fill="none" aria-hidden="true">
+              <defs>
+                <pattern id="plane" width="14" height="14" patternUnits="userSpaceOnUse">
+                  <circle cx="5" cy="5" r="1.05" fill="#c5c3e2"/>
+                </pattern>
+                <radialGradient id="fade"><stop offset=".45" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+                <mask id="dots"><ellipse cx="165" cy="77" rx="170" ry="79" fill="url(#fade)"/></mask>
+                <linearGradient id="topPlate" x1="0" y1="0" x2="1" y2=".8">
+                  <stop stop-color="#9589ff"/><stop offset="1" stop-color="#6155dc"/>
+                </linearGradient>
+              </defs>
+              <path fill="url(#plane)" mask="url(#dots)" d="M0 0h330v154H0z"/>
+              <g stroke="#9996d3" stroke-width="1.6" stroke-dasharray="4 4" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m54 43 87 44M67 116l99-51m45-4 58-30m-66 53 63 31"/>
+              </g>
+              <g stroke-width="1.6" stroke-linejoin="round">
+                <path d="m106 96 68 34 68-34-68-34z" fill="#dee0f2" opacity=".8"/>
+                <path d="M110 86v7l64 32 64-32v-7" stroke="#7772ba" fill="#c7c4f5"/>
+                <path d="m110 86 64 32 64-32-64-32z" stroke="#7772ba" fill="#f6f5ff"/>
+                <path d="M110 67v8l64 32 64-32v-8" stroke="#7871c9" fill="#aaa6f5"/>
+                <path d="m110 67 64 32 64-32-64-32z" stroke="#7871c9" fill="#e0deff"/>
+                <path d="M110 49v8l64 32 64-32v-8" stroke="#5349bf" fill="#6654d6"/>
+                <path d="m110 49 64 32 64-32-64-32z" stroke="#544ac8" fill="url(#topPlate)"/>
+                <path d="m174 81v8m0 10v8m0 11v7" stroke="#635ac1"/>
+                <path d="m154 48 17-8q3-2 6 0l16 8q3 2 0 4l-16 8-8-1-8 3 2-6-9-4q-3-2 0-4" fill="white"/>
+                <path d="m166 50 2-1m5-2 2-1m-2 7 7-4" stroke="#7363dc" stroke-linecap="round" stroke-width="2.5"/>
+                <g fill="#ffb480" stroke="#d67945">
+                  <path d="m43 35 16-8 16 8v16l-16 8-16-8z"/>
+                  <path d="m43 35 16 8 16-8m-16 8v16" fill="#ffdcbe"/>
+                </g>
+                <path d="m43 35 16-8 16 8-16 8z" fill="#ffe0c5" stroke="#d67945"/>
+                <g fill="#bab5fd" stroke="#736bca">
+                  <path d="m251 25 14-7 14 7v14l-14 7-14-7z"/>
+                  <path d="m251 25 14 7 14-7-14-7z" fill="#e7e5ff"/>
+                  <path d="M265 32v14"/>
+                </g>
+                <g fill="#94d5dc" stroke="#4997a1">
+                  <path d="m256 107 18-9 18 9v18l-18 9-18-9z"/>
+                  <path d="m256 107 18 9 18-9-18-9z" fill="#d4f3f2"/>
+                  <path d="M274 116v18"/>
+                </g>
+                <g fill="#b9b5fb" stroke="#756fc7">
+                  <path d="m60 109 13-6.5 13 6.5v13l-13 6.5-13-6.5z"/>
+                  <path d="m60 109 13 6.5 13-6.5-13-6.5z" fill="#e7e5ff"/>
+                  <path d="M73 115.5v13"/>
+                </g>
+              </g>
+            </svg>
+          </div>
+          <div class="team-choices" id="teamChoices" aria-label="Team templates"></div>
+          <div class="recent-block" id="recentBlock" hidden>
+            <h3>Recent sessions <span class="ui-translation ui-translation-inline" lang="zh-CN">最近会话</span></h3>
+            <div class="recent-list" id="recentList"></div>
+          </div>
+        </section>
+
+        <div class="empty-state" id="emptyState" hidden>
           <h2 id="emptyTitle">Start a team task <span class="ui-translation ui-translation-block" lang="zh-CN">开始一个团队任务</span></h2>
           <p id="emptyText">Pick a team template, paste a brief, and the team will get to work. <span class="ui-translation ui-translation-block" lang="zh-CN">选择一个团队模板，粘贴任务简报，团队就会开始协作。</span></p>
           <button class="btn primary empty-action" id="emptyAction" type="button">New team <span class="ui-translation ui-translation-inline" lang="zh-CN">新建团队</span></button>
@@ -129,7 +200,7 @@
             <span class="hint-lock" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="15" height="15" fill="none"><rect x="5" y="10" width="14" height="10" rx="2.5" stroke="currentColor" stroke-width="1.6"/><path d="M8.5 10V7.8a3.5 3.5 0 0 1 7 0V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
             </span>
-            <span class="activity-hint-copy">The group shows public messages and activity only. Private role chats and files stay out of the group. <span class="ui-translation ui-translation-block" lang="zh-CN">群组只展示公开消息与协作动态。角色的私密对话和产出文件不会出现在这里，请切换到对应角色频道查看与负责人的私聊或私有产出。</span></span>
+            <span class="activity-hint-copy">Group messages are public to the team. Open a role for private chats and files. <span class="ui-translation ui-translation-block" lang="zh-CN">群聊对团队公开，私聊和文件请在角色频道查看。</span></span>
           </div>
         </div>
 
@@ -196,6 +267,11 @@
           <svg viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>
         </button>
       </div>
+      <div class="detail-switch" role="group" aria-label="Team detail views" id="detailSwitch">
+        <button type="button" aria-pressed="true" data-view="overview" title="概览">Overview</button>
+        <button type="button" aria-pressed="false" data-view="roles" title="团队角色">Roles</button>
+        <button type="button" aria-pressed="false" data-view="files" title="产出文件">Files <span id="fileCount" hidden></span></button>
+      </div>
       <div class="inspector-body" id="inspectorBody">
         <div class="inspector-placeholder">
           <p>Select a session to see team roles, request budget, and output files. <span class="ui-translation ui-translation-block" lang="zh-CN">选择一个会话后，这里会显示团队角色、请求预算与产出文件。</span></p>
@@ -207,7 +283,7 @@
   <dialog class="modal new-session-modal" id="newSessionDialog" aria-labelledby="newSessionTitle" aria-describedby="newSessionDescription">
     <div class="modal-head">
       <div>
-        <h2 id="newSessionTitle">New team session <span class="ui-translation ui-translation-block" lang="zh-CN">新建团队会话</span></h2>
+        <h2 id="newSessionTitle">New team session <span class="ui-translation ui-translation-inline" lang="zh-CN">新建团队会话</span></h2>
         <p id="newSessionDescription">Pick a team template and describe what you want to accomplish. <span class="ui-translation ui-translation-block" lang="zh-CN">选择一个团队模板，写下这次要一起完成的事。</span></p>
       </div>
       <button class="icon-btn" id="newSessionClose" type="button" aria-label="Close new team session">
@@ -224,66 +300,19 @@
 
         <div id="newSessionFields" hidden>
           <fieldset class="form-section">
-            <legend class="section-title-row">Team template <span class="ui-translation ui-translation-block" lang="zh-CN">团队模板</span></legend>
+            <legend class="section-title-row">Team template <span class="ui-translation ui-translation-inline" lang="zh-CN">团队模板</span></legend>
             <div class="profile-grid" id="profileCards"></div>
             <p class="inline-empty" id="profileEmpty" hidden>No team templates available. <span class="ui-translation ui-translation-inline" lang="zh-CN">暂无可用团队模板。</span></p>
           </fieldset>
 
-          <fieldset class="form-section compact" id="reviewerOptions" hidden>
-            <legend class="section-title-row">Draft reviewers <span class="ui-translation ui-translation-inline" lang="zh-CN">稿件复核</span> <span class="optional-mark">Optional</span></legend>
-            <p class="field-help" id="reviewerHelp">For every task, the lead privately sends selected text files to these roles. All must approve before delivery. Each reviewer uses at least one model request per round.
-              <span class="ui-translation ui-translation-block" lang="zh-CN">每项任务交付前，负责人须将选定的文本私下送审，并获得所有勾选角色的批准。每轮每人至少消耗一次模型请求。</span>
-            </p>
-            <div class="reviewer-choices" id="reviewerChoices"></div>
-          </fieldset>
-
-          <section class="form-section compact">
-            <label class="field-label" for="memorySourceSelect">Reuse verified memory <span class="optional-mark">Optional</span> <span class="ui-translation ui-translation-block" lang="zh-CN">复用已验证记忆（可选）</span></label>
-            <select class="field-input" id="memorySourceSelect">
-              <option value="">Do not reuse memory</option>
-            </select>
-            <p class="field-help">Imports only human-verified private experience from the same team template. Candidates, revoked records, conversations, and files are excluded. <span class="ui-translation ui-translation-block" lang="zh-CN">仅导入同一团队模板中人工验证过的私密经验，不会导入候选、已撤销记录、对话或文件。</span></p>
-          </section>
-
-          <section class="form-section compact git-option" id="gitOption" data-git-option hidden>
-            <label class="checkbox-row" for="enableGitInput">
-              <input class="checkbox-input git-enable-checkbox" id="enableGitInput" type="checkbox" name="enable_git" data-api-field="enable_git" data-git-checkbox="true">
-              <span class="checkbox-copy">
-                <span class="checkbox-title">Enable runtime Git for this team <span class="ui-translation ui-translation-inline" lang="zh-CN">为此团队启用 Git</span> <span class="optional-mark">Optional</span></span>
-                <span class="field-help">When enabled, this team can create local snapshots and ask to push them to the host-configured repository. Every push still needs your approval. <span class="ui-translation ui-translation-block" lang="zh-CN">启用后，团队可以创建本地快照并申请推送到宿主配置的仓库；每次推送仍需要你的审批。</span></span>
-                <span class="git-destination">Destination <span class="ui-translation ui-translation-inline" lang="zh-CN">目标仓库</span>: <span id="gitOptionTarget" data-git-destination></span></span>
-              </span>
-            </label>
-          </section>
-
-          <fieldset class="form-section compact session-options">
-            <legend class="section-title-row">Web research and output <span class="ui-translation ui-translation-block" lang="zh-CN">网页研究与输出</span> <span class="optional-mark">Optional</span></legend>
-            <div class="option-stack">
-              <label class="checkbox-row option-card" for="enableWebInput">
-                <input class="checkbox-input" id="enableWebInput" type="checkbox" name="enable_web" data-api-field="enable_web" aria-describedby="enableWebHelp">
-                <span class="checkbox-copy">
-                  <span class="checkbox-title">Public Web research for this session <span class="ui-translation ui-translation-inline" lang="zh-CN">为本会话启用公开网页检索</span></span>
-                  <span class="field-help" id="enableWebHelp">Search and read public web pages. Each session has a budget of 35 network requests and a 6-second timeout per request. <span class="ui-translation ui-translation-block" lang="zh-CN">允许团队检索和读取公开网页。每个会话最多发出 35 次网络请求，每次请求的超时为 6 秒。</span></span>
-                </span>
-              </label>
-              <label class="checkbox-row option-card" for="enableHtmlSlidesInput">
-                <input class="checkbox-input" id="enableHtmlSlidesInput" type="checkbox" name="enable_html_slides" data-api-field="enable_html_slides" aria-describedby="enableHtmlSlidesHelp">
-                <span class="checkbox-copy">
-                  <span class="checkbox-title">HTML slides for Task 1 <span class="ui-translation ui-translation-inline" lang="zh-CN">为第 1 题生成 HTML 幻灯片</span></span>
-                  <span class="field-help" id="enableHtmlSlidesHelp">The team can turn Markdown into a downloadable slide deck for this task. <span class="ui-translation ui-translation-block" lang="zh-CN">团队可以将本题的 Markdown 稿导出为可下载、可翻页的幻灯片。</span></span>
-                </span>
-              </label>
-            </div>
-          </fieldset>
-
           <section class="form-section">
-            <label class="field-label" for="taskInput">Task description <span class="required-mark">Required</span> <span class="ui-translation ui-translation-block" lang="zh-CN">任务描述（必填）</span></label>
+            <label class="field-label" for="taskInput">Task description <span class="required-mark">Required</span> <span class="ui-translation ui-translation-inline" lang="zh-CN">任务描述（必填）</span></label>
             <textarea class="field-textarea" id="taskInput" rows="4" maxlength="4000" placeholder="e.g. Review this quarter's user feedback, group the issues, suggest priorities, and draft an action list." aria-describedby="taskHelp" required></textarea>
             <p class="field-help" id="taskHelp">State the goal, deliverables, and constraints. <span class="ui-translation ui-translation-block" lang="zh-CN">写清目标、交付物和约束。</span></p>
           </section>
 
           <fieldset class="form-section">
-            <legend class="section-title-row">Model service <span class="ui-translation ui-translation-block" lang="zh-CN">模型服务</span></legend>
+            <legend class="section-title-row">Model service <span class="ui-translation ui-translation-inline" lang="zh-CN">模型服务</span></legend>
             <div class="provider-grid" id="providerCards"></div>
             <p class="inline-empty" id="providerEmpty" hidden>No model services available. <span class="ui-translation ui-translation-inline" lang="zh-CN">暂无可用的模型服务。</span></p>
           </fieldset>
@@ -306,6 +335,57 @@
             </section>
           </div>
 
+          <details class="session-extras" id="sessionExtras">
+            <summary>Review, memory &amp; tools <span lang="zh-CN" class="ui-translation ui-translation-inline">复核、记忆与工具</span></summary>
+            <fieldset class="form-section compact" id="reviewerOptions" hidden>
+              <legend class="section-title-row">Draft reviewers <span class="ui-translation ui-translation-inline" lang="zh-CN">稿件复核</span> <span class="optional-mark">Optional</span></legend>
+              <p class="field-help" id="reviewerHelp">For every task, the lead privately sends selected text files to these roles. All must approve before delivery. Each reviewer uses at least one model request per round.
+                <span class="ui-translation ui-translation-block" lang="zh-CN">每项任务交付前，负责人须将选定的文本私下送审，并获得所有勾选角色的批准。每轮每人至少消耗一次模型请求。</span>
+              </p>
+              <div class="reviewer-choices" id="reviewerChoices"></div>
+            </fieldset>
+
+            <section class="form-section compact">
+              <label class="field-label" for="memorySourceSelect">Reuse verified memory <span class="optional-mark">Optional</span> <span class="ui-translation ui-translation-block" lang="zh-CN">复用已验证记忆（可选）</span></label>
+              <select class="field-input" id="memorySourceSelect">
+                <option value="">Do not reuse memory</option>
+              </select>
+              <p class="field-help">Imports only human-verified private experience from the same team template. Candidates, revoked records, conversations, and files are excluded. <span class="ui-translation ui-translation-block" lang="zh-CN">仅导入同一团队模板中人工验证过的私密经验，不会导入候选、已撤销记录、对话或文件。</span></p>
+            </section>
+
+            <section class="form-section compact git-option" id="gitOption" data-git-option hidden>
+              <label class="checkbox-row" for="enableGitInput">
+                <input class="checkbox-input git-enable-checkbox" id="enableGitInput" type="checkbox" name="enable_git" data-api-field="enable_git" data-git-checkbox="true">
+                <span class="checkbox-copy">
+                  <span class="checkbox-title">Enable runtime Git for this team <span class="ui-translation ui-translation-inline" lang="zh-CN">为此团队启用 Git</span> <span class="optional-mark">Optional</span></span>
+                  <span class="field-help">When enabled, this team can create local snapshots and ask to push them to the host-configured repository. Every push still needs your approval. <span class="ui-translation ui-translation-block" lang="zh-CN">启用后，团队可以创建本地快照并申请推送到宿主配置的仓库；每次推送仍需要你的审批。</span></span>
+                  <span class="git-destination">Destination <span class="ui-translation ui-translation-inline" lang="zh-CN">目标仓库</span>: <span id="gitOptionTarget" data-git-destination></span></span>
+                </span>
+              </label>
+            </section>
+
+            <fieldset class="form-section compact session-options">
+              <legend class="section-title-row">Web research and output <span class="ui-translation ui-translation-block" lang="zh-CN">网页研究与输出</span> <span class="optional-mark">Optional</span></legend>
+              <div class="option-stack">
+                <label class="checkbox-row option-card" for="enableWebInput">
+                  <input class="checkbox-input" id="enableWebInput" type="checkbox" name="enable_web" data-api-field="enable_web" aria-describedby="enableWebHelp">
+                  <span class="checkbox-copy">
+                    <span class="checkbox-title">Public Web research for this session <span class="ui-translation ui-translation-inline" lang="zh-CN">为本会话启用公开网页检索</span></span>
+                    <span class="field-help" id="enableWebHelp">Search and read public web pages. Each session has a budget of 35 network requests and a 6-second timeout per request. <span class="ui-translation ui-translation-block" lang="zh-CN">允许团队检索和读取公开网页。每个会话最多发出 35 次网络请求，每次请求的超时为 6 秒。</span></span>
+                  </span>
+                </label>
+                <label class="checkbox-row option-card" for="enableHtmlSlidesInput">
+                  <input class="checkbox-input" id="enableHtmlSlidesInput" type="checkbox" name="enable_html_slides" data-api-field="enable_html_slides" aria-describedby="enableHtmlSlidesHelp">
+                  <span class="checkbox-copy">
+                    <span class="checkbox-title">HTML slides for Task 1 <span class="ui-translation ui-translation-inline" lang="zh-CN">为第 1 题生成 HTML 幻灯片</span></span>
+                    <span class="field-help" id="enableHtmlSlidesHelp">The team can turn Markdown into a downloadable slide deck for this task. <span class="ui-translation ui-translation-block" lang="zh-CN">团队可以将本题的 Markdown 稿导出为可下载、可翻页的幻灯片。</span></span>
+                  </span>
+                </label>
+              </div>
+            </fieldset>
+
+          </details>
+
           <label class="checkbox-row option-card" for="requireApprovalInput">
             <input id="requireApprovalInput" class="checkbox-input" type="checkbox" checked
               name="require_execution_approval" aria-describedby="approvalHelp">
@@ -323,7 +403,7 @@
       </div>
 
       <div class="modal-foot">
-        <p class="cost-note" id="newSessionCostNote">Starting a task creates a session and runs automatically until the task ends, you need to reply or approve, you stop it, or the budget runs out. <span class="ui-translation ui-translation-block" lang="zh-CN">开始任务会创建会话并自动执行，直到任务结束、需要你回复/审批、你点击停止或预算用尽。</span></p>
+        <p class="cost-note" id="newSessionCostNote">Starting a task sends requests to the selected model within the session budget. <span class="ui-translation ui-translation-block" lang="zh-CN">开始任务后将自动调用所选模型，直至交付、暂停、停止或预算用尽。</span></p>
         <div class="modal-foot-actions">
           <button class="btn ghost" id="newSessionCancel" type="button">Cancel <span class="ui-translation ui-translation-inline" lang="zh-CN">取消</span></button>
           <button class="btn primary" id="createSessionBtn" type="submit" disabled>Start task <span class="ui-translation ui-translation-inline" lang="zh-CN">开始任务</span></button>
