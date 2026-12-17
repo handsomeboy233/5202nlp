@@ -82,3 +82,22 @@ def test_fixed_gateway_capped_and_no_retry_or_overwrite(tmp_path, monkeypatch, w
     result = (target / "results.json").read_text()
     assert key not in result and len(seen) == (1 if wrong_model else 8)
     assert json.loads(result)["usage"]["total_tokens"] == len(seen) * 10
+
+
+def test_published_pairs_rescore_with_the_predeclared_script():
+    results = ROOT / "docs/results"
+    archive = json.loads((results / "hkgai-transfer.json").read_bytes())
+    failed = json.loads((results / "hkgai-transfer-stopped.json").read_bytes())
+    pairs, stages = probe.plan()
+    for data in (archive, failed):
+        assert data["script_sha256"] == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
+        assert data["lesson_sha256"] == hashlib.sha256(probe.LESSON.encode()).hexdigest()
+        assert data["stages"] == stages and data["model"] == probe.COURSE_HKGAI_MODEL
+    assert failed["calls"] == failed["usage"]["unknown_calls"] == 1
+    assert failed["rows"][0]["error"] == "provider_error" and failed["usage"]["total_tokens"] is None
+    assert archive["calls"] == len(pairs)
+    for (case, enabled, _), row in zip(pairs, archive["rows"], strict=True):
+        assert (case[0], enabled) == (row["case"], row["memory"])
+        assert row["checks"] == probe.score(row["text"], case)
+    for key, value in archive["usage"].items():
+        assert sum(row["usage"][key] for row in archive["rows"]) == value

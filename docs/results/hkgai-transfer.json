@@ -1,0 +1,169 @@
+{
+  "scope": "Four synthetic pairs. One transcribed candidate in temporary validation fixtures.",
+  "started_utc": "2026-12-17T10:25:46.214703+00:00",
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "script_sha256": "e8fc07ec4346e0da5d7b008c826517e9b4279aae223417c17f959dfa7d2b2a83",
+  "lesson_sha256": "a86da33a9acef0d6add8ed1d67e440b107595c43fe9df439f2571ec7bf633bf5",
+  "stages": {
+    "candidate_copied": 0,
+    "validated_copied": 1,
+    "copied_again": 0,
+    "other_role_hits": 0,
+    "unrelated_hits": 0,
+    "lead_hits": 4,
+    "revoked_hits": 0
+  },
+  "rows": [
+    {
+      "case": "festival",
+      "memory": false,
+      "text": "{\n  \"invitation_pct\": 35.625,\n  \"attendance_pct\": null,\n  \"lottery\": null\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.38009,
+      "usage": {
+        "prompt_tokens": 200,
+        "completion_tokens": 31,
+        "total_tokens": 231,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "festival",
+      "memory": true,
+      "text": "{\n  \"invitation_pct\": 35.625,\n  \"attendance_pct\": null,\n  \"lottery\": null\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.34453,
+      "usage": {
+        "prompt_tokens": 274,
+        "completion_tokens": 31,
+        "total_tokens": 305,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "makers",
+      "memory": true,
+      "text": "{\n  \"invitation_pct\": 28.90625,\n  \"attendance_pct\": null,\n  \"lottery\": false\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.34506,
+      "usage": {
+        "prompt_tokens": 280,
+        "completion_tokens": 32,
+        "total_tokens": 312,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "makers",
+      "memory": false,
+      "text": "{\n  \"invitation_pct\": 28.90625,\n  \"attendance_pct\": null,\n  \"lottery\": false\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.34997,
+      "usage": {
+        "prompt_tokens": 206,
+        "completion_tokens": 32,
+        "total_tokens": 238,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "choir",
+      "memory": false,
+      "text": "{\n  \"invitation_pct\": 37.5,\n  \"attendance_pct\": 25,\n  \"lottery\": true\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.30531,
+      "usage": {
+        "prompt_tokens": 196,
+        "completion_tokens": 32,
+        "total_tokens": 228,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "choir",
+      "memory": true,
+      "text": "{\n  \"invitation_pct\": 37.5,\n  \"attendance_pct\": 25,\n  \"lottery\": true\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.31802,
+      "usage": {
+        "prompt_tokens": 270,
+        "completion_tokens": 32,
+        "total_tokens": 302,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "gallery",
+      "memory": true,
+      "text": "{\n  \"invitation_pct\": 28.75,\n  \"attendance_pct\": 0,\n  \"lottery\": null\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.31389,
+      "usage": {
+        "prompt_tokens": 274,
+        "completion_tokens": 32,
+        "total_tokens": 306,
+        "unknown_calls": 0
+      }
+    },
+    {
+      "case": "gallery",
+      "memory": false,
+      "text": "{\n  \"invitation_pct\": 28.75,\n  \"attendance_pct\": 0,\n  \"lottery\": null\n}",
+      "checks": {
+        "schema": true,
+        "invitation_pct": true,
+        "attendance_pct": true,
+        "lottery": true
+      },
+      "seconds": 0.31462,
+      "usage": {
+        "prompt_tokens": 200,
+        "completion_tokens": 32,
+        "total_tokens": 232,
+        "unknown_calls": 0
+      }
+    }
+  ],
+  "calls": 8,
+  "usage": {
+    "prompt_tokens": 1900,
+    "completion_tokens": 254,
+    "total_tokens": 2154,
+    "unknown_calls": 0
+  }
+}

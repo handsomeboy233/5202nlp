@@ -89,6 +89,13 @@ uv run --locked python -m pytest -q tests/test_reply_memory.py tests/test_peer_r
 
 如需另做付费实验，脚本要求显式传入 `--allow-live` 与指向新目录的 `--output`，密钥从宿主的 `SCHOOL_API_KEY` 读取。仅允许预设的 HKUST DeepSeek V4 Flash。至多 8 次请求，每次输出上限 640 token。输入为合成题、通用编辑角色和测试经验，题目和评分项在调用前固定。每次结果只保存该实验的答复和计量数据。
 
+[数值迁移对照](../experiments/memory_transfer_probe.py)使用临时团队。离线命令只检查经验复制、不同角色之间的隔离及撤销。测试还会按预设判定重新计算逐题结果及总用量。实时模式需要显式的 `--allow-live`、新的 `--output` 目录和 `SCHOOL_API_KEY`，最多 8 次请求，每次最多输出 512 token，固定使用更正后的 HKGAI 网关。
+
+```sh
+uv run --locked python experiments/memory_transfer_probe.py
+uv run --locked pytest -q tests/test_transfer_probe.py tests/test_report_evidence.py
+```
+
 ## 提交材料边界
 
 [预约修正版](../experiments/booking_regression/README.md)单独核验。提交前另外核对正式终测、课程准许的模型、仓库可访问性、实际贡献和最新 Git 历史截图。用工作台查看归档页面，缺少本机会话的机器仍可下载已收录的成果。使用经过筛选的文件清单打包，避免包含密钥和私人历史。

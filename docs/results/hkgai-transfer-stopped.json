@@ -1,0 +1,37 @@
+{
+  "scope": "Four synthetic pairs. One transcribed candidate in temporary validation fixtures.",
+  "started_utc": "2026-12-17T10:24:18.630739+00:00",
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "script_sha256": "e8fc07ec4346e0da5d7b008c826517e9b4279aae223417c17f959dfa7d2b2a83",
+  "lesson_sha256": "a86da33a9acef0d6add8ed1d67e440b107595c43fe9df439f2571ec7bf633bf5",
+  "stages": {
+    "candidate_copied": 0,
+    "validated_copied": 1,
+    "copied_again": 0,
+    "other_role_hits": 0,
+    "unrelated_hits": 0,
+    "lead_hits": 4,
+    "revoked_hits": 0
+  },
+  "rows": [
+    {
+      "case": "festival",
+      "memory": false,
+      "error": "provider_error",
+      "seconds": 0.12337,
+      "usage": {
+        "prompt_tokens": null,
+        "completion_tokens": null,
+        "total_tokens": null,
+        "unknown_calls": 1
+      }
+    }
+  ],
+  "calls": 1,
+  "usage": {
+    "prompt_tokens": null,
+    "completion_tokens": null,
+    "total_tokens": null,
+    "unknown_calls": 1
+  }
+}
