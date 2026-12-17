@@ -23,6 +23,8 @@ from nlp_agents.strict_json import parse_json
 DEFAULT_MAX_CALLS = 6
 DEFAULT_MAX_OUTPUT_TOKENS = 512
 DEFAULT_TIMEOUT_SECONDS = 60.0
+COURSE_HKGAI_HOST = "test-new-api.hkchat.app"
+COURSE_HKGAI_MODEL = "t2_hkgai-v3_fp8_1m_e7"
 SCHOOL_AUTH_MODES = ("api-key", "bearer")
 SCHOOL_TOKEN_PARAMETERS = ("max_tokens", "max_completion_tokens")
 OUTPUT_LIMIT_FINISH_REASONS = frozenset({"length", "max_tokens"})
@@ -434,6 +436,14 @@ def _validate_school_selection(endpoint: str, model: str, key: str) -> None:
     label = model.casefold()
     if host in {"api.openai.com", "api.anthropic.com"} or _excluded_course_model(label):
         raise ValueError("Select a course model from DeepSeek or HKGAI")
+    if host == COURSE_HKGAI_HOST:
+        address = urlsplit(endpoint)
+        if (
+            model != COURSE_HKGAI_MODEL
+            or address.path != "/v1/chat/completions"
+            or address.port not in {None, 443}
+        ):
+            raise ValueError("Use the announced HKGAI model and /v1 course endpoint")
     # The shared campus gateway also serves unrelated model families. Leave
     # other institutions' private deployment aliases to their own configuration.
     if host == "hkust.azure-api.net" and not re.fullmatch(
@@ -465,12 +475,17 @@ class SchoolProvider:
             raise ValueError("Set SCHOOL_API_BASE_URL, SCHOOL_API_KEY and SCHOOL_MODEL first")
         self.endpoint = _validate_school_base_url(base_url)
         _validate_school_selection(self.endpoint, self.model, self.api_key)
-        # The shared campus gateway also hosts excluded models. Require
-        # positive identification there and allow aliases on dedicated hosts.
-        self.verify_response_model = verify_response_model or (
-            (urlsplit(self.endpoint).hostname or "").rstrip(".") == "hkust.azure-api.net"
-        )
-        auth_mode = env.get("SCHOOL_AUTH_MODE") or "api-key"
+        host = (urlsplit(self.endpoint).hostname or "").rstrip(".")
+        # Both verified course routes echo the selected deployment. Keep
+        # custom aliases usable on other, independently configured gateways.
+        self.verify_response_model = verify_response_model or host in {
+            "hkust.azure-api.net",
+            COURSE_HKGAI_HOST,
+        }
+        default_auth = "bearer" if host == COURSE_HKGAI_HOST else "api-key"
+        auth_mode = env.get("SCHOOL_AUTH_MODE") or default_auth
+        if host == COURSE_HKGAI_HOST and auth_mode != "bearer":
+            raise ValueError("The course HKGAI gateway requires bearer authentication")
         if auth_mode not in SCHOOL_AUTH_MODES:
             raise ValueError("SCHOOL_AUTH_MODE must be api-key or bearer")
         self.auth_mode = auth_mode

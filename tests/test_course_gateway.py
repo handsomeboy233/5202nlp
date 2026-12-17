@@ -4,6 +4,8 @@ import pytest
 
 from nlp_agents.providers import CallBudget, SchoolProvider
 
+HKGAI = "https://test-new-api.hkchat.app/v1"
+HKGAI_MODEL = "t2_hkgai-v3_fp8_1m_e7"
 GATEWAY = "https://hkust.azure-api.net/hkust-genai/v1"
 FLASH = "deepseek/deepseek-v4-flash"
 
@@ -231,6 +233,8 @@ def test_web_cannot_switch_school_gateway_while_a_created_task_is_waiting(
 @pytest.mark.parametrize(
     ("config", "actual"),
     [
+        (settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}, None),
+        (settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}, FLASH),
         (settings(model="hkgai/hkgai-v3"), FLASH),
         (settings(model="deepseek/deepseek-v4-pro"), None),
         (settings(model="deepseek/deepseek-v4-pro"), FLASH),
@@ -265,3 +269,58 @@ def test_misrouted_answers_are_not_delivered_or_retried(monkeypatch, config, act
     assert calls == [1]
     assert client.budget.request_count == 1
     assert client.budget.usage["total_tokens"] == 12
+
+
+@pytest.mark.parametrize("suffix", ["", "/", "/chat/completions/"])
+def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffix):
+    import httpx
+
+    def send(client, url, *, headers, json):
+        assert url == HKGAI + "/chat/completions"
+        assert headers == {"Authorization": "Bearer dummy-local-value"}
+        assert json["model"] == HKGAI_MODEL and "max_tokens" in json
+        assert not client.follow_redirects
+        return httpx.Response(
+            200,
+            json={
+                "model": HKGAI_MODEL,
+                "choices": [{"message": {"role": "assistant", "content": "ok"}}],
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", send)
+    config = settings(HKGAI + suffix, HKGAI_MODEL)
+    del config["SCHOOL_AUTH_MODE"]
+    provider = SchoolProvider(settings=config)
+    assert provider.verify_response_model
+    assert provider.respond([{"role": "user", "content": "hello"}], [])["content"] == "ok"
+    assert provider.budget.request_count == 1
+
+
+@pytest.mark.parametrize(
+    "override",
+    [
+        {"SCHOOL_AUTH_MODE": "api-key"},
+        {"SCHOOL_MODEL": "school-alias"},
+        {"SCHOOL_API_BASE_URL": HKGAI + "/v1"},
+        {"SCHOOL_API_BASE_URL": HKGAI.replace("/v1", ":8080/v1")},
+    ],
+)
+def test_course_route_catches_misconfiguration_before_spending(override):
+    config = settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}
+    budget = CallBudget()
+    with pytest.raises(ValueError, match="HKGAI"):
+        SchoolProvider(budget, settings=config | override)
+    assert budget.request_count == 0
+
+
+def test_course_example_can_be_used_with_only_a_local_key():
+    from pathlib import Path
+
+    lines = (Path(__file__).parents[1] / ".env.example").read_text().splitlines()
+    config = dict(line.split("=", 1) for line in lines if line.startswith("SCHOOL_"))
+    assert config["SCHOOL_API_KEY"] == ""
+    provider = SchoolProvider(settings=config | {"SCHOOL_API_KEY": "local"})
+    assert provider.endpoint == HKGAI + "/chat/completions"
+    assert provider.model == HKGAI_MODEL
+    assert provider.auth_mode == "bearer" and provider.verify_response_model

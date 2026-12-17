@@ -236,7 +236,7 @@ uv run nlp-team render-slides \
 
 ```bash
 uv run nlp-evaluate \
-  --scenario-dir /home/yhkail/5202/course-project-materials/mid-test \
+  --scenario-dir /path/to/course-project-materials/mid-test \
   --session runs/midtest/software/session.json \
   --session runs/midtest/news/session.json \
   --session runs/midtest/fund/session.json \
@@ -397,18 +397,20 @@ DeepSeek 适配器直接调用官方 HTTPS API，请求带 `max_tokens`，并显
 
 学校传输适配器支持两种鉴权，每次必须且只会发送一种 header：
 
-- `SCHOOL_AUTH_MODE=api-key`（默认）：只发送 `api-key: <key>`，兼容 HKUST GenAI 网关；
-- `SCHOOL_AUTH_MODE=bearer`：只发送 `Authorization: Bearer <key>`，用于 HKGAI。
+- `SCHOOL_AUTH_MODE=api-key`（HKUST 默认）：只发送 `api-key: <key>`，兼容 HKUST GenAI 网关；
+- `SCHOOL_AUTH_MODE=bearer`（课程 HKGAI 新地址的默认值）：只发送 `Authorization: Bearer <key>`。
 
-Canvas API Information 已给出 HKGAI base URL `https://api1.hkgai.net`、chat endpoint `/v1/chat/completions` 和模型 `t2_hkgai-v3_fp8_1m_e7`。以下示例把密钥留空，运行时从本地环境提供；程序不自动读取 `.env` 或私人凭据文件，也没有默认或回退模型：
+使用 [12 月 17 日更正的 HKGAI 接口](https://canvas.ust.hk/courses/73253/discussion_topics/663770)和[新密钥](https://canvas.ust.hk/courses/73253/discussion_topics/663616)。新接口校验模型、请求路径、Bearer 鉴权和响应型号。旧会话绑定原网关，换地址时请新建会话。以下 Bash 示例在本机隐藏输入密钥。
 
 ```bash
-export SCHOOL_API_BASE_URL='https://api1.hkgai.net/v1'
+export SCHOOL_API_BASE_URL='https://test-new-api.hkchat.app/v1'
 export SCHOOL_MODEL='t2_hkgai-v3_fp8_1m_e7'
 export SCHOOL_AUTH_MODE='bearer'
-export SCHOOL_API_KEY=''
+read -rsp 'HKGAI key: ' SCHOOL_API_KEY && echo
+export SCHOOL_API_KEY
 uv run nlp-agents --provider school --allow-live \
-  --max-model-calls 1 --max-output-tokens 8 --task 'hello'
+  --max-model-calls 2 --max-output-tokens 384 --task 'Reply briefly with Hello.'
+unset SCHOOL_API_KEY
 ```
 
 使用 HKUST GenAI 网关时，设置 `SCHOOL_API_BASE_URL='https://hkust.azure-api.net/hkust-genai/v1'` 和 `SCHOOL_AUTH_MODE='api-key'`，模型必须显式配置为课程许可的 DeepSeek 或 HKGAI 部署。共享网关必须回显所选型号。详见[本地检查与历史证据](docs/verification.md)。
