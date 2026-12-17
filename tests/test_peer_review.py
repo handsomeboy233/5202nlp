@@ -462,6 +462,8 @@ def test_assigned_reviewer_prompt_describes_only_the_decision(source):
         for t in ("list_files", "count_words", "delegate_task", "ask_human", "write_text")
     )
     assert "simulated" in context and "unsupported" in context
+    assert "denominators" in context and "unmarked rounding" in context
+    assert "calculation" in context and "later outcomes" in context
 
 
 def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
@@ -474,6 +476,8 @@ def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
     first = run._harness_context("lead", run.state["queue"][0])
     assert "4 calls" in first and "same batch" in first and "each standalone" in first
     assert "Issue independent delegate_task" not in first
+    assert "label rounding" in first and "event actually measured" in first
+    assert "groups the source omits" in first
     run.step()
     run.step_wave()
     restored = TeamRuntime.load(run.session_path)

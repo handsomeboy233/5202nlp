@@ -2073,7 +2073,9 @@ class TeamRuntime:
             ),
             (
                 "For source-only work, verify each claim, quote, figure and qualification against "
-                "the supplied material. Recompute rates and specify exactly what was counted. "
+                "the supplied material. Recompute rates from original counts, retain exact "
+                "percentages or label rounding, and name the event actually measured. "
+                "Do not infer later outcomes or apply a rule to groups the source omits. "
                 "Check each standalone output for required disclosures. "
                 "Verify saved word_count or use count_words for the requested section. Revise if needed."
             ),
