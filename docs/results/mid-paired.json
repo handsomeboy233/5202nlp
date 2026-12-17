@@ -1,0 +1,213 @@
+{
+  "schema_version": 1,
+  "generated_at": "2026-12-17T09:53:14.942041+00:00",
+  "suite_fingerprint": "ed39646f4b08552555d9b2bb807da14e25eb4b554523aabcf8f5b2f823cc82ae",
+  "report_code": {
+    "commit": "66934df2b5f5b15d67a157927ebfead063a9596e",
+    "source": "git_rev_parse"
+  },
+  "official_quality_benchmark": false,
+  "rates": {
+    "accepted": 6,
+    "denominator": 6,
+    "completion": 1.0,
+    "evaluated_denominator": 6,
+    "evaluated_only": 1.0
+  },
+  "counts": {
+    "ACCEPTED": 6,
+    "REJECTED": 0,
+    "UNREVIEWED": 0,
+    "FAILED": 0,
+    "TIMEOUT": 0,
+    "BUDGET_EXHAUSTED": 0,
+    "WAITING_HUMAN": 0,
+    "RUNNING": 0,
+    "NOT_RUN": 0
+  },
+  "aggregate": {
+    "sessions": 3,
+    "requests_used": 460,
+    "max_requests": 472,
+    "steps_used": 460,
+    "max_steps": 1416,
+    "human_wait_seconds": 300.915872,
+    "ongoing_human_wait_seconds": 0.0,
+    "usage": {
+      "prompt_tokens": 15572622,
+      "completion_tokens": 236592,
+      "total_tokens": 15809214,
+      "unknown_calls": 0
+    }
+  },
+  "artifact_checks": {
+    "accepted_without_snapshot": 6,
+    "sources": {
+      "matched": 0,
+      "changed": 0,
+      "missing": 0,
+      "unverified": 48
+    },
+    "html_exports": {
+      "matched": 1,
+      "changed": 0,
+      "missing": 0,
+      "unverified": 0
+    }
+  },
+  "execution_summary": {
+    "deliveries": 6,
+    "timed_deliveries": 6,
+    "all_tasks_timed": true,
+    "delivery_seconds_sum": 3358.544667,
+    "human_events": {
+      "questions": 0,
+      "approval_requests": 14,
+      "approved": 6,
+      "rejected": 8,
+      "group_messages": 12,
+      "private_messages": 2,
+      "budget_increases": 2,
+      "revisions": 0
+    }
+  },
+  "tool_observations": {
+    "events": 483,
+    "recorded_errors": 8,
+    "matched": 352,
+    "false_ok": 34,
+    "timeouts_as_ok": 23,
+    "nonzero_as_ok": 1,
+    "other_as_ok": 10,
+    "unverified": 131
+  },
+  "subtask_delivery": {
+    "metric": "automatic_subtask_delivery_proxy",
+    "status": "available",
+    "label": "Automatic subtask delivery proxy; not human-verified success.",
+    "delegations": 17,
+    "matched_completions": 15,
+    "unmatched_delegations": 2,
+    "ignored_completions": 0,
+    "duplicate_events_ignored": 0,
+    "rate": 0.882353,
+    "verification": "event_log_only"
+  },
+  "subtask_returns": {
+    "delegations": 17,
+    "returned": 17,
+    "explicit": 15,
+    "text": 2,
+    "failed": 0,
+    "pending": 0,
+    "rate": 1.0,
+    "timed": 17,
+    "mean_seconds": 105.740425
+  },
+  "peer_review": {
+    "sessions": 0,
+    "rounds": 0,
+    "assignments": 0,
+    "approvals": 0,
+    "revision_requests": 0,
+    "without_decision": 0,
+    "approved_rounds": 0
+  },
+  "subtask_acceptance_rate": {
+    "accepted": 17,
+    "rejected": 0,
+    "unreviewed": 0,
+    "failed": 0,
+    "status": "available",
+    "reason": null,
+    "delegations": 17,
+    "rate": 1.0,
+    "reviewed_rate": 1.0,
+    "human_reviews": 0,
+    "parent_reviews": 17
+  },
+  "session_modes": {
+    "offline": 0,
+    "live": 3
+  },
+  "memory_usage": {
+    "prepared": 0,
+    "with_lessons": 0,
+    "lesson_occurrences": 0,
+    "unobserved_requests": 460
+  },
+  "tasks": [
+    {
+      "position": 1,
+      "source_fingerprint": "e33a08d3cfe59e3010f69a5cc6cdabd3917c1a5b744d896dbb4b1cbfce7a1de8",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 462.55522,
+      "human_wait_seconds": 60.822771,
+      "ongoing": false,
+      "requests_used": 97,
+      "failure": null
+    },
+    {
+      "position": 2,
+      "source_fingerprint": "5712b47d2b13f3fdd4630cff0ef590d10da7a77d868cc3e5807dbf2d8067934b",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 1473.472244,
+      "human_wait_seconds": 45.478704,
+      "ongoing": false,
+      "requests_used": 181,
+      "failure": null
+    },
+    {
+      "position": 3,
+      "source_fingerprint": "87a14c0d014df30bcdbe9efdcb0c2fe922dc31e991884d12f54eb1b77a71f34a",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 274.259797,
+      "human_wait_seconds": 17.557463,
+      "ongoing": false,
+      "requests_used": 57,
+      "failure": null
+    },
+    {
+      "position": 4,
+      "source_fingerprint": "88795ae0a5475f6dcfb54062c5678495692845c42d5886247ce260ddac21516d",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 583.696282,
+      "human_wait_seconds": 46.278583,
+      "ongoing": false,
+      "requests_used": 33,
+      "failure": null
+    },
+    {
+      "position": 5,
+      "source_fingerprint": "250fd0c5b76a31a885db8ebb7885c50a7e373d56089dc85eac9036d89b1b603d",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 320.421682,
+      "human_wait_seconds": 57.486239,
+      "ongoing": false,
+      "requests_used": 52,
+      "failure": null
+    },
+    {
+      "position": 6,
+      "source_fingerprint": "4cf68f67cf661652b10a06d8f69d86af858b0623ce9be2663977cfb962145c23",
+      "status": "ACCEPTED",
+      "delivered": true,
+      "verdict": "accepted",
+      "wall_seconds": 244.139442,
+      "human_wait_seconds": 73.292112,
+      "ongoing": false,
+      "requests_used": 40,
+      "failure": null
+    }
+  ]
+}

@@ -1,6 +1,10 @@
 # ARIN5202 / MAIE5221 项目与课堂展示要求
 
-**2026 年 12 月 14 日复核**　本文汇总 Canvas 课程 73253 的七条项目公告。11 月 22 日公告写明期末提交截止日为 **12 月 19 日**，没有写明具体时刻。Canvas 暂未见独立的项目提交入口或另发的终测包。已将课堂共享的第 4 号任务包用于[期末同题评测](performance_report.md#期末评测对照)，其是否覆盖统一终测仍待课程方确认。
+**2026 年 12 月 17 日核对**　[延期公告](https://canvas.ust.hk/courses/73253/discussion_topics/663768)写明香港时间 **12 月 20 日 23:59** 截止。[Canvas 上传页](https://canvas.ust.hk/courses/73253/assignments/466125)当天仍显示 **12 月 19 日 23:59**，应提前完成上传并保留回执。页面关闭时间另列，不能用作截止时间。
+
+文件名按 `GroupName-StudentName-StudentID-finalproj.zip` 排列。以分组表中的 Go8Team 和校方登记姓名填写，学号只放在交付包中。直接上传 ZIP，超出文件大小限制时才用 OneDrive 并提交一份含下载链接的文档，确保评阅人有下载权限。
+
+本次核对了 Canvas 的公告、作业说明、课程文件、页面和模块。课程文件中的中期压缩包含 10 份有效 Markdown，逐字节吻合本地素材。三个新公告均无附件。未找到另行发布的终测包，目前使用课堂分发的第 4 号题做[同题评测](performance_report.md#期末评测对照)。原件摘要可复核，单题不代表另一个未见的测试集。
 
 [开发记录与 Git 历史截图](contributions.md) · [中期表现与模型使用记录](performance_report.md) · [复核命令](verification.md)
 
@@ -20,7 +24,7 @@
 | 2.3 Git 工具 | 支持将代码提交到 Git 并推送到 GitHub。 |
 | 2.4 输出格式 | 通用文档交付使用 Markdown 或纯文本。项目不需要实现 PDF、Word 或 PowerPoint 解析或生成。中期基金场景第二题明确指定浏览器可播放的 HTML slides，按该题的单独要求处理。 |
 | 2.5 界面 | 简洁、可操作。CLI、简单机器人或基础文本界面均可。评分侧重后端 AI 和协作编排。 |
-| 2.6 模型 | 项目与课堂测试使用 DeepSeek 或 HKGAI API。课程运行不允许 OpenAI 或 Anthropic API。学校 API 的端点、模型和凭据以 Canvas 页面为准。 |
+| 2.6 模型 | 项目与课堂测试使用 DeepSeek 或 HKGAI API。课程运行不允许 OpenAI 或 Anthropic API。HKGAI 使用 12 月 17 日更正的地址、模型和 12 月 16 日更新的密钥。详见[配置示例](../.env.example)。 |
 
 工具条款要求系统具备网页搜索与抓取能力。课堂测试题无需网页搜索。11 月 21 日的说明提到可按需使用 Serp API，属于可选方案。 [API 公告](https://canvas.ust.hk/courses/73253/discussion_topics/651390) · [Canvas API 配置页](https://canvas.ust.hk/courses/73253/pages/api-information) · [11 月 21 日说明](https://canvas.ust.hk/courses/73253/discussion_topics/658936) · [11 月 22 日更新](https://canvas.ust.hk/courses/73253/discussion_topics/659120)
 
@@ -28,12 +32,12 @@
 
 - **自动统计**。报告子任务与总体目标的成功完成比例，以及从任务分配到最终产物生成的端到端耗时。保留出错、中止和未运行记录。交付状态、验收结论与人工等待分开记录，报告明确各指标的分母和来源。
 - **中期测试**。官方 `Mid_Test.zip` 有三个四角色场景，每个场景两道任务。中期报告包含任务完成率、耗时、失败模式和记忆变化；现有历史结果需注明人工协助与版本。
-- **官方终测**。必须在统一的闭合测试集上实际运行并报告结果。原始规格在评测段说截止前三周发布，在交付段写了中期和期末测试的 `3/1 weeks`，具体发放以后续通知为准。截至核对时，Canvas General Information 和课程文件中只看到中期测试包。
+- **官方终测**。必须在统一的闭合测试集上实际运行并报告结果。原始规格在评测段说截止前三周发布，在交付段写了中期和期末测试的 `3/1 weeks`，具体发放以后续通知为准。12 月 17 日核对时，Canvas General Information 和课程文件中只看到中期测试包。
 - **代码和提交记录**。提交 GitHub 仓库链接，在最终文档中附真实 Git 提交历史截图，证明实际成员在开发周期中的实质贡献。提交记录应反映真实开发过程。
 - **架构文档**。说明 Agent 路由与任务编排、记忆与演化、隔离沙箱实现。
-- **正式性能报告**。提交中期和期末测试的完成率、执行时间、失败模式和记忆如何演化的分析。课程要求第 13 周课堂展示，期末提交截止 **2026 年 12 月 19 日**。核对时 Canvas 尚未显示最终项目的独立提交入口。12 月 13 日截止的是 Assignment 03。
+- **正式性能报告**。提交中期和期末测试的完成率、执行时间、失败模式和记忆如何演化的分析。课程要求第 13 周课堂展示。最终提交请使用上方项目上传页，并核对两个截止时间。
 
-[项目规格](https://canvas.ust.hk/courses/73253/discussion_topics/648693) · [中期测试公告](https://canvas.ust.hk/courses/73253/discussion_topics/657348) · [官方中期测试包](https://canvas.ust.hk/courses/73253/modules/items/1916529) · [截止日期更新](https://canvas.ust.hk/courses/73253/discussion_topics/659120) · [Canvas 作业入口](https://canvas.ust.hk/courses/73253/assignments)
+[项目规格](https://canvas.ust.hk/courses/73253/discussion_topics/648693) · [中期测试公告](https://canvas.ust.hk/courses/73253/discussion_topics/657348) · [官方中期测试包](https://canvas.ust.hk/courses/73253/modules/items/1916529) · [截止日期更新](https://canvas.ust.hk/courses/73253/discussion_topics/663768) · [Canvas 上传页](https://canvas.ust.hk/courses/73253/assignments/466125)
 
 ## 三、课堂展示流程
 
@@ -59,6 +63,9 @@
 | 10 月 26 日 | [API Information for NLP Project](https://canvas.ust.hk/courses/73253/discussion_topics/651390) | 学校 API 配置发布到 General Information。 |
 | 11 月 15 日 | [Releasing of Middle Test Cases of Final Project](https://canvas.ust.hk/courses/73253/discussion_topics/657348) | 发布官方中期测试包。 |
 | 11 月 21 日 | [Presentation Clarification](https://canvas.ust.hk/courses/73253/discussion_topics/658936) | 首版 10 分钟展示安排，课堂题格式及搜索说明。时长与运行安排已由后续更新替代。 |
-| 11 月 22 日 | [Presentation Updates](https://canvas.ust.hk/courses/73253/discussion_topics/659120) | 最终 5 分钟流程、提前三个顺位给题、模型许可及 12 月 19 日截止。 |
+| 11 月 22 日 | [Presentation Updates](https://canvas.ust.hk/courses/73253/discussion_topics/659120) | 最终 5 分钟流程、提前三个顺位给题及模型许可。截止日已由 12 月 17 日公告更新。 |
 | 11 月 22 日 | [Order of Final Presentation](https://canvas.ust.hk/courses/73253/discussion_topics/659125) | 发布随机顺序和顺序表。 |
 | 11 月 23 日 | [In-Person Attendance Required](https://canvas.ust.hk/courses/73253/discussion_topics/659506) | 明确全员到场，沿用其余更新后的安排。 |
+| 12 月 16 日 | [New API Key for Final Project](https://canvas.ust.hk/courses/73253/discussion_topics/663616) | 更新 HKGAI 授权。密钥只在本地配置。 |
+| 12 月 17 日 | [Final Project Submission Guidelines and Deadline Extension](https://canvas.ust.hk/courses/73253/discussion_topics/663768) | 延至 20 日 23:59，公布文件命名和大文件交付方法。 |
+| 12 月 17 日 | [API URL Correction and Usage Example](https://canvas.ust.hk/courses/73253/discussion_topics/663770) | 更新 HKGAI 地址和调用示例。 |
