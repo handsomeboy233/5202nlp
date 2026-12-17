@@ -27,6 +27,7 @@ def test_two_tasks_run_offline_without_teacher_files(tmp_path, monkeypatch):
     assert not runtime.state["provider"]["live"]
     assert report["execution_summary"]["human_events"]["questions"] == 1
     assert report["execution_summary"]["deliveries"] == 2
+    assert report["execution_summary"]["delivery_rate"] == 1
     assert report["counts"]["UNREVIEWED"] == 2
     assert report["rates"]["accepted"] == 0
     assert report["peer_review"]["approved_rounds"] == 2

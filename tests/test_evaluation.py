@@ -121,6 +121,7 @@ def test_report_without_sessions_marks_all_six_not_run(scenario_root):
     assert report["rates"]["accepted"] == 0
     assert report["rates"]["denominator"] == 6
     assert report["rates"]["evaluated_denominator"] == 0
+    assert report["execution_summary"]["delivery_rate"] == 0
     assert report["counts"]["NOT_RUN"] == 6
     assert all(item["status"] == "NOT_RUN" for item in report["tasks"])
     text = evaluation.render_markdown(report)
@@ -177,6 +178,10 @@ def test_report_mixed_accepted_rejected_unreviewed_failure_and_missing(tmp_path,
     assert report["rates"]["denominator"] == 6
     assert report["rates"]["evaluated_denominator"] == 4
     assert report["rates"]["evaluated_only"] == 0.25
+    assert evaluation._summary_metrics(report)["execution_summary"]["delivery_rate"] == 0.5
+    markdown = evaluation.render_markdown(report)
+    assert "Automatic task delivery across all declared tasks is **3 / 6** (50.0%)" in markdown
+    assert "Human acceptance across all declared tasks is **1 / 6** (16.7%)" in markdown
     statuses = {(item["scenario_id"], item["task_id"]): item["status"] for item in report["tasks"]}
     assert statuses[("scenario_1_software_engineering", "1")] == "ACCEPTED"
     assert statuses[("scenario_1_software_engineering", "2")] == "REJECTED"
@@ -609,6 +614,7 @@ def test_manifest_variable_suite_uses_declared_denominator_and_title(tmp_path, s
     assert missing_report["suite_name"] == "Final Evaluation"
     assert missing_report["rates"]["accepted"] == 1
     assert missing_report["rates"]["denominator"] == 4
+    assert missing_report["execution_summary"]["delivery_rate"] == 0.25
     assert missing_report["rates"]["evaluated_denominator"] == 1
     assert missing_report["counts"]["NOT_RUN"] == 3
     assert [task["task_id"] for task in missing_report["tasks"]] == ["1", "1", "2", "3"]

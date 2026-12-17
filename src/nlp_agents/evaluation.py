@@ -676,6 +676,7 @@ def _execution_summary(metrics: list[dict], sessions: dict[str, dict]) -> dict:
                     counts[event["status"]] += 1
     return {
         "deliveries": len(delivered),
+        "delivery_rate": len(delivered) / len(metrics) if metrics else None,
         "timed_deliveries": len(times),
         "all_tasks_timed": len(times) == len(metrics),
         "delivery_seconds_sum": round(sum(times), 6) if times else None,
@@ -1092,7 +1093,7 @@ def render_markdown(report: dict) -> str:
         "## Rates",
         "",
         (
-            f"- Completion rate (accepted / {rates['denominator']}): "
+            "- Human acceptance across all declared tasks is "
             f"**{rates['accepted']} / {rates['denominator']}** "
             f"({rates['completion'] * 100:.1f}%)"
         ),
@@ -1120,11 +1121,17 @@ def render_markdown(report: dict) -> str:
     execution = report.get("execution_summary")
     if execution:
         human = execution["human_events"]
+        delivery_rate = execution.get("delivery_rate", execution["deliveries"] / rates["denominator"])
+        delivery_share = _rate_fraction(execution["deliveries"], rates["denominator"], delivery_rate)
         seconds = execution["delivery_seconds_sum"]
         elapsed = "unavailable" if seconds is None else f"{seconds:.6f} s"
         scope = "all tasks" if execution["all_tasks_timed"] else "partial coverage"
         lines.extend(
             [
+                (
+                    f"- Automatic task delivery across all declared tasks is {delivery_share}. "
+                    "Delivered work can still be unreviewed or rejected."
+                ),
                 (
                     f"- Timed deliveries {execution['timed_deliveries']} / {rates['denominator']} "
                     f"declared tasks, {execution['deliveries']} delivered. "
