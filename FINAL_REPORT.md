@@ -1,4 +1,4 @@
-# What does a completed agent task mean?
+# Multi-agent collaboration from assignment to verified delivery
 
 **ARIN5202 / MAIE5221 · Go8Team · Final project report · 17 December 2026**
 
@@ -8,13 +8,24 @@
 
 The platform delivered all **six mid-test tasks** in three two-task sessions. All six have local human acceptance records. Specialist agents returned **17 of 17 assignments**, including a developer delegating to a release manager. The six task durations totalled **55 min 58.54 s**, including approval waits. Operators intervened throughout the run.
 
-On the **one assigned classroom case**, the system delivered a fact-check and a reply in **168.32 s**. Two later attempts with mandatory peer review ran out of requests. Both December 17 HKGAI runs finished with two reviewer approvals. The first missed a disclosure. The second satisfied the file checks but overstated what the figures proved. The most useful distinction in these results is between returning a file, meeting explicit constraints and establishing that the contents are correct.
+For **Go8Team’s final test**, the classroom system delivered an article and a reply in **168.32 s**. The article exceeded the requested length. The latest independent HKGAI replay delivered both files in **21.19 s**, met both word limits and labelled the mock sources. Two specialist agents approved the files. Both missed an inference about occupancy that the offer figures could not support.
+
+| Measured outcome | Mid-test | Final test in class | Latest independent replay |
+|---|---:|---:|---:|
+| Overarching tasks delivered | 6/6 (100%) | 1/1 (100%) | 1/1 (100%) |
+| Delegations returned | 17/17 (100%) | 3/3 (100%) | 2/2 (100%) |
+| Delegations accepted by a parent | 17/17 | 3/3 | 2/2 |
+| Tasks with recorded human acceptance | 6/6 | 0/1, pending | 0/1, pending |
+| Assignment to delivery, including waits | 3,358.545 s total | 168.316 s | 21.190 s |
+| Model requests | 460 | 48 | 11 |
+
+The two final-test columns cover the same assignment. The classroom run is the first exposure. Subsequent runs measure behaviour on a known case. None of the acceptance figures represents a course grade.
 
 ## Method and scope
 
 The [mid-test release](https://canvas.ust.hk/courses/73253/modules/items/1916529) supplied three teams of four roles. Within a team, task 2 continued the same session as task 1. The principal results below use the November 26 paired run, with distinct task IDs and preserved release commits. Earlier development runs remain in the [experiment log](docs/performance_report.md). Their requests and scores are excluded from this table.
 
-The final evaluation section covers **Student Hall Housing Fact-Check**, classroom package 4, assigned on November 25. A review of the [course specification](https://canvas.ust.hk/courses/73253/discussion_topics/648693), announcements, modules, files and assignment page through December 17 found no separate closed test package. This limits the scope of any claim about unseen work. Later trials reuse this one case. The role prompts match, and the body matches after normalising classroom copy artefacts. The replay suite maps task 4 to position 1. An unused second slot in the classroom interface carried no assigned task.
+The final test uses [package 4, Student Hall Housing Fact-Check](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT), issued to Go8Team for the [November 25 presentation](https://canvas.ust.hk/courses/73253/discussion_topics/659120). The folder contains one role file and one assignment. The [input record](docs/results/hall-04.json) gives their SHA-256 digests. All four role prompts match the classroom run. Its pasted task text matches after normalising copy artefacts. In the [replay script](experiments/final_case.py), only the Markdown title changes from task 4 to local position 1. The fenced task text is byte-identical. An unused classroom slot carried no assignment. No other team's case enters the denominator.
 
 The [evaluator](src/nlp_agents/evaluation.py) measures four outcomes independently.
 
@@ -51,7 +62,7 @@ The [aggregate record](docs/results/mid-paired.json) shows 15,809,214 tokens. Op
 
 **Evidence coverage.** The original verdicts predate per-acceptance file snapshots. The evaluator therefore flags 48 unverified source entries across six tasks. The HTML export hash matches. The [release index](docs/results/release-index.json) permits an independent check of the 28 files in those six Git trees. That check establishes which files are in the released commits. It cannot reconstruct every intermediate workspace at review time.
 
-## Final evaluation on the assigned classroom case
+## Final test and same-case replays
 
 The task required a 400–500 word article and a standalone answer of at most 120 words, based solely on four supplied mock sources. Research and Git tools were off. The counting convention below includes headings and table content. It counts whitespace-separated fields containing an English letter or digit. The disclosure check looks for the word “mock” in each file. It is a conservative operational check for this task.
 
@@ -63,22 +74,37 @@ The task required a 400–500 word article and a standalone answer of at most 12
 | [Dec 14 · capped review](docs/results/hall-04-review-retest.json) | 0/1 | 0/1 | 41.621 | 10 | 48,649 | 420 / 90 |
 | [Dec 17 · HKGAI](docs/results/hall-hkgai.json) | 1/1 | 2/2 | 26.767 | 15 | 85,254 | 409 / 94 |
 | [Dec 17 · HKGAI with file rules](docs/results/hall-hkgai-rules.json) | 1/1 | 2/2 | 19.313 | 12 | 59,884 | 435 / 83 |
+| [Dec 17 · independent HKGAI replay](docs/results/hall-hkgai-independent.json) | 1/1 | 2/2 | 21.190 | 11 | 58,160 | 418 / 79 |
 
 **No classroom trial has a recorded human verdict.** For each delivered version the recorded human acceptance count is 0/1 and the verdict is pending. Both stopped rows show draft lengths. The table compares configurations on a previously seen prompt, with different budgets, models, interventions and code versions. It cannot isolate a causal speedup.
 
 The classroom team used DeepSeek and spent 33.056 s waiting for clarification. The user left the audience and verdict scale to the newsroom. Its editor counted only the body, obtaining 405 whitespace fields. The complete document exceeded the upper bound. The first December replay took 28.846 s, used no specialists and omitted the mock disclosure in the reply. The December 13–14 replays used the HKUST deployment `deepseek/deepseek-v4-flash`. One reviewer tried to read a different role's private files and delegated the check again. Only one of two votes arrived before the 18-call limit. With ten calls, the lead requested review too late for either reviewer to start. These failures motivated the read-only review packet and a budget check before the next model call.
 
-Both December 17 runs used the [corrected HKGAI route](https://canvas.ust.hk/courses/73253/discussion_topics/663770) and verified `t2_hkgai-v3_fp8_1m_e7` on every response. Both began with empty memory, an 18-call limit, a 4,096-token response cap and a 75 s timeout. The first replayed one original clarification and received two approvals despite the missing disclosure. In the second, the file check stopped a 371-word draft before distribution. The new article labelled the material correctly, yet described offers as accommodation and inferred a selection rule for late applicants.
+The three December 17 trials used the [corrected HKGAI route](https://canvas.ust.hk/courses/73253/discussion_topics/663770) and verified `t2_hkgai-v3_fp8_1m_e7` on every response. All began with empty memory, an 18-call limit, a 4,096-token response cap and a 75 s timeout. The first replayed one original clarification and received two approvals despite the missing disclosure. In the second, the file check stopped a 371-word draft before distribution. The new article labelled the material correctly, yet described offers as accommodation and inferred a selection rule for late applicants.
+
+### Independent replay after the review changes
+
+We fixed the [protocol and runner](https://github.com/handsomeboy233/5202nlp/commit/a9b06c1aef45e4791c987d238e6eb175cb833e56) before this single trial. The lead and reviewers received general instructions to check denominators, rounding and the scope of the evidence. They had no earlier answers, imported lessons or operator replies. The lead used nine turns. The fact-checker and editor each used one. The reporter received no assignment. The runtime blocked a 396-word draft, routed the corrected files for review and recorded two parent acceptances. All eleven responses matched the requested model. Input and output usage were 53,351 and 4,809 tokens.
+
+Compared with the classroom run, delivery took **147.126 s less** (87.41%) and used 37 fewer calls. Removing the original clarification wait leaves a difference of 114.070 s (84.33%). The new run took 1.877 s longer than the preceding HKGAI file-rule trial despite using one fewer request. A single replay with different prompts, runtime, provider and waiting time cannot establish a general speed advantage.
+
+**Content audit.** Both files clearly mark the sources as mock. The article quotes the broad headline and the narrower promise, gives a verdict and addresses the Year 2 example. All four offer percentages are exact. Three claims still go beyond the evidence.
+
+1. Subtracting 3,100 offers from 5,000 applications establishes 1,900 applicants without an offer. It does not establish where they lived.
+2. Application counts cannot establish the share of the entire university population covered by a guarantee.
+3. The proposed description extends the other groups' selection rules to late first-year applicants. The sources give this group's counts only.
+
+Both reviewers checked the arithmetic. They approved the interpretation as well. The two approvals therefore provide evidence of a completed review process, while independent reading remains necessary for factual accuracy.
 
 ### Assisted revision, excluded from the trial comparison
 
-A development assistant provided two rounds of editorial feedback on a copy. At 18 calls, the lead had stored a candidate lesson but had not requested fresh review. The operator increased the cap to 24. After call 21, only three turns remained. The runtime paused. The operator explicitly queued the two predefined files, the reviewers each approved the new hashes, and the lead delivered. The [event accounting](docs/results/hall-assisted-revision.json) shows **12 additional calls and 125,092 additional tokens**. The 24-call total includes the first 12. Elapsed time from reopening was 623.204 s including development pauses. The three active intervals totalled 32.108 s.
+A development assistant provided two rounds of editorial feedback on a copy of the **12-call file-rule trial**. At 18 calls, the lead had stored a candidate lesson but had not requested fresh review. The operator increased the cap to 24. After call 21, only three turns remained. The runtime paused. The operator explicitly queued the two predefined files, the reviewers each approved the new hashes, and the lead delivered. The [event accounting](docs/results/hall-assisted-revision.json) shows **12 additional calls and 125,092 additional tokens**. The 24-call total includes the first 12. Elapsed time from reopening was 623.204 s including development pauses. The three active intervals totalled 32.108 s.
 
 The revised 452-word article and 73-word reply both disclose the simulation. The four offer rates are 2,400/2,400 = 100%, 120/300 = 40%, 3,100/5,000 = 62% and 250/400 = 62.5%. An offer gives no occupancy count. The guarantee covers the first year only for first-year undergraduates applying by 15 June. The Year 2 reader falls outside it. The sources give no selection method for late applicants. These checks explain why the edited files are more defensible even though both versions received identical peer votes.
 
 ## What changed in private memory
 
-The paired mid-test left no stored lessons in the inspected role stores. Those 460 calls predate per-call retrieval logging. The classroom chief editor proposed one word-count lesson. The assisted revision produced a second candidate about exact rates and evidence limits in a separate store. Both remain candidates. Across the latter session's 24 logged contexts there were zero retrieved lessons.
+The paired mid-test left no stored lessons in the inspected role stores. Those 460 calls predate per-call retrieval logging. The classroom chief editor proposed one word-count lesson. The assisted revision produced a second candidate about exact rates and evidence limits in a separate store. Both remain candidates. Neither the 24 contexts in the assisted session nor the 11 in the independent replay retrieved a lesson. The new checks in the independent replay came from changes to the runtime instructions.
 
 An earlier November 17 newsroom session recorded a reporter proposing a date-attribution lesson. After the source task was accepted and the lesson validated, the same reporter retrieved it during task 2. Four small paired diagnostics examined whether retrieval changed answer quality.
 
@@ -93,6 +119,6 @@ The disclosure experiment used an authored lesson. The numerical experiment tran
 
 ## Reproduction and attribution
 
-The [offline rehearsal](examples/team_demo.py) uses scripted decisions with real routing and storage. Run `python3 -I -S experiments/verify_release.py --artifacts artifacts` from the extracted submission before modifying the evidence directories. The [verification notes](docs/verification.md) document tests and live configuration. The submission omits API credentials, private transcripts and instructor input packs.
+The [offline rehearsal](examples/team_demo.py) uses scripted decisions with real routing and storage. Run `python3 -I -S experiments/verify_release.py --artifacts artifacts` from the extracted submission before modifying the evidence directories. With the two original downloads, run `uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input` to verify the exact test offline. The [verification notes](docs/verification.md) document tests and live configuration. The submission omits API credentials, private transcripts and instructor input packs.
 
 Go8Team has one student contributor, recorded in Git as `YuesaQie`. AI assistance was used for development, testing, editing and documentation. The project conversations and scored research runs reported here used DeepSeek or HKGAI. An earlier, separate development branch used 18 GPT calls on synthetic diagnostics. Those prompts, responses and settings were excluded from the main line and the course results. The [commit screenshots](docs/contributions.md) document the development sequence. Runtime-generated release commits carry a separate bot identity.

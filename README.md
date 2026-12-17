@@ -29,12 +29,14 @@ The [file requirements](examples/review-rules.json) apply separately to each tas
 
 ## Verify the submitted outputs
 
-Run the first command from any checkout. The second also checks the 54 output files in the extracted Canvas package, including six Git trees and the separately repaired booking application. Neither command needs third-party packages. Run it before creating any local databases or Python caches in the evidence directories.
+Run the first command from any checkout. The second checks all 56 output files in the extracted Canvas package. It reconstructs six Git trees and checks the final-test document counts and the separately repaired booking application. Both commands use only the standard library. Run them before creating any databases or caches in the evidence directories.
 
 ```sh
 python3 -I -S experiments/verify_release.py
 python3 -I -S experiments/verify_release.py --artifacts artifacts
 ```
+
+The [assigned final test](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT) is package 4 from November 25. The [reproduction instructions](docs/verification.md#复现第-4-号终测题) verify the original downloads offline. The [independent run](docs/results/hall-hkgai-independent.json) used the corrected December 17 HKGAI deployment.
 
 To open the local workbench and browse the built-in mid-test archive, run the following command and visit [the local archive](http://127.0.0.1:7862/midtest).
 
@@ -44,7 +46,7 @@ uv run --locked nlp-chat --scenario-dir examples/desk --sessions-root runs/libra
 
 ## 12 月 17 日项目复核
 
-[同队续题的中期记录](docs/performance_report.md#中期记录复核)保留六题人工验收、预约看板的跨日缺陷和工具日志误报。[期末评测对照](docs/performance_report.md#期末评测对照)使用课堂第 4 号题。新 HKGAI 接口的两次运行都完成双人审稿和交付，仍需人工核实内容。[逐文件检查与返修](docs/performance_report.md#逐文件检查与返修)列出了编辑辅助、两次暂停及新增用量。
+[同队续题的中期记录](docs/performance_report.md#中期记录复核)保留六题人工验收、预约看板的跨日缺陷和工具日志误报。[终测](docs/performance_report.md#期末评测对照)采用 11 月 25 日分发的第 4 号题。课堂运行 168.316 秒，[新版独立复测](docs/performance_report.md#新版独立复测)用时 21.190 秒，两次均已交付，均未获用户验收。两名审稿人仍漏掉了证据范围问题。[逐文件检查与返修](docs/performance_report.md#逐文件检查与返修)另列有编辑辅助的副本。
 
 [架构和恢复机制](docs/architecture.md) · [工作台接口](docs/chat_api_contract.md) · [离线核查流程](docs/verification.md) · [从仓库重建预约修正版](docs/verification.md#从仓库重建预约修正版) · [开发分工与 Git 历史截图](docs/contributions.md)
 
@@ -519,10 +521,10 @@ NLP_DOCKER_TESTS=1 NLP_UI_TESTS=1 uv run pytest -q -rs
 
 校验、工作区、图预算或沙箱失败返回 1；Provider 传输失败、回放不匹配/耗尽或 Provider 调用预算耗尽返回 2；参数用法错误由 argparse 返回 2。失败信息以 JSON 写到 stderr，错误文本不包含响应正文、密钥、请求头或 URL query。
 
-## 已实现与待完成
+## 实现范围与验证记录
 
 - 已实现：真实 LangGraph 模型/工具循环；九种默认工具（六个文本 + 三个 `.py` 源码分块工具）及 schema/运行时校验；每 Agent 文件工作区边界；离线 `demo`、`file-demo` 和精确匹配 `replay`；per-provider 调用/输出/超时预算；失败尝试计数和 usage 汇总；`--allow-live` 显式开关；DeepSeek 与通用学校传输适配器；`api-key` / `bearer` 二选一鉴权；显式 Docker Python 沙箱及有界输出/超时清理；仅在显式 sandbox 下注册的 `execute_python`；离线两 Agent 委派 fixture、私有 workspace、publish/import 授权、深度/跳数限制和事件 trace；外部 mid-test 场景加载器、四角色持久化运行时、模型驱动的动态委派队列、群聊/私聊、HITL 暂停恢复、关键 Python 审批、全局 request/step 预算、原子 JSON 校验、按 Agent 私有经验记忆、人工任务验收和 Markdown 导出；有界 DuckDuckGo 网页研究与 `fetch_text`、全局持久化 web 请求预算、SSRF 目的地检查、独立 bare 仓库 Git snapshot/commit、固定 GitHub 分支 push 审批与冻结 preview、token 环境注入；显式 per-task gate 的 standalone HTML slides、hash 校验导出 descriptor、artifact manifest 中的授权 HTML；`TeamRuntime` 的显式 `.py`/`.md`/`.txt` publish/import 快照传输（含重启、ACL、hash、同后缀和幂等检查）；外部场景驱动的六任务 Markdown 报告、NOT_RUN/UNREVIEWED/ACCEPTED/REJECTED/FAILED/TIMEOUT/BUDGET_EXHAUSTED 分类、source fingerprints、session/usage/wait 去重和代码来源区分；对应离线、mocked、真实本地 Git 和 opt-in Docker 测试。
-- 六个中期任务已辅助验收；架构、性能报告、MD展示提纲和Git历史截图已归档。个人记忆合成对照两条件均3/3，未观察到收益。[Git服务真实推送验收](docs/evidence/git_transport_check.md)已通过；当前按单人项目记录贡献，课堂第 4 号题是否覆盖全部终测仍待确认。课程允许简单 CLI，现有界面满足形式要求，Telegram/Slack/Gradio 不列入必做。离线/scripted 检查和本地技术验收不代表课程正式成绩。
+- 中期六题有项目内的验收记录。终测为本组最后一次课堂展示的宿舍保障核查题。架构、性能报告、展示提纲和 Git 历史截图已归档。[记忆实验](docs/performance_report.md#记忆对照实验)区分命中率和答题质量。[Git 服务真实推送验收](docs/evidence/git_transport_check.md)记录了独立验证仓库的操作。项目按单人贡献记录。课程成绩以教学团队的评阅为准。
 
 ## 结构
 
