@@ -1,0 +1,31 @@
+{
+  "scope": "November 26 synthetic shuttle session. Regression only. Final files were rechecked in place on December 17.",
+  "tested_commit": "e25489b1042ea9e9797e50ef80ba575d609673d3",
+  "requests": 9,
+  "queued_at_end": 0,
+  "deliveries": [
+    "1",
+    "2",
+    "2"
+  ],
+  "tasks": [
+    {
+      "task": "1",
+      "status": "delivered",
+      "requests": 3,
+      "file": "notice.txt",
+      "bytes": 159,
+      "sha256": "cae8257ab0b2ccd7435bf8d69b2eff81806cac023eb1438077d3e5579e498c9b",
+      "time_in_saved_text": "20:10"
+    },
+    {
+      "task": "2",
+      "status": "delivered",
+      "requests": 6,
+      "file": "faq.txt",
+      "bytes": 221,
+      "sha256": "4a6d5e9bbfcdbd54f1e43a899b99a838c73d4a61b1a6ddff68daaa66eede842f",
+      "time_in_saved_text": "20:30"
+    }
+  ]
+}
