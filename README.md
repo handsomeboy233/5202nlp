@@ -20,6 +20,8 @@ The requester accepted all six mid-test deliveries in a human-assisted run. The 
 
 The [classroom article](FINAL_REPORT.md#final-test-and-same-case-replays) exceeded the 500-word limit by 53 words. Both reviewers approved the [418-word replay](FINAL_REPORT.md#independent-replay-after-the-review-changes), which said 1,900 applicants lacked a bed. The data only show that they received **no offer**.
 
+The course ZIP includes `FINAL_REPORT.pdf`. To rebuild the illustrated report, see the [LaTeX source and instructions](FINAL_REPORT.md#build-the-pdf).
+
 ## Verify the submitted outputs
 
 From the project root, check the six release commits, task counts and final-test records with Python alone. Expect `Metadata only` for this check.

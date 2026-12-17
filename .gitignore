@@ -12,3 +12,13 @@ runs/
 # Local application databases (including WAL/SHM sidecars), not arbitrary .db files
 bookings.db
 bookings.db-*
+
+# Local authorship and build products for the typeset report
+/report-author.tex
+/FINAL_REPORT.aux
+/FINAL_REPORT.log
+/FINAL_REPORT.out
+/FINAL_REPORT.pdf
+/FINAL_REPORT.synctex.gz
+/FINAL_REPORT.fls
+/FINAL_REPORT.fdb_latexmk

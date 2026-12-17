@@ -2,9 +2,15 @@
 
 [项目仓库](https://github.com/handsomeboy233/5202nlp) · [原四张截图对应的提交](https://github.com/handsomeboy233/5202nlp/commit/c191f2f72a6b8a5d93c12db6ca5e6b05544ad79a) · [完整增量记录](https://github.com/handsomeboy233/5202nlp/compare/c191f2f72a6b8a5d93c12db6ca5e6b05544ad79a...main)
 
-Go8Team 的唯一学生成员为 YAN, Hao。项目主线使用 Git 作者名 `YuesaQie`。八张真实终端截图覆盖截至 [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af) 的 129 条提交。按香港时间计算，11 月 15 日到 12 月 17 日共有 10 个日期有提交。归档截图的提交在拍摄后产生。开发、测试、编辑和整理文档均使用了 AI 辅助。四个运行时角色及其交付仓库的机器人作者不计作组员。
+Go8Team 的唯一学生成员为 YAN, Hao。项目主线使用 Git 作者名 `YuesaQie`。[排版报告](../FINAL_REPORT.tex)的八张终端截图覆盖截至 [a2b3ff4](https://github.com/handsomeboy233/5202nlp/commit/a2b3ff4af138a420a7ca9ce175e7ff886bc70386) 的 137 条提交。按香港时间计算，11 月 15 日到 12 月 17 日共有 10 个日期有提交。归档截图的提交在拍摄后产生。开发、测试、编辑和整理文档均使用了 AI 辅助。四个运行时角色及其交付仓库的机器人作者不计作组员。
 
 ## 12 月 17 日期末项目复核
+
+### 第 130 至 137 条提交
+
+第 130 条保存了上一批截图。第 131 至 133 条补齐离线证据并把 README 的核查入口定位到代码和测试。第 134 至 137 条改版工作台和中期归档，补充移动端回归测试和预览。下图覆盖第 110 至 137 条，和下一节有重叠。报告附录只收录这张更新的截图。
+
+![截至排版前的主线历史和远端跟踪分支](git-history/supplement-110-137.png)
 
 ### 第 110 至 129 条提交
 

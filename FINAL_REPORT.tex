@@ -1,0 +1,615 @@
+% Go8Team | ARIN5202 / MAIE5221 | Compile twice with pdfLaTeX from the project root.
+% Keep docs/git-history/ next to this file. The optional report-author.tex is local
+% to the named submission. The Git checkout also compiles without that file.
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{tgpagella}
+\usepackage[scale=0.94]{tgheros}
+\usepackage{microtype}
+% Preserve literal command-line options when a reader copies from the PDF.
+\DisableLigatures[-]{encoding = T1, family = lmtt}
+\usepackage[margin=20mm,top=23mm,bottom=22mm,headheight=23.5pt,headsep=8mm,footskip=12mm]{geometry}
+% All external figures are PNGs. No EPS conversion or shell access is needed.
+\def\DoNotLoadEpstopdf{}
+\usepackage[table]{xcolor}
+\usepackage{graphicx,booktabs,tabularx,array,ragged2e}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,calc}
+\usepackage{fancyhdr,lastpage,upquote}
+\usepackage{hyperref}
+\usepackage{bookmark}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\pdfsuppressptexinfo=15
+\pdfinfoomitdate=1
+\pdftrailerid{}
+\IfFileExists{report-author.tex}{\input{report-author.tex}}{}
+\definecolor{Ink}{HTML}{172143}
+\definecolor{Body}{HTML}{25324B}
+\definecolor{Muted}{HTML}{4D5D78}
+\definecolor{Purple}{HTML}{503EB3}
+\definecolor{DeepTeal}{HTML}{00685E}
+\definecolor{Ochre}{HTML}{9B4919}
+\definecolor{Gold}{HTML}{EEA353}
+\definecolor{Lilac}{HTML}{EFEFFC}
+\definecolor{Pale}{HTML}{F3F6FA}
+\definecolor{Mint}{HTML}{E7F5F1}
+\definecolor{Rule}{HTML}{C3CDE0}
+\hypersetup{
+  pdftitle={Multi-agent collaboration from assignment to verified delivery},
+  pdfauthor={YAN, Hao (Go8Team)},
+  pdfsubject={HKUST ARIN5202 / MAIE5221 final project performance report},
+  pdfkeywords={multi-agent systems, delegation, evidence, private memory, review},
+  pdfdisplaydoctitle=true,pdfstartview=FitH,bookmarksopen=true,
+  colorlinks=true,linkcolor=Purple,urlcolor=Purple,citecolor=Purple,
+  pdfborder={0 0 0},unicode=true
+}
+\urlstyle{same}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{5.5pt}
+\setlength{\emergencystretch}{1em}
+\setlength{\tabcolsep}{5pt}
+\setlength{\fboxsep}{0pt}
+\setlength{\aboverulesep}{2.2pt}
+\setlength{\belowrulesep}{2.2pt}
+\arrayrulecolor{Rule}
+\raggedbottom
+\pagestyle{fancy}
+\fancyhf{}
+\newcommand{\track}[1]{\textls[85]{\MakeUppercase{#1}}}
+\newcommand{\smalllabel}[1]{{\sffamily\fontsize{8.1}{10}\selectfont\bfseries\track{#1}}}
+\newcommand{\backhome}{\hyperlink{start.0}{\smalllabel{Go8Team}}}
+\fancyhead[L]{\color{Ink}\smalllabel{HKUST}\enspace{\color{Rule}\rule[-1pt]{.6pt}{8pt}}\enspace
+  {\sffamily\fontsize{8.5}{10}\selectfont\bfseries ARIN5202 / MAIE5221}}
+\fancyhead[R]{\color{Muted}\smalllabel{Final project}\enspace{\color{Purple}/}\enspace\smalllabel{Performance report}}
+\fancyfoot[L]{\backhome\enspace{\color{Muted}\sffamily\fontsize{8.5}{10}\selectfont
+  \enspace Multi-agent collaboration}}
+\fancyfoot[R]{{\color{Muted}\sffamily\fontsize{9}{10}\selectfont
+  \textcolor{Ink}{\bfseries\thepage}\enspace/\enspace\pageref*{LastPage}}}
+\renewcommand{\headrule}{\hbox to \headwidth{\color{Purple}\rule{21mm}{.72pt}\color{Rule}\leaders\hrule height .72pt\hfill}}
+\renewcommand{\footrulewidth}{0pt}
+\newcommand{\baseurl}{https://github.com/handsomeboy233/5202nlp}
+\newcommand{\rev}{a2b3ff4af138a420a7ca9ce175e7ff886bc70386}
+\newcommand{\repo}[2]{\href{\baseurl/blob/\rev/#1}{#2}}
+\newcommand{\record}[2]{\repo{docs/results/#1.json}{#2}}
+\newcommand{\commit}[2]{\href{\baseurl/commit/#1}{\texttt{#2}}}
+\newcommand{\doclink}[2]{\hyperlink{#1.0}{#2}}
+\newcommand{\piece}[1]{\leavevmode{\sffamily\bfseries\color{Ink}#1}}
+\newcommand{\good}[1]{\textcolor{DeepTeal}{\textbf{#1}}}
+\newcommand{\caution}[1]{\textcolor{Ochre}{\textbf{#1}}}
+\newcommand{\pin}[2]{\pdfbookmark[0]{#2}{#1}\label{#1}}
+\newcommand{\kicker}[1]{{\color{Purple}\smalllabel{#1}\par}}
+\newcommand{\heading}[1]{\par\addvspace{9.5pt}{\sffamily\bfseries\fontsize{14}{17}\selectfont\color{Ink}\RaggedRight#1\par}\nobreak\vspace{-1pt}}
+\newcommand{\paperpage}[4]{\clearpage\pin{#1}{#3}\kicker{#2}\vspace{1pt}%
+  {\sffamily\bfseries\fontsize{25.5}{29}\selectfont\color{Ink}\RaggedRight#3\par}%
+  \vspace{.5pt}{\fontsize{12.2}{16.4}\selectfont\color{Muted}\RaggedRight#4\par}\vspace{4pt}}
+\newcommand{\footnotearea}[1]{\par\vfill
+  \begingroup\setlength{\parskip}{0pt}\color{Rule}\hrule height .55pt\relax\vspace{5pt}%
+  \sffamily\fontsize{8.7}{11.3}\selectfont\color{Muted}\RaggedRight#1\par\endgroup}
+\newcommand{\captionline}[1]{\par\begingroup\sffamily\fontsize{9.2}{12.2}\selectfont\color{Muted}\RaggedRight #1\par\endgroup}
+\newcommand{\band}[1]{\par\addvspace{6pt}\noindent
+  \colorbox{Lilac}{\hspace{10pt}\begin{minipage}{\dimexpr\linewidth-20pt\relax}\vspace{8pt}%
+    \sffamily\fontsize{10.3}{13.9}\selectfont\color{Ink}\RaggedRight#1\par\vspace{8pt}\end{minipage}\hspace{10pt}}\par}
+\newcommand{\thd}[1]{\leavevmode{\bfseries\color{Ink}#1}}
+\newcommand{\tablefont}{\sffamily\fontsize{10}{12.7}\selectfont\renewcommand{\arraystretch}{1.35}\color{Body}}
+\newcommand{\compacttable}{\sffamily\fontsize{9.5}{12}\selectfont\renewcommand{\arraystretch}{1.32}\color{Body}}
+\newcolumntype{Y}{>{\RaggedRight\arraybackslash}X}
+\newcolumntype{Z}[1]{>{\RaggedRight\arraybackslash}p{#1}}
+\newcommand{\guide}[3]{\doclink{#1}{{\sffamily\bfseries #2}}\hfill
+  {\sffamily\color{Muted}#3}\hspace{10pt}\makebox[15pt][r]{\doclink{#1}{\sffamily\bfseries\pageref*{#1}}}\par}
+\newcommand{\sep}{\enspace\textcolor{Purple}{\textperiodcentered}\enspace}
+\begin{document}
+\color{Body}
+\fontsize{11}{14.75}\selectfont
+\pin{start}{Findings and reading guide}
+\kicker{Evolutionary multi-agent collaboration system}
+\vspace{3pt}
+{\sffamily\bfseries\fontsize{32}{34.5}\selectfont\color{Ink}\RaggedRight
+  Multi-agent collaboration\par}
+\vspace{-2pt}
+{\sffamily\fontsize{22}{25}\selectfont\color{Purple}From assignment to verified delivery\par}
+\vspace{5pt}
+{\sffamily\fontsize{10.4}{13}\selectfont\color{Muted}
+  \piece{YAN, Hao}\ifdefined\StudentNumber\sep ID \StudentNumber\fi\sep Go8Team \hfill 17 December 2026\par}
+\vspace{6pt}
+{\fontsize{12.5}{16.5}\selectfont\RaggedRight
+All six mid-test assignments reached delivery and received local human acceptance.
+The final classroom team also delivered both files, but the article exceeded its limit by
+\textbf{53 words}. In a later run two reviewers approved a shorter article that still
+confused housing offers with occupancy.\par}
+
+\heading{Measured outcomes}
+{\tablefont
+\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\thd{Measure} & \thd{Mid-test} & \thd{Final in class} & \thd{Final replay}\\
+\midrule
+Tasks delivered & \good{6/6} & \good{1/1} & \good{1/1}\\
+Delegations returned & 17/17 & 3/3 & 2/2\\
+Delegations accepted by a parent & 17/17 & 3/3 & 2/2\\
+Human acceptances & 6/6 & 0/1 (pending) & 0/1 (pending)\\
+Model requests & 460 & 48 & 11\\
+\rowcolor{Lilac}\thd{Time including waits} & \thd{3,358.545 s} & \thd{168.316 s} & \thd{21.190 s}\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Task delivery and subtask return reached 100\% in each column. The two final columns cover one assignment, first with DeepSeek on 25 November and then with HKGAI on 17 December. Mid-test time sums six tasks across three sessions.}
+
+\heading{What the measurements establish}
+The system tracked all 17 specialist returns, including two sent as text. In the
+six mid-test tasks, operators handled 14 approval requests and raised two budgets.
+On the independent replay, file checks caught a short draft before review. Neither
+reviewer questioned what the housing figures actually measured.
+
+\heading{Reading guide}
+{\fontsize{10}{12}\selectfont\setlength{\parskip}{4.3pt}
+\guide{design}{System and measures}{Routing, review and isolation}
+\guide{mid}{Mid-test performance}{Time and interventions across six tasks}
+\guide{audit}{Failure analysis}{Booking defect and tool errors}
+\guide{final}{Classroom test and replays}{Seven runs of one assignment}
+\guide{content}{Content audit}{What the housing figures support}
+\guide{memory}{Private memory}{Assisted revision and four paired checks}
+\guide{verify}{Reproduction and attribution}{Commands, evidence and authorship}
+\guide{historya}{Git history}{Terminal screenshots through commit 137}}
+\footnotearea{\piece{Repository}\enspace\href{\baseurl}{github.com/handsomeboy233/5202nlp}\hfill
+\doclink{verify}{Offline verification on page \pageref*{verify}}\\
+The repository is private. The submission includes the source, records and released files for offline review.}
+
+% ---------------------------------------------------------------------------
+\paperpage{design}{01 \enspace / \enspace Design and method}{How a task moves through the team}
+{A lead agent takes the first turn. It can divide the work, ask the requester for a decision and return a delivery that the requester can accept or reject.}
+
+\noindent\begin{tikzpicture}[x=1mm,y=1mm,
+  who/.style={rounded corners=1.5pt,draw=Rule,fill=Pale,minimum width=31mm,minimum height=17mm,
+    font=\sffamily\bfseries\small,text=Ink,align=center},
+  going/.style={-{Stealth[length=2mm,width=1.6mm]},line width=.85pt,draw=Purple},
+  coming/.style={going,draw=DeepTeal},
+  way/.style={font=\sffamily\fontsize{7.5}{9}\selectfont,text=Muted,align=center,inner sep=1pt}]
+  \node[who] (user) at (16,17) {Requester};
+  \node[who,fill=Lilac,draw=Purple] (lead) at (62,17) {Lead};
+  \node[who] (dev) at (108,17) {Developer};
+  \node[who] (release) at (154,17) {Release role};
+  \foreach \a/\b/\x/\t/\u in {user/lead/39/Task/Files,lead/dev/85/Assign/Result,dev/release/131/Assign/Result}{
+    \draw[going] ([yshift=2.8mm]\a.east) -- ([yshift=2.8mm]\b.west);
+    \draw[coming] ([yshift=-2.8mm]\b.west) -- ([yshift=-2.8mm]\a.east);
+    \node[way] at (\x,23) {\t};
+    \node[way] at (\x,11) {\u};
+  }
+  \draw[draw=DeepTeal,line width=.65pt] (62,6) -- (62,4) -- (154,4) -- (154,6);
+  \node[way,text=DeepTeal] at (108,.7) {Two levels of delegation in the dashboard task};
+\end{tikzpicture}
+\captionline{\piece{Figure 1.} The group sees the task. The diagram follows one branch of the actual software
+session and omits the QA role. A private message reaches only its recipient.}
+
+\heading{Routing and recovery}
+The current web app and CLI share a Python scheduler for teams. Each scenario defines
+four roles, their prompts and an ordered task list. A message informs a role. A
+delegation also creates a queue entry with an ID and a parent. The scheduler checks
+the ancestry for cycles, waits for the child and matches its return to the assignment.
+
+The scheduler can dispatch up to three independent calls at once. It reserves the
+budget first and applies results in queue order. A blocking question saves the
+current turn. The reply must carry the outstanding request ID. If a side effect
+may already have occurred, recovery requires an operator to inspect it.
+
+\heading{What one role can see}
+Each role has a separate history, memory and workspace. A disposable, non-root
+Docker container mounts only the caller's files and has no network access. A file
+handoff names recipients and checks the file digest. A reviewer receives a read-only
+copy of selected text. An edit invalidates the earlier votes. The host handles web
+requests and requires approval before each Git push.
+
+The current runtime checks file rules before sending a draft for review. Historical
+runs predate some of these checks. Their original verdicts remain in the record.
+
+\heading{What counts as success}
+{\tablefont\begin{tabularx}{\linewidth}{@{}Z{34mm}YZ{40mm}@{}}
+\toprule
+\thd{Measure} & \thd{Counted event} & \thd{Denominator}\\
+\midrule
+Task delivery & The lead delivered a result, even if later rejected. & All declared tasks\\
+Human acceptance & The requester recorded an acceptance. & All declared tasks\\
+Subtask return & A completion or text reply matched an assignment. & All delegations\\
+Subtask acceptance & A parent or human accepted the work with evidence. & All delegations\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Missing runs stay in the denominator. Subtask acceptance is unavailable when nobody
+reviewed any delegation. The clock runs from assignment to delivery or, for a stopped trial, to the stop.}
+\footnotearea{\piece{Implementation}\enspace
+\repo{ARCHITECTURE.md}{Architecture}\sep\repo{src/nlp_agents/team.py}{Team scheduler}\sep
+\repo{src/nlp_agents/peer_review.py}{Review log}\sep\repo{src/nlp_agents/sandbox.py}{Sandbox}\sep
+\repo{src/nlp_agents/evaluation.py}{Evaluator}}
+% ---------------------------------------------------------------------------
+\paperpage{mid}{02 \enspace / \enspace Mid-test results}{Six tasks across three teams}
+{Each team completed two tasks in the same session on 26 November. The six
+durations add up to 55 minutes 58.545 seconds. The dashboard alone took 43.9\% of that time.}
+
+{\compacttable\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrl@{}}
+\toprule
+\thd{Team / assignment} & \thd{Returns} & \thd{Calls} & \thd{Time (s)} & \thd{Wait (s)} & \thd{Release}\\
+\midrule
+Software 1 \enspace Booking CLI & 3/3 & 97 & 462.555 & 60.823 & \texttt{032eff82d}\\
+Software 2 \enspace Usage dashboard & 3/3 & 181 & 1,473.472 & 45.479 & \texttt{1818255cd}\\
+\midrule
+Newsroom 1 \enspace Campus story & 4/4 & 57 & 274.260 & 17.557 & \texttt{d2380de9e}\\
+Newsroom 2 \enspace Detector fact-check & 2/2 & 33 & 583.696 & 46.279 & \texttt{8e402f19e}\\
+\midrule
+Fund 1 \enspace Simulated proposal & 3/3 & 52 & 320.422 & 57.486 & \texttt{4c75bbf6a}\\
+Fund 2 \enspace Semiconductor briefing & 2/2 & 40 & 244.139 & 73.292 & \texttt{2098019bd}\\
+\midrule
+\thd{Total} & \thd{17/17} & \thd{460} & \thd{3,358.545} & \thd{300.916} & \thd{6 trees}\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Each row represents one delivered and locally accepted task. Release IDs identify output
+commits. Wait time is included in elapsed time. Totals use the unrounded event times.}
+
+\heading{Where the time went}
+\noindent\begin{tikzpicture}[x=1mm,y=1mm,font=\sffamily\fontsize{8.9}{10}\selectfont]
+  \fill[Purple] (0,54) rectangle (3.5,57.5);
+  \node[anchor=west,text=Body] at (4.8,55.75) {Time outside approval waits};
+  \fill[Gold] (55,54) rectangle (58.5,57.5);
+  \node[anchor=west,text=Body] at (60,55.75) {Approval waits};
+  \node[anchor=east,text=Muted] at (169.5,55.75) {Elapsed minutes};
+  \foreach \v in {0,5,10,15,20,25}{
+    \draw[Rule,line width=.35pt] ({35+\v*4.6},6.3) -- ({35+\v*4.6},51.6);
+    \node[text=Muted] at ({35+\v*4.6},2.75) {\v};
+  }
+  % The two lengths in each row are derived from the original event durations.
+  \foreach \labeltext/\y/\total/\wait/\mins in {
+    Booking/48/462.555220/60.822771/7.71,
+    Dashboard/40.4/1473.472244/45.478704/24.56,
+    Campus story/32.8/274.259797/17.557463/4.57,
+    Fact-check/25.2/583.696282/46.278583/9.73,
+    Proposal/17.6/320.421682/57.486239/5.34,
+    Briefing/10/244.139442/73.292112/4.07}{
+    \node[anchor=west,inner sep=0pt,text=Ink] at (0,\y) {\labeltext};
+    \fill[Purple] (35,{\y-2.05}) rectangle ({35+(\total-\wait)/60*4.6},{\y+2.05});
+    \fill[Gold] ({35+(\total-\wait)/60*4.6},{\y-2.05}) rectangle ({35+\total/60*4.6},{\y+2.05});
+    \node[anchor=east,inner sep=0pt,text=Ink] at (169.5,\y) {\bfseries\mins};
+  }
+\end{tikzpicture}
+\captionline{\piece{Figure 2.} Five tasks finished within 12 minutes. Approval waits accounted for 9.0\%
+of the total. The remaining time includes model calls, tool execution and coordination.}
+
+\heading{Human intervention and specialist returns}
+Operators approved six requests and rejected eight. They sent 12 group messages and
+two private follow-ups, and increased two budgets. The sessions used 15,809,214
+tokens on DeepSeek. Runtime \commit{f51d1d455b61346c8711f632cad45cfea9611a9b}{f51d1d4}
+did not retain the exact deployment name.
+
+Counting only explicit tool completions yields 15/17. Two additional text replies
+matched their delegation IDs, bringing the return rate to 17/17. Parents accepted
+all 17. No human independently rated those subtasks.
+\footnotearea{\piece{Evidence}\enspace
+\href{https://canvas.ust.hk/courses/73253/modules/items/1916529}{Official mid-test release}\sep
+\record{mid-paired}{Aggregate record}\sep\record{mid-returns}{Delegation trace}\sep
+\record{release-index}{Release index}\sep\doclink{audit}{Failure analysis}}
+
+% ---------------------------------------------------------------------------
+\paperpage{audit}{03 \enspace / \enspace Failure analysis}{What the initial review missed}
+{All six tasks passed local human review. A later audit still found a defect in the booking
+dashboard, errors in recorded tool outcomes and gaps in the acceptance records.}
+
+\heading{A reservation that crosses midnight}
+A room booked from Monday at 22:00 until Tuesday at 10:00 overlaps two hours of
+Tuesday's working day. The released dashboard reported zero minutes. Grouping by
+start date lost the portion of the reservation after midnight.
+
+\noindent\begin{tikzpicture}[x=1mm,y=1mm,font=\sffamily\fontsize{8.8}{10}\selectfont]
+  \foreach \xx/\stamp in {34/22:00,46/00:00,94/08:00,106/10:00,166/20:00}{
+    \draw[Rule,line width=.45pt] (\xx,5) -- (\xx,32);
+    \node[anchor=south,inner sep=0pt,text=Muted] at (\xx,33) {\stamp};
+  }
+  \node[anchor=west,text=Ink,inner sep=0pt] at (0,27) {Reservation};
+  \node[anchor=west,text=Ink,inner sep=0pt] at (0,18) {Working hours};
+  \node[anchor=west,text=Ink,inner sep=0pt] at (0,9) {Counted time};
+  \fill[Purple] (34,24.5) rectangle (106,29.5);
+  \fill[Gold] (94,15.5) rectangle (166,20.5);
+  \fill[DeepTeal] (94,6.5) rectangle (106,11.5);
+  \node[anchor=west,text=DeepTeal] at (107,9) {\bfseries 120 minutes};
+  \draw[Ink,thin,dashed] (46,4.2) -- (46,31.2);
+  \node[anchor=east,text=Muted] at (46,1.6) {Monday};
+  \node[anchor=west,text=Muted] at (46,1.6) {Tuesday};
+\end{tikzpicture}
+\captionline{\piece{Figure 3.} The fix splits a reservation at local midnight. On Tuesday the booking overlaps the working day from 08:00 to 10:00, so the dashboard counts 120 minutes.}
+
+The separate maintenance build passed six calendar, database and HTTP tests,
+a Chromium interaction check and 41 revised contract tests. The original QA script
+had 12 passes, two failures and 27 errors. Some tests made incorrect assumptions.
+The original release and its acceptance record are unchanged.
+
+\heading{Tool status and evidence gaps}
+Of 483 tool events, 352 had a unique retained reply. At least 34 of those events
+had been marked successful even though the reply contained an error. The current
+runtime reads the underlying tool result. The evaluator identifies discrepancies
+in older logs separately.
+
+{\tablefont\begin{tabularx}{\linewidth}{@{}Yrl@{}}
+\toprule
+\thd{Audit finding} & \thd{Events} & \thd{Interpretation}\\
+\midrule
+Timeout recorded as success & 23 & The process exceeded its time limit.\\
+Other nonzero exit recorded as success & 1 & The process returned an error.\\
+Other errors recorded as success & 10 & The reply contradicted the status.\\
+No unique match to a retained reply & 131 & Outcome remains unverified.\\
+\bottomrule
+\end{tabularx}\par}
+
+The original verdicts predate file snapshots at acceptance. As a result, 48 source
+entries remain unverified. The HTML export hash matches. Reconstructing the six Git
+trees verifies the 28 released files, but cannot recover every intermediate workspace.
+\footnotearea{\piece{Evidence}\enspace\repo{experiments/booking_regression/README.md}{Booking regression}\sep
+\record{mid-paired}{Historical tool outcomes}\sep\record{release-index}{File and tree records}\sep
+\repo{experiments/verify_release.py}{Verifier}}
+
+% ---------------------------------------------------------------------------
+\paperpage{final}{04 \enspace / \enspace Final evaluation}{One housing question, seven runs}
+{On 25 November, Go8Team received case 4, \emph{Student Hall Housing Fact-Check}.
+The team had to write an article of 400 to 500 words and a reply of up to 120 words
+using four mock sources.}
+
+The newsroom had to assess a claim that every undergraduate was guaranteed a
+hall bed. Web research and Git tools were off. All four role prompts match the
+classroom record. After removal of copy artefacts, the task text matches too.
+The replay script maps the title to local position 1 and preserves the fenced
+task byte for byte. The unused classroom slot had no assignment.
+
+\heading{First exposure and later trials}
+{\compacttable\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Yrrrrrr@{}}
+\toprule
+\thd{Date / configuration} & \thd{Delivery} & \thd{Returns} & \thd{Seconds} & \thd{Calls} & \thd{Tokens} & \thd{Words}\\
+\midrule
+\record{hall-04}{25 Nov \enspace Classroom} & 1/1 & 3/3 & 168.316 & 48 & 440,879 & 553 / 113\\
+\midrule
+\record{hall-04}{13 Dec \enspace Lead alone} & 1/1 & None & 28.846 & 6 & 29,741 & 426 / 89\\
+\record{hall-04-review}{13 Dec \enspace Review} & \caution{0/1} & 1/3 & 308.701 & 18 & 111,474 & 391 / 98\\
+\record{hall-04-review-retest}{14 Dec \enspace Capped review} & \caution{0/1} & 0/1 & 41.621 & 10 & 48,649 & 420 / 90\\
+\midrule
+\record{hall-hkgai}{17 Dec \enspace HKGAI} & 1/1 & 2/2 & 26.767 & 15 & 85,254 & 409 / 94\\
+\record{hall-hkgai-rules}{17 Dec \enspace HKGAI + file rules} & 1/1 & 2/2 & 19.313 & 12 & 59,884 & 435 / 83\\
+\rowcolor{Lilac}\record{hall-hkgai-independent}{17 Dec \enspace Independent} & \thd{1/1} & \thd{2/2} & \thd{21.190} & \thd{11} & \thd{58,160} & \thd{418 / 79}\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{The first two ratios count tasks delivered and delegations returned. Word counts show the article first and the reply second. Stopped runs show draft lengths and time to the stop. The lead-only trial had no delegations.}
+
+\heading{Why the classroom article exceeded the limit}
+The DeepSeek team waited 33.056 seconds for clarification. The requester left the
+audience and verdict scale to the newsroom. The editor counted 405 whitespace
+fields in the body alone. Counting each field with an English letter or digit
+across the complete file, including headings and table content, gives 553 words.
+The disclosure check looks for the word \emph{mock} in each file.
+
+\heading{Why two later runs stopped}
+The December 13 and 14 trials used \texttt{deepseek/deepseek-v4-flash} through
+HKUST. The lead-only reply omitted the disclosure. In the next run a reviewer
+tried to read another role's private files and delegated again. Only one of two
+votes arrived before the 18-call limit. With ten calls the lead requested review
+too late for either reviewer to start. These failures led to read-only review
+packets and a check on the remaining budget.
+
+\band{\piece{Interpretation.} Every delivered version still has a pending human verdict.
+The six replays use a known prompt. Different providers, budgets, code and operator
+interventions prevent a causal comparison of speed.}
+\footnotearea{\piece{Sources}\enspace
+\href{https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT}{Case 4 downloads}\sep
+\href{https://canvas.ust.hk/courses/73253/discussion_topics/659120}{Classroom instructions}\sep
+\record{hall-04}{Input digests}\sep\repo{experiments/final_case.py}{Replay script}\sep
+\doclink{content}{Content audit}}
+% ---------------------------------------------------------------------------
+\paperpage{content}{05 \enspace / \enspace Content audit}{What the file checks could establish}
+{The three HKGAI trials on 17 December started with empty memory. Each allowed
+18 calls, 4,096 tokens per response and 75 seconds per call. All responses named the same model, \texttt{t2\_hkgai-v3\_fp8\_1m\_e7}.}
+
+The first run replayed a clarification from the classroom exchange. Two reviewers
+approved the files despite a missing disclosure in the reply. In the second run,
+file rules blocked a 371-word draft. The replacement labelled both files correctly,
+yet still confused offers with occupancy and inferred a rule for late applicants.
+
+\heading{One independent replay}
+We fixed the \repo{experiments/final_case.py}{runner} and
+\href{\baseurl/commit/a9b06c1aef45e4791c987d238e6eb175cb833e56}{protocol} before the trial.
+The agents received general instructions to check denominators, rounding and
+evidence. They had no earlier answers, imported lessons or operator replies.
+The lead used nine calls. The fact-checker and editor used one each. The reporter
+received no assignment. A file check blocked a 396-word draft. Both reviewers
+approved the revised 418-word article and 79-word reply, and the lead accepted
+their returns.
+
+The run used 53,351 input and 4,809 output tokens. It took 147.126 seconds less
+than the classroom run (87.41\%) and used 37 fewer requests. Subtracting the
+classroom clarification wait leaves a difference of 114.070 seconds (84.33\%).
+It took 1.877 seconds longer than the preceding file-rule run despite using one
+fewer request.
+
+\heading{An offer measures one stage of the process}
+{\tablefont\begin{tabularx}{\linewidth}{@{}Yrrr@{}}
+\toprule
+\thd{Applicant group in the mock data} & \thd{Applications} & \thd{Offers} & \thd{Offer rate}\\
+\midrule
+First-year, applied by 15 June & 2,400 & 2,400 & 100\%\\
+First-year, applied late & 300 & 120 & 40\%\\
+\rowcolor{Lilac}Returning undergraduates & 5,000 & 3,100 & \thd{62\%}\\
+Exchange students & 400 & 250 & 62.5\%\\
+\bottomrule
+\end{tabularx}\par}
+
+\band{\piece{The unsupported inference.} Subtracting 3,100 offers from 5,000 applications leaves 1,900 returning applicants without an offer. The records do not establish where those students lived.}
+
+The article qualified the headline and explained why the reader's friend in Year 2
+fell outside the guarantee. Two other claims went too far. Application counts cannot
+establish what fraction of the entire student population has a guarantee. The figures
+for late applicants do not reveal how the university selects among them.
+
+\heading{What the evidence does support}
+First-year undergraduates who apply by 15 June have guaranteed housing for one year.
+The independent article reported all four rates correctly and both files labelled the
+simulation. Neither reviewer flagged the three unsupported inferences.
+\footnotearea{\piece{Evidence}\enspace
+\href{https://canvas.ust.hk/courses/73253/discussion_topics/663770}{HKGAI route correction}\sep
+\record{hall-hkgai-rules}{File-rule trial}\sep\record{hall-hkgai-independent}{Independent replay}\sep
+\doclink{memory}{Assisted correction and memory}}
+
+% ---------------------------------------------------------------------------
+\paperpage{memory}{06 \enspace / \enspace Private memory}{When did a stored lesson help?}
+{The independent replay retrieved no lessons. Its new checks came from revised
+instructions and file rules. Separate paired tests show that retrieving a relevant
+lesson can also introduce a new error.}
+
+\heading{An assisted correction outside the comparison}
+A development assistant gave two rounds of feedback on a copy of the 12-call
+file-rule run. At 18 calls the lead had stored a candidate lesson but had yet to
+request fresh review. The operator raised the cap to 24. At call 21 three turns
+remained. The runtime paused and the operator queued the two predefined files.
+Both reviewers approved the new hashes and the lead delivered.
+
+This revision added 12 calls and 125,092 tokens. The 24-call total includes the
+original 12. From reopening to delivery, 623.204 seconds elapsed including
+development pauses. The three active intervals totalled 32.108 seconds. The
+452-word article and 73-word reply disclosed the simulation and distinguished
+offers from occupancy. The peer votes were identical before and after correction.
+
+\heading{What entered memory}
+The inspected mid-test stores had no lessons. Those 460 calls predate retrieval
+logging. The classroom chief editor proposed a lesson about counting words.
+The assisted run proposed a separate lesson about rates and evidence limits.
+Both remained candidates. None of the 24 assisted or 11 independent call
+contexts retrieved a lesson.
+
+A human can validate a lesson after reviewing the source task. The runtime then
+retrieves up to three matches for the same role. On 17 November, a reporter proposed
+a rule for attributing dates. After validation, that reporter retrieved the rule on
+the team's second task.
+
+\heading{Four paired checks}
+{\compacttable\setlength{\tabcolsep}{4pt}
+\begin{tabularx}{\linewidth}{@{}Z{40mm}ccY@{}}
+\toprule
+\thd{Check} & \thd{Without} & \thd{With} & \thd{What changed with memory}\\
+\midrule
+\repo{docs/evidence/memory_probe.md}{Publication dates} & 3/3 & 3/3 & The prompt already defined the fields.\\
+\repo{docs/performance_report.md}{Cross-session dates} & 0/3 & 0/3 & Three retrievals, no whole-answer pass.\\
+\record{reply-memory}{Standalone disclosures} & 2/4 & 3/4 & Two fixes and one new false disclosure.\\
+\record{hkgai-transfer}{Numerical transfer} & 4/4 & 4/4 & Identical answers, 296 extra tokens.\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Fractions count answers that met each test's own rule. Each condition ran once per
+case. The disclosure test used an authored lesson. The numerical test used an agent's general
+lesson with synthetic evidence.}
+
+After a simulated validation, the numerical test imported one lesson. No candidate or
+duplicate transferred. Other roles, an unrelated query and a revoked entry produced no
+hits. The eight scored HKGAI calls used 2,154 tokens. A stopped attempt and a
+separate HTTP 400 diagnostic had unknown usage. Omitting an empty tool list
+fixed the text-only request.
+\footnotearea{\piece{Evidence}\enspace
+\record{hall-assisted-revision}{Revision accounting}\sep
+\repo{src/nlp_agents/experience.py}{Private store}\sep
+\repo{experiments/memory_transfer_probe.py}{Paired protocol}\sep
+\record{hkgai-transfer-stopped}{Stopped attempt}}
+% ---------------------------------------------------------------------------
+\paperpage{verify}{07 \enspace / \enspace Reproduction and attribution}{How to verify the results}
+{The submission contains 56 independently hashed output files. The offline verifier checks
+the six Git release trees and recounts the final-test files without calling a model.}
+
+\heading{Reproduce the checks}
+Open \texttt{SUBMISSION.md} in the extracted \texttt{Go8Team} folder for direct links
+to the releases. Run the first command below from that folder before editing
+the files. It uses the Python standard library. The other commands use Python
+3.12 and \texttt{uv}. Installing dependencies may require network access.
+
+\begingroup
+\colorbox{Pale}{\hspace{9pt}\begin{minipage}{\dimexpr\linewidth-18pt\relax}
+\vspace{6pt}\ttfamily\fontsize{9.4}{13.6}\selectfont\color{Ink}
+python3 -I -S experiments/verify\_release.py --artifacts artifacts\\
+uv run --locked examples/team\_demo.py\\
+uv run --locked pytest -q -rs
+\par\vspace{6pt}
+\end{minipage}\hspace{9pt}}\par
+\endgroup
+The scripted example exercises the real scheduler and storage. Expect two deliveries,
+six returns and four peer approvals. Human verdicts remain open. The default
+test configuration passed 742 tests and skipped 16. With Docker, Chromium and
+the original mid-test files, all 758 passed. The \repo{docs/verification.md}{verification guide} gives the full settings.
+
+\heading{Locate the evidence offline}
+{\tablefont\begin{tabularx}{\linewidth}{@{}Z{58mm}Y@{}}
+\toprule
+\thd{Location in the ZIP} & \thd{What to check}\\
+\midrule
+\texttt{artifacts/mid/} & 28 released files across the six measured tasks.\\
+\texttt{artifacts/classroom/} & 16 files from the seven trials and the assisted revision.\\
+\texttt{artifacts/maintenance/} & 12 files for the corrected booking application.\\
+\texttt{docs/results/} & Task counts, model usage, trial settings and hashes.\\
+\texttt{ARCHITECTURE.md} & Scheduling, memory, review rules and isolation.\\
+\texttt{GIT\_HISTORY.txt} and \texttt{GIT\_HEAD.png} & Submission history and the final branch state.\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Set \texttt{SOURCE} to the folder with the two original downloads to check the case 4 inputs offline.\\
+\texttt{uv run --locked python experiments/final\_case.py "\$SOURCE" runs/checked-input}\\
+The ZIP excludes instructor inputs, private transcripts and API credentials.}
+
+\heading{Contribution and model disclosure}
+YAN, Hao is the sole student contributor to Go8Team, recorded as \texttt{YuesaQie}.
+AI assistance covered development, testing, editing and documentation.
+Project conversations and the measured runs used DeepSeek or HKGAI. A separate
+development branch made 18 GPT calls for synthetic diagnostics. Its prompts,
+responses and settings were excluded from the main branch and course results.
+Runtime release commits use a separate bot identity.
+
+\footnotearea{\piece{Project}\enspace\href{\baseurl}{github.com/handsomeboy233/5202nlp}\sep
+\repo{docs/verification.md}{Verification guide}\sep\repo{docs/performance_report.md}{Experiment log}\sep
+\repo{docs/contributions.md}{Contributions}\sep\doclink{historya}{Git screenshots}}
+
+
+% The panels below are original terminal screenshots. The first four show the
+% newest entry first. Subsequent screenshots use git log --reverse.
+\newcommand{\historypage}[3]{\clearpage
+  \pin{#1}{#3}\kicker{Appendix A \enspace / \enspace Git history \enspace / \enspace #2 of 3}
+  {\sffamily\bfseries\fontsize{20}{23}\selectfont\color{Ink}\RaggedRight#3\par}}
+\newcommand{\historyshot}[2]{\par\addvspace{6pt}%
+  {\sffamily\fontsize{9.5}{11.5}\selectfont\piece{#2}\par}\nobreak
+  \vspace{-1pt}\noindent\includegraphics[width=\linewidth]{docs/git-history/#1.png}\par}
+
+\historypage{historya}{1}{From the prototype to the mid-test audit}
+\captionline{Each row lists a commit, date, author and subject. Read the first four panels from bottom to top within each panel.}
+\historyshot{main-61-80}{01--20 \sep 15--17 November \sep First teams, private workspaces and delivery}
+\vfill
+\historyshot{main-41-60}{21--40 \sep 17--26 November \sep Web interface and six human verdicts}
+\vfill
+\historyshot{main-21-40}{41--60 \sep 13 December \sep Session controls and tool audit}
+\footnotearea{\piece{Records}\enspace\repo{docs/contributions.md}{Contribution log}\hfill
+\doclink{historyb}{Next \enspace Review and memory experiments}}
+
+\historypage{historyb}{2}{Review and memory experiments}
+\captionline{The first panel completes the original 80-commit snapshot. From commit 81 onward, read each panel from top to bottom. The last two screenshots also show the local and remote-tracking revisions.}
+\historyshot{main-1-20}{61--80 \sep 13 December \sep Request checks and returned model identity}
+\vfill
+\historyshot{supplement-81-92}{81--92 \sep 13 December \sep Private lessons and the first replay}
+\vfill
+\historyshot{supplement-93-103}{93--103 \sep 13--14 December \sep Peer review and disclosure experiment}
+\footnotearea{\piece{Records}\enspace\doclink{memory}{Paired memory checks}\hfill
+\doclink{historyc}{Next \enspace Final evaluation and release}}
+
+\historypage{historyc}{3}{Final evaluation and release}
+\captionline{These panels show 137 commits across ten dates from 15 November to 17 December 2026. The local branch and its remote-tracking reference both pointed to \texttt{a2b3ff4} before typesetting this report.}
+\historyshot{supplement-104-109}{104--109 \sep 14 December \sep Review budget and a stopped run}
+\historyshot{supplement-110-137}{110--137 \sep 14--17 December \sep HKGAI runs, checks, documentation and interface}
+
+\heading{Trace the independent replay}
+{\compacttable\begin{tabularx}{\linewidth}{@{}Z{22mm}Y@{}}
+\toprule
+\thd{Commit} & \thd{Change}\\
+\midrule
+\commit{a9b06c1aef45e4791c987d238e6eb175cb833e56}{a9b06c1} & Fixed case 4 and its single-run protocol before the experiment.\\
+\commit{97b1aeebbb5b2faafbdf1a418e0bbc5c14ffedcc}{97b1aee} & Recorded the result and recounted the two archived files.\\
+\commit{df7827f6ed9372a425e4996817f3ad6bf57864af}{df7827f} & Compared the independent run with the classroom attempt.\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{In a clone, run \texttt{git rev-list --count a2b3ff4} to check the snapshot. The submission includes the later report commit in \texttt{GIT\_HISTORY.txt} and \texttt{GIT\_HEAD.png}.}
+\footnotearea{\piece{Records}\enspace\doclink{final}{Seven trials}\sep\doclink{verify}{Offline verification}
+\hfill\doclink{start}{Return to the findings}}
+\end{document}

@@ -2,7 +2,7 @@
 
 **ARIN5202 / MAIE5221 · Go8Team · Final project report · 17 December 2026**
 
-[GitHub repository](https://github.com/handsomeboy233/5202nlp) · [System design](ARCHITECTURE.md) · [Commit history and contributions](docs/contributions.md) · [Run the offline example](README.md#run-the-two-task-example)
+[LaTeX source](FINAL_REPORT.tex) · [Build the PDF](#build-the-pdf) · [GitHub repository](https://github.com/handsomeboy233/5202nlp) · [System design](ARCHITECTURE.md) · [Commit history and contributions](docs/contributions.md) · [Run the offline example](README.md#run-the-two-task-example)
 
 ## Findings
 
@@ -125,6 +125,17 @@ Go8Team has one student contributor, YAN, Hao, recorded in Git as `YuesaQie`. AI
 
 ### Git history
 
-The [full sequence of eight terminal screenshots](docs/contributions.md) covers 129 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). The screenshot itself was committed afterwards.
+The eight terminal screenshots in the PDF cover 137 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). [The contribution log](docs/contributions.md) also identifies the later interface and documentation changes. The screenshot itself was committed afterwards.
 
-![Terminal showing project commits 110 through 129 with dates and author](docs/git-history/supplement-110-129.png)
+![Terminal showing project commits 110 through 137 with dates and author](docs/git-history/supplement-110-137.png)
+
+### Build the PDF
+
+The course ZIP includes `FINAL_REPORT.pdf`. To rebuild the [illustrated report](FINAL_REPORT.tex), run pdfLaTeX twice from the project root. The second pass resolves the reading guide and page numbers. Use a TeX Live installation with TikZ, the TeX Gyre fonts, Latin Modern and the standard LaTeX packages.
+
+```sh
+pdflatex -no-shell-escape -halt-on-error FINAL_REPORT.tex
+pdflatex -no-shell-escape -halt-on-error FINAL_REPORT.tex
+```
+
+Keep the original PNGs under `docs/git-history/`. The submission includes a local `report-author.tex` for the title line. A clean Git checkout builds without it.
