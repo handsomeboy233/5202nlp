@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -72,8 +73,13 @@ def check_ledgers():
         == summary["subtask_acceptance_rate"]["accepted"],
         "subtask reviews",
     )
+    reference = read(RESULTS / "hall-04.json")["original_sha256"]
+    source = read(RESULTS / "hall-hkgai-rules.json")["task"]["source_fingerprint"]
     for row in index["classroom"]:
         record = read(RESULTS / row["record"])
+        require(
+            record.get("source_hashes", record.get("original_sha256")) == reference, row["folder"]
+        )
         if row["section"]:
             part = record[row["section"]]
             saved = part["outputs"].values()
@@ -81,6 +87,11 @@ def check_ledgers():
         else:
             saved = record["artifacts"]
             delivered = record["task"]["delivered"]
+            require(record["task"]["source_fingerprint"] == source, row["folder"])
+            require(
+                record["http_200_matching_model"] == record["aggregate"]["requests_used"],
+                row["folder"],
+            )
             require(row["files"] == {f["name"]: f["sha256"] for f in saved}, row["folder"])
         require(sorted(row["files"].values()) == sorted(f["sha256"] for f in saved), row["folder"])
         require(bool(delivered) == (row["outcome"] == "delivered"), row["folder"])
@@ -89,6 +100,27 @@ def check_ledgers():
     require(original["files"] == regression["before"], "booking release")
     require(index["maintenance"]["files"] == regression["after"], "booking correction")
     return index
+
+
+def check_article_files(root, row):
+    """Recompute lengths and disclosure markers without treating them as verdicts."""
+    record = read(RESULTS / row["record"])
+    if row["section"]:
+        entries = record[row["section"]]["outputs"].values()
+    else:
+        entries = record["artifacts"]
+    by_hash = {entry["sha256"]: entry for entry in entries}
+    for name, digest in row["files"].items():
+        path = root / row["folder"] / name
+        data = path.read_bytes()
+        text = data.decode("utf-8")
+        fields = text.split()
+        saved = by_hash[digest]
+        require(len(data) == saved["bytes"], name)
+        require(len(fields) == saved["whitespace_fields"], name)
+        words = sum(bool(re.search("[A-Za-z0-9]", field)) for field in fields)
+        require(words == saved["fields_with_letters_or_digits"], name)
+        require(bool(re.search(r"\bmock\b", text, re.IGNORECASE)) == saved["mock_label"], name)
 
 
 def verify_artifacts(root, index):
@@ -113,6 +145,8 @@ def verify_artifacts(root, index):
     for record in index["mid"]:
         folder = record["folder"]
         require(release_tree(root / folder).hex() == record["tree"], folder)
+    for record in index["classroom"]:
+        check_article_files(root, record)
     return len(found)
 
 
@@ -125,5 +159,6 @@ if __name__ == "__main__":
     if args.artifacts:
         n = verify_artifacts(args.artifacts, records)
         print(f"Verified {n} file hashes and reconstructed all six release trees.")
+        print("Recounted fields and checked disclosure markers for all final-test files.")
     else:
         print("Metadata only. Supply --artifacts to verify the files in the submission.")

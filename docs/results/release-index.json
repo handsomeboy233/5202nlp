@@ -166,6 +166,17 @@
         "factcheck_claim.md": "0f3e24ecfeada4b3cc58edf6c6b354e9039d30d55ed99bbf0f26736fc97caae9",
         "reader_reply.md": "893152aab95e00925340ca33d1e62d5d4da2aa80d5a7173f237e51325799ce75"
       }
+    },
+    {
+      "folder": "classroom/08-independent",
+      "record": "hall-hkgai-independent.json",
+      "section": null,
+      "outcome": "delivered",
+      "assisted_revision": false,
+      "files": {
+        "factcheck_claim.md": "bfc5ac9c0e4082cba0d86e7a12d483040ed2d3871bf06d91438133c759e56463",
+        "reader_reply.md": "5fc1c78ba32f7f04434863315907566e2e1760664b99ddd6b334818afa659b0b"
+      }
     }
   ],
   "maintenance": {

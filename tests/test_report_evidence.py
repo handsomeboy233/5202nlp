@@ -41,6 +41,26 @@ def test_paired_results_match_individual_verdicts_and_clocks():
     )
 
 
+def test_independent_run_matches_the_fixed_protocol_and_each_gateway_response():
+    run = result("hall-hkgai-independent")
+    prior = result("hall-hkgai-rules")
+    for key in ("source_hashes", "suite_fingerprint", "review_rules", "model", "max_requests"):
+        assert run[key] == prior[key]
+    assert run["task"]["status"] == "UNREVIEWED" and run["task"]["delivered"]
+    assert run["delivery"]["delivery_rate"] == 1 and run["rates"]["accepted"] == 0
+    assert not any(run["delivery"]["human_events"].values())
+    assert not any(run["memory_records"].values()) and run["memory_usage"]["with_lessons"] == 0
+    assert run["subtask_returns"]["returned"] == run["subtask_returns"]["delegations"] == 2
+    assert run["review"]["decisions"] == {"fact_checker": "approve", "editor": "approve"}
+    assert all(f["in_latest_review"] and f["mock_label"] for f in run["artifacts"])
+    responses = run["gateway_usage"]
+    assert [row["id"] for row in responses] == list(range(1, 12))
+    assert len(responses) == run["aggregate"]["requests_used"] <= run["max_requests"]
+    assert all(r["http"] == 200 and r["model_match"] for r in responses)
+    for key in ("prompt_tokens", "completion_tokens", "total_tokens"):
+        assert sum(row[key] for row in responses) == run["aggregate"]["usage"][key]
+
+
 def test_assisted_copy_retains_the_original_denominator_and_deltas():
     original = result("hall-04")
     first, rules, fork = (

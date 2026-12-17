@@ -1,0 +1,283 @@
+{
+  "scope": "Final test, Go8Team package 4. One fresh replay of a seen case with no manual replies, edits or retries.",
+  "tested_commit": "a9b06c1aef45e4791c987d238e6eb175cb833e56",
+  "source_hashes": {
+    "01_role_initialization.md": "b61a676eabba492cf85dbb802e86a4f82de9b245638c789ece73833ac5a3bb2a",
+    "02_task.md": "552150a0d78e6691955cf917e91c81c217ba07d6a3c31f26980b39e1d8798e61"
+  },
+  "suite_fingerprint": "86d62fd51e488e901274a3f72db70c0ab6fd3cd81d72767f217b4452b57831e4",
+  "start_hkt": "2026-12-17T19:02:32.094382+08:00",
+  "stop_hkt": "2026-12-17T19:02:53.283980+08:00",
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "http_200_matching_model": 11,
+  "task": {
+    "position": 1,
+    "source_fingerprint": "cd2e9a18ecbc722cb53b2cca457841249f11204d31c8bd5b527e5289482b8c71",
+    "status": "UNREVIEWED",
+    "delivered": true,
+    "verdict": "unreviewed",
+    "wall_seconds": 21.189576,
+    "human_wait_seconds": null,
+    "ongoing": false,
+    "requests_used": 11,
+    "failure": null
+  },
+  "wall_less_human_wait_seconds": null,
+  "max_requests": 18,
+  "stop_starting_at_tokens": 120000,
+  "timeout_seconds": 75.0,
+  "max_output_tokens": 4096,
+  "turns": {
+    "chief_editor": 9,
+    "editor": 1,
+    "fact_checker": 1,
+    "reporter": 0
+  },
+  "review": {
+    "status": "approved",
+    "reviewers": [
+      "fact_checker",
+      "editor"
+    ],
+    "decisions": {
+      "editor": "approve",
+      "fact_checker": "approve"
+    },
+    "file_count": 2
+  },
+  "artifacts": [
+    {
+      "name": "factcheck_claim.md",
+      "sha256": "bfc5ac9c0e4082cba0d86e7a12d483040ed2d3871bf06d91438133c759e56463",
+      "bytes": 2804,
+      "whitespace_fields": 429,
+      "fields_with_letters_or_digits": 418,
+      "mock_label": true,
+      "in_latest_review": true
+    },
+    {
+      "name": "reader_reply.md",
+      "sha256": "5fc1c78ba32f7f04434863315907566e2e1760664b99ddd6b334818afa659b0b",
+      "bytes": 521,
+      "whitespace_fields": 79,
+      "fields_with_letters_or_digits": 79,
+      "mock_label": true,
+      "in_latest_review": true
+    }
+  ],
+  "replayed_clarifications": 0,
+  "approvals": [],
+  "memory_records": {
+    "chief_editor": 0,
+    "editor": 0,
+    "fact_checker": 0,
+    "reporter": 0
+  },
+  "aggregate": {
+    "sessions": 1,
+    "requests_used": 11,
+    "max_requests": 18,
+    "steps_used": 11,
+    "max_steps": 192,
+    "human_wait_seconds": 0.0,
+    "ongoing_human_wait_seconds": 0.0,
+    "usage": {
+      "prompt_tokens": 53351,
+      "completion_tokens": 4809,
+      "total_tokens": 58160,
+      "unknown_calls": 0
+    }
+  },
+  "peer_review": {
+    "sessions": 1,
+    "rounds": 1,
+    "assignments": 2,
+    "approvals": 2,
+    "revision_requests": 0,
+    "without_decision": 0,
+    "approved_rounds": 1
+  },
+  "subtask_returns": {
+    "delegations": 2,
+    "returned": 2,
+    "explicit": 2,
+    "text": 0,
+    "failed": 0,
+    "pending": 0,
+    "rate": 1.0,
+    "timed": 2,
+    "mean_seconds": 4.551414
+  },
+  "subtask_acceptance_rate": {
+    "accepted": 2,
+    "rejected": 0,
+    "unreviewed": 0,
+    "failed": 0,
+    "status": "available",
+    "reason": null,
+    "delegations": 2,
+    "rate": 1.0,
+    "reviewed_rate": 1.0,
+    "human_reviews": 0,
+    "parent_reviews": 2
+  },
+  "memory_usage": {
+    "prepared": 11,
+    "with_lessons": 0,
+    "lesson_occurrences": 0,
+    "unobserved_requests": 0
+  },
+  "tool_observations": {
+    "events": 11,
+    "recorded_errors": 1,
+    "matched": 11,
+    "false_ok": 0,
+    "timeouts_as_ok": 0,
+    "nonzero_as_ok": 0,
+    "other_as_ok": 0,
+    "unverified": 0
+  },
+  "review_rules": {
+    "1": {
+      "factcheck_claim.md": {
+        "max_words": 500,
+        "min_words": 400,
+        "required_phrase": "mock"
+      },
+      "reader_reply.md": {
+        "max_words": 120,
+        "required_phrase": "mock"
+      }
+    }
+  },
+  "pre_review_failures": [
+    {
+      "code": "review_requirements",
+      "error": "Revise the flagged files and submit the complete set again.",
+      "problems": {
+        "factcheck_claim.md": {
+          "words_found": 396,
+          "requirements": {
+            "max_words": 500,
+            "min_words": 400,
+            "required_phrase": "mock"
+          }
+        }
+      }
+    }
+  ],
+  "rates": {
+    "accepted": 0,
+    "denominator": 1,
+    "completion": 0.0,
+    "evaluated_denominator": 1,
+    "evaluated_only": 0.0
+  },
+  "delivery": {
+    "deliveries": 1,
+    "delivery_rate": 1.0,
+    "timed_deliveries": 1,
+    "all_tasks_timed": true,
+    "delivery_seconds_sum": 21.189576,
+    "human_events": {
+      "questions": 0,
+      "approval_requests": 0,
+      "approved": 0,
+      "rejected": 0,
+      "group_messages": 0,
+      "private_messages": 0,
+      "budget_increases": 0,
+      "revisions": 0
+    }
+  },
+  "gateway_usage": [
+    {
+      "id": 1,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 3427,
+      "completion_tokens": 790,
+      "total_tokens": 4217
+    },
+    {
+      "id": 2,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 4269,
+      "completion_tokens": 633,
+      "total_tokens": 4902
+    },
+    {
+      "id": 3,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 4954,
+      "completion_tokens": 199,
+      "total_tokens": 5153
+    },
+    {
+      "id": 4,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 5170,
+      "completion_tokens": 181,
+      "total_tokens": 5351
+    },
+    {
+      "id": 5,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 5401,
+      "completion_tokens": 162,
+      "total_tokens": 5563
+    },
+    {
+      "id": 6,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 5642,
+      "completion_tokens": 726,
+      "total_tokens": 6368
+    },
+    {
+      "id": 7,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 6421,
+      "completion_tokens": 83,
+      "total_tokens": 6504
+    },
+    {
+      "id": 8,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 1933,
+      "completion_tokens": 799,
+      "total_tokens": 2732
+    },
+    {
+      "id": 9,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 1935,
+      "completion_tokens": 821,
+      "total_tokens": 2756
+    },
+    {
+      "id": 10,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 6984,
+      "completion_tokens": 198,
+      "total_tokens": 7182
+    },
+    {
+      "id": 11,
+      "http": 200,
+      "model_match": true,
+      "prompt_tokens": 7215,
+      "completion_tokens": 217,
+      "total_tokens": 7432
+    }
+  ]
+}

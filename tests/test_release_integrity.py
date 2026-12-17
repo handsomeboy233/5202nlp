@@ -1,6 +1,7 @@
 """Check archived metadata and verify Git's exact byte order independently."""
 
 import hashlib
+import json
 import runpy
 import shutil
 import subprocess
@@ -14,9 +15,39 @@ CHECK = runpy.run_path(str(Path(__file__).resolve().parents[1] / "experiments/ve
 def test_archived_release_links():
     index = CHECK["check_ledgers"]()
     assert len(index["mid"]) == 6
-    assert len(index["classroom"]) == 7
+    assert len(index["classroom"]) == 8
     assert sum(r["outcome"] == "stopped" for r in index["classroom"]) == 2
     assert sum(r["assisted_revision"] for r in index["classroom"]) == 1
+
+
+def test_recount_checks_visible_numbers_and_standalone_marker(tmp_path, monkeypatch):
+    check = CHECK["check_article_files"]
+    monkeypatch.setitem(check.__globals__, "RESULTS", tmp_path)
+    folder = tmp_path / "example"
+    folder.mkdir()
+    data = b"# Report 2\n\n*MOCK* mockery !\n"
+    (folder / "test.md").write_bytes(data)
+    digest = hashlib.sha256(data).hexdigest()
+    row = {
+        "record": "summary.json",
+        "section": None,
+        "folder": "example",
+        "files": {"test.md": digest},
+    }
+    good = {
+        "bytes": len(data),
+        "sha256": digest,
+        "whitespace_fields": 6,
+        "fields_with_letters_or_digits": 4,
+        "mock_label": True,
+    }
+    for delta in ({}, {"fields_with_letters_or_digits": 5}, {"mock_label": False}):
+        (tmp_path / row["record"]).write_text(json.dumps({"artifacts": [good | delta]}))
+        if not delta:
+            check(tmp_path, row)
+        else:
+            with pytest.raises(ValueError, match="test.md"):
+                check(tmp_path, row)
 
 
 def test_tree_hash_matches_git_and_detects_changed_missing_extra_or_symlink(tmp_path):
