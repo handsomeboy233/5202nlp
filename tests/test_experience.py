@@ -3,11 +3,23 @@ import json
 
 import pytest
 
-from nlp_agents import team_cli
+from nlp_agents import experience, team_cli
 from nlp_agents.experience import ExperienceError, ExperienceStore
 from nlp_agents.memory_transfer import MemoryTransferError, reuse_validated_memory
 from nlp_agents.providers import ProviderError
-from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime
+from nlp_agents.team import ScriptedTeamProvider, TeamError, TeamRuntime, team_tool_definitions
+
+
+def test_candidate_tool_advertises_the_same_limits_as_storage():
+    definitions = {tool["function"]["name"]: tool["function"] for tool in team_tool_definitions(None)}
+    fields = definitions["remember_experience"]["parameters"]["properties"]
+    assert fields["lesson"]["maxLength"] == experience.MAX_LESSON_CHARS
+    for name, length, count in (
+        ("keywords", experience.MAX_KEYWORD_CHARS, experience.MAX_KEYWORDS),
+        ("evidence", experience.MAX_EVIDENCE_CHARS, experience.MAX_EVIDENCE_ITEMS),
+    ):
+        assert fields[name]["items"]["maxLength"] == length
+        assert fields[name]["minItems"] == 1 and fields[name]["maxItems"] == count
 
 
 class FakeSandbox:

@@ -539,6 +539,55 @@ def test_review_shortfall_preserves_actual_counts_until_explicit_raise(scenario_
     assert final["budget"]["requests_used"] == 5
 
 
+def test_revision_reserves_new_reviews_and_keeps_file_rules(scenario_root, monkeypatch):
+    seen = []
+    respond = ScriptedTeamProvider.respond
+
+    def observe(self, messages, tools):
+        seen.append((self.agent_id, messages[0]["content"], [t["function"]["name"] for t in tools]))
+        return respond(self, messages, tools)
+
+    monkeypatch.setattr(ScriptedTeamProvider, "respond", observe)
+    vote = _call("finish_task", summary="Checked disclosure", review_decision="approve")
+    resubmit = _call("update_text", path="story.md", content="Updated practice note")
+    request = _call("request_review", paths=["story.md"])
+    resubmit["tool_calls"] += request["tool_calls"]
+    scripts = {
+        "lead": [
+            _call("write_text", path="story.md", content="A practice note"),
+            request,
+            _call("finish_task", summary="First version"),
+            resubmit,
+            _call("finish_task", summary="Revised version"),
+        ],
+        "qa": [vote, vote],
+        "release": [vote, vote],
+    }
+    app, rec = _session(
+        scenario_root,
+        scripts,
+        reviewers=["qa", "release"],
+        review_rules={"1": {"story.md": {"required_phrase": "practice note"}}},
+        max_requests=8,
+    )
+    assert _run(app, rec, auto=True)["summary"]["tasks"]["1"]["delivered"]
+    app.send_message(rec, {"recipient": "group", "text": "Update the opening."})
+    pause = _run(app, rec, auto=True)
+    assert pause["job"]["error"]["reason"] == "review_budget"
+    assert pause["summary"]["active_item"]["kind"] == "revision"
+    assert pause["summary"]["peer_review"]["decisions"] == {}
+    assert len(seen) == pause["summary"]["budget"]["requests_used"] == 5
+
+    app.raise_budget(rec, {"max_requests": 9})
+    final = _run(app, rec, auto=True)["summary"]
+    lead, prompt, tools = seen[5]
+    assert lead == "lead" and "practice note" in prompt and "Last review opportunity" in prompt
+    assert "request_review" in tools and "list_files" not in tools
+    assert {row[0] for row in seen[6:8]} == {"qa", "release"}
+    assert len(seen) == final["budget"]["requests_used"] == 9
+    assert final["tasks"]["1"]["delivered"] and final["peer_review"]["status"] == "approved"
+
+
 @pytest.mark.ui
 @pytest.mark.skipif(
     os.environ.get("NLP_UI_TESTS") != "1" or not shutil.which("chromium"),

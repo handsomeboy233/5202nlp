@@ -28,7 +28,15 @@ from typing import Any, Protocol
 
 from nlp_agents import peer_review
 from nlp_agents import review_rules as file_rules
-from nlp_agents.experience import ExperienceError, ExperienceStore
+from nlp_agents.experience import (
+    MAX_EVIDENCE_CHARS,
+    MAX_EVIDENCE_ITEMS,
+    MAX_KEYWORD_CHARS,
+    MAX_KEYWORDS,
+    MAX_LESSON_CHARS,
+    ExperienceError,
+    ExperienceStore,
+)
 from nlp_agents.git_service import (
     DEFAULT_MAX_FILE_BYTES as DEFAULT_GIT_MAX_FILE_BYTES,
 )
@@ -687,9 +695,19 @@ def _collab_tool_definitions() -> list[dict]:
                 ),
                 "parameters": schema(
                     {
-                        "lesson": {"type": "string"},
-                        "keywords": {"type": "array", "items": {"type": "string"}},
-                        "evidence": {"type": "array", "items": {"type": "string"}},
+                        "lesson": {"type": "string", "maxLength": MAX_LESSON_CHARS},
+                        "keywords": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": MAX_KEYWORDS,
+                            "items": {"type": "string", "maxLength": MAX_KEYWORD_CHARS},
+                        },
+                        "evidence": {
+                            "type": "array",
+                            "minItems": 1,
+                            "maxItems": MAX_EVIDENCE_ITEMS,
+                            "items": {"type": "string", "maxLength": MAX_EVIDENCE_CHARS},
+                        },
                     },
                     ["lesson", "keywords", "evidence"],
                 ),
@@ -2055,7 +2073,8 @@ class TeamRuntime:
             ),
             (
                 "For source-only work, verify each claim, quote, figure and qualification against "
-                "the supplied material. Check each standalone output for required disclosures. "
+                "the supplied material. Recompute rates and specify exactly what was counted. "
+                "Check each standalone output for required disclosures. "
                 "Verify saved word_count or use count_words for the requested section. Revise if needed."
             ),
             (
@@ -2132,9 +2151,8 @@ class TeamRuntime:
         if experience_context:
             system = f"{system}\n\n{experience_context}"
         system = f"{system}\n\n{self._harness_context(agent_id, item)}"
-        if item and (
-            (item.get("kind") == "task" and agent_id == self.state["scenario"]["roles"][0]["agent_id"])
-            or peer_review.assigned(self.state, item)
+        if item and agent_id == item.get("recipient") and (
+            peer_review.is_lead_turn(self.state, item) or peer_review.assigned(self.state, item)
         ):
             rules = self.state["config"]["review_rules"].get(item["task_id"], {})
             system += file_rules.guidance(rules)
