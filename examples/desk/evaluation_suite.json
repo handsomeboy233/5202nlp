@@ -1,0 +1,6 @@
+{
+  "name": "Library bulletin rehearsal (synthetic)",
+  "scenarios": {
+    "scenario_1_library": ["02_task_1.md", "03_task_2.md"]
+  }
+}

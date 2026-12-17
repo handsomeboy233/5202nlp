@@ -6,13 +6,13 @@
 
 ```bash
 uv sync --locked
-uv run ruff check src tests experiments
+uv run ruff check src tests experiments examples
 node --check src/nlp_agents/web_ui/app.js
 NLP_UI_TESTS=1 NLP_DOCKER_TESTS=1 uv run pytest -q -rs
 uv build --wheel
 ```
 
-运行测试无需提供模型密钥。集成用例通过真实容器核验断网、超时、清理、工作区隔离及自动 Python 无写权限。浏览器用例覆盖预算校验、任务授权、会话切换和演示翻页。
+运行测试无需提供模型密钥。可用 `NLP_MIDTEST_DIR` 指向已解压的中期套件。未指定时，外部题库检查会查找仓库旁的 `course-project-materials/mid-test`，不存在则单独跳过。独立的 `uv run --locked python examples/team_demo.py` 使用仓库内虚构题，覆盖双层委派、澄清恢复和双人审稿。集成用例通过真实容器核验断网、超时、清理、工作区隔离及自动 Python 无写权限。浏览器用例覆盖预算校验、任务授权、会话切换和演示翻页。
 
 ## 复核流程
 

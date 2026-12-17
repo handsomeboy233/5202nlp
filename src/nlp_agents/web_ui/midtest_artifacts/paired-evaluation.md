@@ -1,7 +1,7 @@
 # Mid-test Six-Task Report
 
 Generated: `2026-11-26T02:25:21.761714+00:00`
-External scenario directory: `/home/yhkail/5202/course-project-materials/mid-test` (read-only).
+The original read-only scenario directory is external to this archive.
 Report code: `ab70a70896f975fcbdd8205751925b56b4707fd3` (git_rev_parse) — this is the current report checkout, not necessarily the code used for a historical session.
 
 **This is a local harness report, not an official quality benchmark or model capability claim.**
@@ -48,7 +48,7 @@ Report code: `ab70a70896f975fcbdd8205751925b56b4707fd3` (git_rev_parse) — this
 - Title: Scenario 1: Software Development Team
 - Source folder: `scenario_1_software_engineering 2`
 - Source fingerprint: `784bd8835d1d7b2debcbfcef66de5e04fec6477361ea109edcf388cf6597f7df`
-- Session path: `/home/yhkail/5202/nlp-agent-platform/runs/web-chat/4a5475464d8b494d9059d0927db6d6d2/session.json`
+- Session storage is private. The archived report retains the measured results.
 - Session id: `7ee6de4a5e4146c8b6ae2937e48b39a2`
 - Provider: `deepseek` (live)
 - Model label: unavailable (not recorded)
@@ -77,7 +77,7 @@ Tasks:
 - Title: Scenario 2: Newsroom
 - Source folder: `scenario_2_newsroom 2`
 - Source fingerprint: `a645e1f1af44e088bcea2e04fb42616c002a05ffbe6428dc1d3c66d9b5efa38d`
-- Session path: `/home/yhkail/5202/nlp-agent-platform/runs/web-chat/724db770a16a4ab3a72e01f344b963af/session.json`
+- Session storage is private. The archived report retains the measured results.
 - Session id: `1b537a9cdcd64985bc2ec128dfd03889`
 - Provider: `deepseek` (live)
 - Model label: unavailable (not recorded)
@@ -106,7 +106,7 @@ Tasks:
 - Title: Scenario 3: Securities Investment Fund Team
 - Source folder: `scenario_3_securities_fund 2`
 - Source fingerprint: `d8b52b1127f8b0bef3b23a6a89d5884bb07c3ca59db4844b0c1abf6e7e10144c`
-- Session path: `/home/yhkail/5202/nlp-agent-platform/runs/web-chat/4789f89fe4de4381ab278717b97827d8/session.json`
+- Session storage is private. The archived report retains the measured results.
 - Session id: `c5f0460336944bfd9fd0f9f56712542c`
 - Provider: `deepseek` (live)
 - Model label: unavailable (not recorded)

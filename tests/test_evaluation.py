@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -489,8 +490,15 @@ def test_report_cli_writes_markdown_without_any_session(tmp_path, scenario_root,
 
 
 def test_report_smoke_against_actual_external_midtest_without_sessions():
-    external = Path("/home/yhkail/5202/course-project-materials/mid-test")
+    configured = os.environ.get("NLP_MIDTEST_DIR")
+    external = (
+        Path(configured).expanduser()
+        if configured
+        else Path(__file__).resolve().parents[2] / "course-project-materials" / "mid-test"
+    )
     if not external.is_dir():
+        if configured:
+            pytest.fail("NLP_MIDTEST_DIR must point to the unpacked mid-test suite")
         pytest.skip("external mid-test directory is not available")
     report = evaluation.evaluate(external, [])
     assert report["counts"]["NOT_RUN"] == 6

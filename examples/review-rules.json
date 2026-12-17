@@ -1,0 +1,4 @@
+{
+  "1": {"notice.md": {"min_words": 1, "max_words": 49, "required_phrase": "fictional"}},
+  "2": {"reply.txt": {"min_words": 1, "max_words": 35, "required_phrase": "fictional"}}
+}
