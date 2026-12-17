@@ -15,7 +15,7 @@
 \def\DoNotLoadEpstopdf{}
 \usepackage{xcolor,graphicx,booktabs,tabularx,array,ragged2e,upquote}
 \usepackage{tikz}
-\usetikzlibrary{arrows.meta,calc,patterns.meta}
+\usetikzlibrary{arrows.meta,calc}
 \usepackage[hidelinks]{hyperref}
 \usepackage{bookmark}
 \input{glyphtounicode}
@@ -308,8 +308,13 @@ start date lost the portion of the reservation after midnight.
   \draw[edge,dash pattern=on 2.2pt off 1.5pt] (54,46) -- (54,16);
   \node[anchor=north,inner sep=1.8pt] at (54,16) {Midnight};
   \foreach \base in {21,35}{
-    \fill[pattern={Lines[angle=45,distance=2.85pt,line width=.56pt]},pattern color=black]
-      (98,\base) rectangle (109,{\base+8});
+    % Direct strokes keep the hatching visible at low preview resolutions.
+    \begin{scope}
+      \clip (98,\base) rectangle (109,{\base+8});
+      \foreach \dx in {-7.5,-6,...,10.5}{
+        \draw[black,line width=.56pt] ({98+\dx},\base) -- ++(8,8);
+      }
+    \end{scope}
     \draw[edge] (98,\base) rectangle (109,{\base+8});
   }
   \draw[edge] (98,12) -- (98,9.5) -- (109,9.5) -- (109,12);
@@ -576,7 +581,7 @@ The first review trials exposed a limit on how many turns remained for the revie
 {The \commit{a9b06c1aef45e4791c987d238e6eb175cb833e56}{a9b06c1} protocol preceded the
 \commit{97b1aeebbb5b2faafbdf1a418e0bbc5c14ffedcc}{97b1aee} run and
 \commit{df7827f6ed9372a425e4996817f3ad6bf57864af}{df7827f} comparison.
-Run \texttt{git rev-list --count d93a25a} to check this snapshot. The ZIP includes the later
-typesetting revision in \texttt{GIT\_HISTORY.txt} and \texttt{GIT\_HEAD.png}.}
+Run \texttt{git rev-list --count d93a25a} to check this snapshot. The ZIP includes subsequent
+changes in \texttt{GIT\_HISTORY.txt} and \texttt{GIT\_HEAD.png}.}
 {print-108-138}
 \end{document}
