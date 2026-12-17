@@ -14,6 +14,26 @@ uv build --wheel
 
 运行测试无需提供模型密钥。可用 `NLP_MIDTEST_DIR` 指向已解压的中期套件。未指定时，外部题库检查会查找仓库旁的 `course-project-materials/mid-test`，不存在则单独跳过。独立的 `uv run --locked python examples/team_demo.py` 使用仓库内虚构题，覆盖双层委派、澄清恢复和双人审稿。集成用例通过真实容器核验断网、超时、清理、工作区隔离及自动 Python 无写权限。浏览器用例覆盖预算校验、任务授权、会话切换和演示翻页。
 
+## 复现第 4 号终测题
+
+原件取自 11 月 25 日课堂展示时分发的 [Google Drive 第 4 号文件夹](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT)。将 `SOURCE` 指向持有的两份原始 Markdown 文件所在的目录。命令校验两份文件的 SHA-256，在全新目录中只更改题目标题的序号，再核对完整的套件指纹、题面指纹和单题分母。沿用[上次带文件规则的记录](results/hall-hkgai-rules.json)中保存的摘要和规则。不要把原件、会话或凭据提交到 Git。
+
+```bash
+uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input
+uv run --locked nlp-evaluate --scenario-dir runs/checked-input/suite
+```
+
+下列命令会实际产生 HKGAI 调用，需要在环境中配置课程 `SCHOOL_API_KEY`。运行记录写入另一个新目录。离线验证不需要这一步。
+
+```bash
+uv run --locked python experiments/final_case.py "$SOURCE" runs/independent --allow-live
+uv run --locked nlp-evaluate --scenario-dir runs/independent/suite --session runs/independent/trial/session.json
+```
+
+**12 月 17 日独立复测方案**　固定使用新审稿提示、四个原始角色、空记忆、HKGAI 课程部署、最多 18 次请求、每次最多 4,096 个输出 token、75 秒超时和最多三路并行。已知用量到达 120,000 token 后不启动下一轮。禁用研究和 Git 工具。遇到提问、审批或额度暂停即记录停止状态，不手工代答、追加反馈、增加额度或重开。四个角色都能看到原始任务。两名指定审稿人只收到待审的两份文件和核对要求。
+
+只运行一次，保留交付或停止的结果。分别核对任务交付、子任务回传、请求与时间、全文 400–500 词、独立回复至多 120 词和两份文件的模拟材料声明。内容复核另查判定、原话、替代表述、读者个案、各组的适用条件和数值证据。内容审读不写入用户验收状态。
+
 ## 复核流程
 
 ```bash
