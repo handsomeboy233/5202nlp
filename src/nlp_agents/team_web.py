@@ -99,6 +99,8 @@ MIDTEST_ARCHIVE_FILES = {
     "booking-acceptance.md": "deliverables/meeting-room-booking/ACCEPTANCE.md",
     "dashboard.png": None,
     "dashboard-acceptance.md": "deliverables/meeting-room-booking/DASHBOARD_ACCEPTANCE.md",
+    "dashboard-guide.md": "deliverables/meeting-room-booking/DASHBOARD.md",
+    "dashboard-check.json": "deliverables/meeting-room-booking/dashboard_acceptance_result.json",
     "campus-ai.md": "deliverables/newsroom/campus-ai/final_article.md",
     "channel-drafts.md": "deliverables/newsroom/campus-ai/channel_drafts.md",
     "ai-detectors.md": "deliverables/newsroom/ai-writing-detectors/fact_check.md",
@@ -2521,6 +2523,7 @@ class _ChatHandler(BaseHTTPRequestHandler):
             ".js": "text/javascript; charset=utf-8",
             ".css": "text/css; charset=utf-8",
             ".md": "text/plain; charset=utf-8",
+            ".json": "application/json; charset=utf-8",
             ".png": "image/png",
         }.get(PurePosixPath(name).suffix, "application/octet-stream")
 
@@ -2649,7 +2652,24 @@ class _ChatHandler(BaseHTTPRequestHandler):
     @staticmethod
     def _midtest_markdown_page(name: str, data: bytes) -> bytes:
         markdown = MarkdownIt("commonmark", {"html": False}).enable("table")
-        body = markdown.render(data.decode("utf-8"))
+        env = {}
+        blocks = markdown.parse(data.decode("utf-8"), env)
+        # Repository documents link to siblings under their original names.
+        # Resolve only listed sources and leave raw downloads byte-for-byte intact.
+        if source := MIDTEST_ARCHIVE_FILES.get(name):
+            directory = PurePosixPath(source).parent
+            aliases = {path: key for key, path in MIDTEST_ARCHIVE_FILES.items() if path}
+            for block in blocks:
+                for token in block.children or []:
+                    if token.type != "link_open":
+                        continue
+                    url = urlsplit(token.attrGet("href") or "")
+                    if url.scheme or url.netloc or not url.path or url.path.startswith("/"):
+                        continue
+                    if alias := aliases.get(str(directory / url.path)):
+                        target = url._replace(path=f"/midtest/artifacts/{alias}")
+                        token.attrSet("href", target.geturl())
+        body = markdown.renderer.render(blocks, markdown.options, env)
         filename = escape(name)
         return f"""<!doctype html>
 <html lang="en">

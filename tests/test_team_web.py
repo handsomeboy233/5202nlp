@@ -1484,6 +1484,9 @@ def test_midtest_gallery_links_and_archived_deliverables(server_factory):
         elif name.endswith(".png"):
             assert headers["Content-Type"] == "image/png"
             assert body.startswith(b"\x89PNG")
+        elif name.endswith(".json"):
+            assert headers["Content-Type"].startswith("application/json")
+            assert json.loads(body)["ok"] and json.loads(body)["count"] == 9
         else:
             assert "sha256-" in headers["Content-Security-Policy"]
             slides = body.count(b'class="slide"')
@@ -2508,6 +2511,28 @@ def test_paired_course_prompts_match_evaluator_with_custom_session_title(server_
     report = evaluate(scenario_root, [client.sessions_root / session_id / "session.json"])
     assert [(row["task_id"], row["status"]) for row in report["tasks"]
             if row["scenario_id"] == profile] == [("1", "UNREVIEWED"), ("2", "UNREVIEWED")]
+
+
+@pytest.mark.parametrize(
+    ("source", "original", "alias"),
+    [
+        ("booking-readme.md", "DASHBOARD.md", "dashboard-guide.md"),
+        ("booking-readme.md", "DASHBOARD_ACCEPTANCE.md", "dashboard-acceptance.md"),
+        ("dashboard-acceptance.md", "dashboard_acceptance_result.json", "dashboard-check.json"),
+        ("channel-drafts.md", "final_article.md", "campus-ai.md"),
+    ],
+)
+def test_archive_resolves_repo_links_without_rewriting_downloads(
+    server_factory, source, original, alias
+):
+    client, _ = server_factory()
+    url = f"/midtest/artifacts/{source}"
+    _, _, rendered = client.raw("GET", url)
+    _, _, raw = client.raw("GET", url + "?raw=1")
+    target = f"/midtest/artifacts/{alias}"
+    assert f'href="{target}"'.encode() in rendered
+    assert client.raw("GET", target)[0] == 200
+    assert f"]({original})".encode() in raw and target.encode() not in raw
 
 
 def test_archive_has_no_dangling_local_links_and_preserves_downloads(server_factory):
