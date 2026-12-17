@@ -1,26 +1,28 @@
 # NLP Agent Platform
 
-ARIN5202 / MAIE5221 · Go8Team · YAN, Hao
+ARIN5202 / MAIE5221 · Go8Team · YAN, Hao · [GitHub](https://github.com/handsomeboy233/5202nlp)
 
-**[Final report](FINAL_REPORT.md)** · [Architecture](ARCHITECTURE.md) · [GitHub](https://github.com/handsomeboy233/5202nlp) · [Commit history](docs/contributions.md) · [Verify results](#verify-the-submitted-outputs) · [Run the demo](#run-the-two-task-example) · [中文手册](docs/cli_guide.md)
+**[Final report](FINAL_REPORT.md)** · [Architecture](ARCHITECTURE.md) · [Code and tests](#inspect-the-implementation) · [Commit history](docs/contributions.md) · [Verify results](#verify-the-submitted-outputs) · [Run the demo](#run-the-two-task-example) · [中文手册](docs/cli_guide.md)
 
 A lead agent and three specialists divide assignments, ask for clarification and review each other's drafts. Each agent keeps a private workspace and memory across tasks.
 
 ## Measured results
 
-| Run | Tasks delivered | Subtasks returned | Time (s) |
+We count tasks delivered by the lead and subtasks returned by specialists. Times include waits for the requester.
+
+| Run | Tasks | Subtasks | Time (s) |
 |---|---:|---:|---:|
 | [Mid-test](FINAL_REPORT.md#mid-test-results) | 6/6 | 17/17 | 3,358.54 |
 | [Final](FINAL_REPORT.md#final-test-and-same-case-replays) | 1/1 | 3/3 | 168.32 |
 | [Replay](FINAL_REPORT.md#independent-replay-after-the-review-changes) | 1/1 | 2/2 | 21.19 |
 
-All six mid-test tasks were accepted in a human-assisted run. The in-class DeepSeek run and the HKGAI replay cover **one final task**. Both await human review. Times include waits for the requester.
+The requester accepted all six mid-test deliveries in a human-assisted run. The in-class DeepSeek run and the independent HKGAI replay used **the same final task**. Neither has a human verdict.
 
-In the [housing fact-check](FINAL_REPORT.md#independent-replay-after-the-review-changes), both reviewers approved a claim that 1,900 applicants had no bed. The data showed that they received **no offer** and gave no information about where they lived.
+The [classroom article](FINAL_REPORT.md#final-test-and-same-case-replays) exceeded the 500-word limit by 53 words. Both reviewers approved the [418-word replay](FINAL_REPORT.md#independent-replay-after-the-review-changes), which said 1,900 applicants lacked a bed. The data only show that they received **no offer**.
 
 ## Verify the submitted outputs
 
-From the project root, check the six release commits, task counts and final-test records with Python alone.
+From the project root, check the six release commits, task counts and final-test records with Python alone. Expect `Metadata only` for this check.
 
 ```sh
 python3 experiments/verify_release.py
@@ -37,7 +39,7 @@ Expect **56 matching file hashes** and **six reconstructed Git trees**. The [rel
 
 ## Run the two-task example
 
-The [library example](examples/team_demo.py) runs scripted messages through the real scheduler. It needs no API key, Docker or course files. [uv](https://docs.astral.sh/uv/) may download Python and dependencies on the first run.
+The [library example](examples/team_demo.py) runs scripted messages through the real scheduler on Python 3.12–3.14. It needs no API key, Docker or course files. [uv](https://docs.astral.sh/uv/) may download Python and dependencies on the first run.
 
 ```sh
 uv run --locked examples/team_demo.py
@@ -55,14 +57,15 @@ Draft approvals 4
 
 ## Inspect the implementation
 
-| What to check | Implementation | Evidence |
+| What to check | Code | Evidence |
 |---|---|---|
-| Delegation and human pauses | [Team scheduler](src/nlp_agents/team.py) | [Two levels of delegation](docs/results/mid-returns.json) |
-| Draft approval and revision | [Peer review](src/nlp_agents/peer_review.py) | [HKGAI run](docs/results/hall-hkgai-independent.json) |
-| Private memory and reuse | [Experience store](src/nlp_agents/experience.py) | [Memory experiments](FINAL_REPORT.md#what-changed-in-private-memory) |
-| File and code isolation | [Workspace](src/nlp_agents/workspace.py) · [Sandbox](src/nlp_agents/sandbox.py) | [Docker tests](tests/test_docker_integration.py) |
-| External tools | [Web research](src/nlp_agents/web_research.py) · [Git service](src/nlp_agents/git_service.py) | [Git push check](docs/evidence/git_transport_check.md) |
-| Completion rates and timing | [Evaluator](src/nlp_agents/evaluation.py) | [Metric definitions](FINAL_REPORT.md#method-and-scope) |
+| Private and group chat | [Human](src/nlp_agents/team.py#L2706) · [Agent](src/nlp_agents/team.py#L3004) | [Privacy test](tests/test_team.py#L558) |
+| Delegation and pauses | [Assign](src/nlp_agents/team.py#L2940) · [Resume](src/nlp_agents/team.py#L4648) | [Two levels](docs/results/mid-returns.json) · [Restart test](tests/test_team_smoke.py#L41) |
+| Draft approval | [Review rules](src/nlp_agents/peer_review.py#L87) | [HKGAI run](docs/results/hall-hkgai-independent.json) |
+| Memory reuse | [Private store](src/nlp_agents/experience.py#L86) | [Memory trials](FINAL_REPORT.md#what-changed-in-private-memory) |
+| File and code isolation | [Files](src/nlp_agents/workspace.py#L101) · [Sandbox](src/nlp_agents/sandbox.py#L136) | [Docker tests](tests/test_docker_integration.py#L221) |
+| External tools | [Web search](src/nlp_agents/web_research.py#L582) · [Git push](src/nlp_agents/git_service.py#L668) | [Push check](docs/evidence/git_transport_check.md) |
+| Rates and timing | [Evaluator](src/nlp_agents/evaluation.py#L835) | [Definitions](FINAL_REPORT.md#method-and-scope) |
 
 On Python 3.12, `uv run --locked pytest -q -rs` passed 742 tests and skipped 15 optional checks. With [Docker, Chromium and the original mid-test files](docs/verification.md#安装与测试), all **757 tests passed**.
 
