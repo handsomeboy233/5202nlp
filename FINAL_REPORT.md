@@ -121,4 +121,10 @@ The disclosure experiment used an authored lesson. The numerical experiment tran
 
 The [offline rehearsal](examples/team_demo.py) uses scripted decisions with real routing and storage. Run `python3 -I -S experiments/verify_release.py --artifacts artifacts` from the extracted submission before modifying the evidence directories. With the two original downloads, run `uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input` to verify the exact test offline. The [verification notes](docs/verification.md) document tests and live configuration. The submission omits API credentials, private transcripts and instructor input packs.
 
-Go8Team has one student contributor, recorded in Git as `YuesaQie`. AI assistance was used for development, testing, editing and documentation. The project conversations and scored research runs reported here used DeepSeek or HKGAI. An earlier, separate development branch used 18 GPT calls on synthetic diagnostics. Those prompts, responses and settings were excluded from the main line and the course results. The [commit screenshots](docs/contributions.md) document the development sequence. Runtime-generated release commits carry a separate bot identity.
+Go8Team has one student contributor, YAN, Hao, recorded in Git as `YuesaQie`. AI assistance was used for development, testing, editing and documentation. The project conversations and scored research runs reported here used DeepSeek or HKGAI. An earlier, separate development branch used 18 GPT calls on synthetic diagnostics. Those prompts, responses and settings were excluded from the main line and the course results. Runtime-generated release commits carry a separate bot identity.
+
+### Git history
+
+The [full sequence of eight terminal screenshots](docs/contributions.md) covers 129 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). The screenshot itself was committed afterwards.
+
+![Terminal showing project commits 110 through 129 with dates and author](docs/git-history/supplement-110-129.png)
