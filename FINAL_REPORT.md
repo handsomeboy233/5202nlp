@@ -125,9 +125,9 @@ Go8Team has one student contributor, YAN, Hao, recorded in Git as `YuesaQie`. AI
 
 ### Git history
 
-The eight terminal screenshots in the PDF cover 137 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). [The contribution log](docs/contributions.md) also identifies the later interface and documentation changes. The screenshot itself was committed afterwards.
+The four landscape pages in the PDF show 138 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). [The contribution log](docs/contributions.md) also identifies the later interface and documentation changes. The screenshot itself was committed afterwards.
 
-![Terminal showing project commits 110 through 137 with dates and author](docs/git-history/supplement-110-137.png)
+![Terminal showing project commits 108 through 138 with dates and author](docs/git-history/print-108-138.png)
 
 ### Build the PDF
 
@@ -138,4 +138,4 @@ pdflatex -no-shell-escape -halt-on-error FINAL_REPORT.tex
 pdflatex -no-shell-escape -halt-on-error FINAL_REPORT.tex
 ```
 
-Keep the original PNGs under `docs/git-history/`. The submission includes a local `report-author.tex` for the title line. A clean Git checkout builds without it.
+Keep the four `print-*.png` terminal captures under `docs/git-history/`. The three diagrams are drawn directly in LaTeX with TikZ. The submission includes a local `report-author.tex` for the title line. A clean Git checkout builds without it.
