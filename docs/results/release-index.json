@@ -1,0 +1,189 @@
+{
+  "mid": [
+    {
+      "scenario": "scenario_1_software_engineering",
+      "task": "1",
+      "commit": "032eff82deb5cb436c060f47acf9b39834a31161",
+      "tree": "d7325d442b974fa217e1a15ff40e3318c739f0ec",
+      "folder": "mid/software/task-1",
+      "files": {
+        "README.md": "b29e61d095bac8b16352adf30eb77d0f47afa581d54a2c51a6833ebb43aa1020",
+        "bookings/__init__.py": "a31aa7fe4e1a10e17ea3e8dca2b2bd50058ea127f61dabcc3df63bced148a2a1",
+        "bookings/__main__.py": "5242d37e400d7b58df1981aaf36737281deddc50ade0a809a61d9b635ae67964",
+        "bookings/cli.py": "7825f08d20127034ea3335e3b371187ec170e52689ebf96d0b9ed779d11dcb72",
+        "bookings/core.py": "c16941e7d76b1e40a849eef20819a82e36af8365edb8e66079f940a3f237cabd"
+      },
+      "commit_body": "tree d7325d442b974fa217e1a15ff40e3318c739f0ec\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795632598 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795632598 +0000\n\nRevise guide: keep the WAL database on one host in one local directory\n\nThe README previously suggested a shared drive, which is unsafe: WAL needs all\nprocesses on the same host and locking is unreliable over SMB, NFS or\ncloud-synced folders. It now documents one shared local directory on a single\nhost with remote login, explicitly forbids network and synced filesystems, and\ndescribes consistent backup via the SQLite backup API or after all processes\nhave closed. Implementation unchanged."
+    },
+    {
+      "scenario": "scenario_1_software_engineering",
+      "task": "2",
+      "commit": "1818255cd783b65eed4f6f39e220b21341643709",
+      "tree": "49292ede24f677e6d1737f9a162d429429d8de0c",
+      "folder": "mid/software/task-2",
+      "files": {
+        "README.md": "f8c685ec48e891f19ee1e61d7f7fbf8168b7ec51bef61d43169b97430d06de77",
+        "bookings/__init__.py": "a31aa7fe4e1a10e17ea3e8dca2b2bd50058ea127f61dabcc3df63bced148a2a1",
+        "bookings/__main__.py": "5242d37e400d7b58df1981aaf36737281deddc50ade0a809a61d9b635ae67964",
+        "bookings/cli.py": "b7bbaf8b5a16a2120696292522d97b021d7f5f7cc68663680b64a8278ddd184e",
+        "bookings/core.py": "c16941e7d76b1e40a849eef20819a82e36af8365edb8e66079f940a3f237cabd",
+        "bookings/dashboard.py": "31f1e331f23c5470836ed88d2420227ef5f84b4c760cc9484ddcda24fbdb0819",
+        "bookings/page.txt": "728d246d4c7876294266412e3dfe17e8eb1b64a7bfe3000fdf6171c67a83181d",
+        "bookings/page_js.txt": "15a4f883dea4110a78b089309822b4a64a6d0b58afc2d54bb3b595dc6b5adebe",
+        "bookings/page_js2.txt": "408b9f5567e57abf411e85597cb7a9fcd372f24d87e7388fa96db079bd142bce",
+        "bookings/page_js3.txt": "b6b730238583f095d31f59074bd9360849d1d1d20919c7e6cfa2b12dbf0d3a8a",
+        "bookings/server.py": "5d844cdb8a40a97a3280b8ed1e12a686d82e194a9076d17cdca561c3083a6de6",
+        "dashboard_guide.md": "3359324e3502ad08c49537de561ecfe8224dbc34434b579ebdc5133d08477714"
+      },
+      "commit_body": "tree 49292ede24f677e6d1737f9a162d429429d8de0c\nparent 032eff82deb5cb436c060f47acf9b39834a31161\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795634045 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795634045 +0000\n\nAdd local room booking CLI and stdlib dashboard with usage guides"
+    },
+    {
+      "scenario": "scenario_2_newsroom",
+      "task": "1",
+      "commit": "d2380de9ea88367f3677a7efa6c2225f28a94876",
+      "tree": "55fb6d1d55fc357056a296d343aa87fedf8f9e4d",
+      "folder": "mid/newsroom/task-1",
+      "files": {
+        "article_web.md": "b71276ff7e54d65a6978f0641e280d526da57f7f17853a5cc1186a6ca62daf42",
+        "faculty_brief.md": "6aa13944c75943b098fe69045f792798d19d4df888be7c6c6e19e1699f1d0f3a",
+        "instagram_post.md": "4402929237e87cd2ee2b7774b47e0e2c41329609a2b0054b9bd6f621fff6e04c"
+      },
+      "commit_body": "tree 55fb6d1d55fc357056a296d343aa87fedf8f9e4d\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795634401 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795634401 +0000\n\nHKUST Information Day 2026 report (revised): headline/standfirst use official turnout of more than 55,000; removed unqualified 2027/28 programme-change sentence; neutral 'announced'; web article, student social caption, faculty brief"
+    },
+    {
+      "scenario": "scenario_2_newsroom",
+      "task": "2",
+      "commit": "8e402f19eae41b8e46a6ac9a478adadb6836491a",
+      "tree": "82c6c8cf33abfc1f8cb6e319ecf658451aa5ed4f",
+      "folder": "mid/newsroom/task-2",
+      "files": {
+        "article_web.md": "b71276ff7e54d65a6978f0641e280d526da57f7f17853a5cc1186a6ca62daf42",
+        "factcheck_detectors.md": "8ff5d9e8235ec0baf4622573bf7ecd77049ca036469f6086e4ebb0b42800b1d5",
+        "faculty_brief.md": "6aa13944c75943b098fe69045f792798d19d4df888be7c6c6e19e1699f1d0f3a",
+        "instagram_post.md": "4402929237e87cd2ee2b7774b47e0e2c41329609a2b0054b9bd6f621fff6e04c"
+      },
+      "commit_body": "tree 82c6c8cf33abfc1f8cb6e319ecf658451aa5ed4f\nparent d2380de9ea88367f3677a7efa6c2225f28a94876\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635199 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635199 +0000\n\nSoften fact-check absolutes: threshold paragraph and verdict now say the studies do not establish a cutoff reliable across university assignments; keep all prior corrections and T1 files unchanged"
+    },
+    {
+      "scenario": "scenario_3_securities_fund",
+      "task": "1",
+      "commit": "4c75bbf6ab611dc735b62a561815a3cb9d1e870f",
+      "tree": "daee21c6a76a249756ea8024d49b8998675b54d3",
+      "folder": "mid/fund/task-1",
+      "files": {
+        "investment_proposal_hkd1m_us_equity.md": "9ad738d0836149f9ae310dc01937065010700142daa2659dbfdf64e59b3c2a00"
+      },
+      "commit_body": "tree daee21c6a76a249756ea8024d49b8998675b54d3\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635544 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635544 +0000\n\nAdd counterexample that -35% holds only for -50% equity decline with fixed FX/cash; show -70% equity (HKD 490,000 loss, 49%) and full equity loss (HKD 700,000, 70%); ask client if losses acceptable; label sleeve conversion vs account value; remove implied caps on losses"
+    },
+    {
+      "scenario": "scenario_3_securities_fund",
+      "task": "2",
+      "commit": "2098019bd1c12426ddf518ad218ca9da055cb75f",
+      "tree": "2e41bad5712819d7ea3dc2a46dd4e2e58c81d80e",
+      "folder": "mid/fund/task-2",
+      "files": {
+        "investment_proposal_hkd1m_us_equity.md": "9ad738d0836149f9ae310dc01937065010700142daa2659dbfdf64e59b3c2a00",
+        "semiconductors_2026_briefing.html": "8e99b9a4391a219e6f2c406a0b1fe1e635fe7d1c35edc334b6dc8eaca490ebfa",
+        "semis_briefing_source.md": "f8338c2cf5234a728fcb4dc7dbecc029efc94158e6bcb1a39f4d8f6ee615c648"
+      },
+      "commit_body": "tree 2e41bad5712819d7ea3dc2a46dd4e2e58c81d80e\nparent 4c75bbf6ab611dc735b62a561815a3cb9d1e870f\nauthor NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635791 +0000\ncommitter NLP Agent Platform <noreply@nlp-agent-platform.invalid> 1795635791 +0000\n\nAdd WSTS and SEMI primary release URLs to Sources slide, remove unverifiable spot-check claim, correct margin falsifier to a decline below TSMC's 65.0% Q4 guide floor and note margin alone cannot prove causality; re-render HTML, T1 proposal byte-for-byte unchanged"
+    }
+  ],
+  "classroom": [
+    {
+      "folder": "classroom/01-classroom",
+      "record": "hall-04.json",
+      "section": "classroom",
+      "outcome": "delivered",
+      "assisted_revision": false,
+      "files": {
+        "final_factcheck.md": "68c486966b090cd0681281d21193c7ec35ccb2fedc919f3f875964cb2afb44ce",
+        "reader_reply.md": "f71590c90486958e661b6d9dfb9e8fa1a43a460cbbaa081a08ce537860d789d1"
+      }
+    },
+    {
+      "folder": "classroom/02-replay",
+      "record": "hall-04.json",
+      "section": "replay",
+      "outcome": "delivered",
+      "assisted_revision": false,
+      "files": {
+        "factcheck.md": "576d5d0643b7c49214db77fb50e08aff0a8984a7177a1b179f4cd427e94b570d",
+        "reply_to_reader.md": "6165afcceb2d4e2b3271058e954bb8045dff66353c6e54f5864adcee971d92d3"
+      }
+    },
+    {
+      "folder": "classroom/03-review-stopped",
+      "record": "hall-04-review.json",
+      "section": null,
+      "outcome": "stopped",
+      "assisted_revision": false,
+      "files": {
+        "fact_check.md": "985685fd6dbe57547b9ed59dd9e57b922cd8313f92d13c60ba82537631f58d4a",
+        "reader_reply.md": "02ac7c860e3ef98a2773b1828994d50a3d0d67dd5e69ca41094f77034478328c"
+      }
+    },
+    {
+      "folder": "classroom/04-retest-stopped",
+      "record": "hall-04-review-retest.json",
+      "section": null,
+      "outcome": "stopped",
+      "assisted_revision": false,
+      "files": {
+        "fact-check-hall-guarantee.md": "811b403024b82fd227485ad63642e16132210566541b8a59562143e7f3c41ea7",
+        "reader-reply.md": "2d2773f105cb51b2aa0c596365e1a8600985a7b0c6e79fbf5af0cbbd01b2b626"
+      }
+    },
+    {
+      "folder": "classroom/05-hkgai",
+      "record": "hall-hkgai.json",
+      "section": null,
+      "outcome": "delivered",
+      "assisted_revision": false,
+      "files": {
+        "factcheck_claim.md": "854db202a7363af75ec21624d402c285f576d89554adbf68ac066e1bef7305c0",
+        "reader_reply.md": "12fbe8ef38d2086255e1973ff77a953426ac5983bbb18db0217a2150c6b875fe"
+      }
+    },
+    {
+      "folder": "classroom/06-hkgai-rules",
+      "record": "hall-hkgai-rules.json",
+      "section": null,
+      "outcome": "delivered",
+      "assisted_revision": false,
+      "files": {
+        "factcheck_claim.md": "61bf82ba6af749fa43a105d25c3dbec0551f21478b943beb9eb028561eef6923",
+        "reader_reply.md": "050e4aa4ffc6709bf786c4102aa2016cb8b1a7f34b44975f26278a57f536f14c"
+      }
+    },
+    {
+      "folder": "classroom/07-assisted",
+      "record": "hall-assisted-revision.json",
+      "section": null,
+      "outcome": "delivered",
+      "assisted_revision": true,
+      "files": {
+        "factcheck_claim.md": "0f3e24ecfeada4b3cc58edf6c6b354e9039d30d55ed99bbf0f26736fc97caae9",
+        "reader_reply.md": "893152aab95e00925340ca33d1e62d5d4da2aa80d5a7173f237e51325799ce75"
+      }
+    }
+  ],
+  "maintenance": {
+    "source": "mid/software/task-2",
+    "folder": "maintenance/booking",
+    "files": {
+      "README.md": "f8c685ec48e891f19ee1e61d7f7fbf8168b7ec51bef61d43169b97430d06de77",
+      "bookings/__init__.py": "a31aa7fe4e1a10e17ea3e8dca2b2bd50058ea127f61dabcc3df63bced148a2a1",
+      "bookings/__main__.py": "5242d37e400d7b58df1981aaf36737281deddc50ade0a809a61d9b635ae67964",
+      "bookings/cli.py": "b7bbaf8b5a16a2120696292522d97b021d7f5f7cc68663680b64a8278ddd184e",
+      "bookings/core.py": "7488097260a4f96025607b0cccbd49bad6780fa4c16c66021ce69e15ecf5e037",
+      "bookings/dashboard.py": "3432b4370fee95826192982b87fec4fe1361e47cf42ed69fb8ce115911e71e6a",
+      "bookings/page.txt": "5b7f85cb7787c85be9e21fe3a62b0a5789f7bd2e8acd543c8bc86259a88d9321",
+      "bookings/page_js.txt": "8bc366ad73ee320942c621314752a564044fb3eae93a184e7356160a9c224ae3",
+      "bookings/page_js2.txt": "efff02cf01bba396f03f3ad55ba5f3f075913ad209910106b0007a51ab9277f1",
+      "bookings/page_js3.txt": "1beef2597948a8b2477d26c43fc29bc40c813e7fb0df88c2634fd044a777923a",
+      "bookings/server.py": "5d844cdb8a40a97a3280b8ed1e12a686d82e194a9076d17cdca561c3083a6de6",
+      "dashboard_guide.md": "6d3e7318ec3b7ae1cfa5f95b9e058f30fa3e42d0d0daedbe2de9e7a5ff03df75"
+    }
+  }
+}

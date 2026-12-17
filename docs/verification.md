@@ -96,6 +96,17 @@ uv run --locked python experiments/memory_transfer_probe.py
 uv run --locked pytest -q tests/test_transfer_probe.py tests/test_report_evidence.py
 ```
 
+## 不依赖远端仓库核对交付文件
+
+在代码仓库中运行第一条命令，核对[中期六个冻结版本](results/release-index.json)、[角色回传记录](results/mid-returns.json)、课堂输出摘要和预约修正版清单。解压提交包后，在首次运行预约样例之前执行第二条命令，以免生成的缓存文件影响核对。核对程序只把交付文件作为字节读取，无需网络、密钥或第三方依赖。
+
+```sh
+python3 -I -S experiments/verify_release.py
+python3 -I -S experiments/verify_release.py --artifacts artifacts
+```
+
+完整检查核对 54 个文件的 SHA-256，并按 Git 的文件模式、目录排序和对象格式重算六棵树与提交摘要。这些提交由运行时在各任务的交付仓库中生成。学生开发历史另见[终端截图](contributions.md)。摘要验证文件与已公布的记录一致，不能替代内容审读或第三方签名。
+
 ## 提交材料边界
 
 [预约修正版](../experiments/booking_regression/README.md)单独核验。提交前另外核对正式终测、课程准许的模型、仓库可访问性、实际贡献和最新 Git 历史截图。用工作台查看归档页面，缺少本机会话的机器仍可下载已收录的成果。使用经过筛选的文件清单打包，避免包含密钥和私人历史。

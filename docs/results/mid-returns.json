@@ -1,0 +1,200 @@
+{
+  "scope": "26 November paired run. Parent reviews are separate from project-level human verdicts.",
+  "report_commit": "dacc55624d189a20b7cc7a60032657b629d74c91",
+  "suite_fingerprint": "ed39646f4b08552555d9b2bb807da14e25eb4b554523aabcf8f5b2f823cc82ae",
+  "delivery_rate": 1.0,
+  "tasks": [
+    {
+      "scenario": "scenario_1_software_engineering",
+      "task_id": "1",
+      "position": 1,
+      "frozen_release": "032eff82deb5cb436c060f47acf9b39834a31161",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 97,
+      "wall_seconds": 462.55522,
+      "wait_seconds": 60.822771,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "dev",
+          "to": "lead",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "qa",
+          "to": "lead",
+          "via": "text",
+          "verdict": "accepted"
+        },
+        {
+          "from": "release",
+          "to": "lead",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "scenario": "scenario_1_software_engineering",
+      "task_id": "2",
+      "position": 2,
+      "frozen_release": "1818255cd783b65eed4f6f39e220b21341643709",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 181,
+      "wall_seconds": 1473.472244,
+      "wait_seconds": 45.478704,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "dev",
+          "to": "lead",
+          "via": "text",
+          "verdict": "accepted"
+        },
+        {
+          "from": "dev",
+          "to": "lead",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "release",
+          "to": "dev",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "scenario": "scenario_2_newsroom",
+      "task_id": "1",
+      "position": 3,
+      "frozen_release": "d2380de9ea88367f3677a7efa6c2225f28a94876",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 57,
+      "wall_seconds": 274.259797,
+      "wait_seconds": 17.557463,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "reporter",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "reporter",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "reporter",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "editor",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "scenario": "scenario_2_newsroom",
+      "task_id": "2",
+      "position": 4,
+      "frozen_release": "8e402f19eae41b8e46a6ac9a478adadb6836491a",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 33,
+      "wall_seconds": 583.696282,
+      "wait_seconds": 46.278583,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "fact_checker",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "reporter",
+          "to": "chief_editor",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "scenario": "scenario_3_securities_fund",
+      "task_id": "1",
+      "position": 5,
+      "frozen_release": "4c75bbf6ab611dc735b62a561815a3cb9d1e870f",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 52,
+      "wall_seconds": 320.421682,
+      "wait_seconds": 57.486239,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "research",
+          "to": "fund_manager",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "risk",
+          "to": "fund_manager",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "marketing",
+          "to": "fund_manager",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    },
+    {
+      "scenario": "scenario_3_securities_fund",
+      "task_id": "2",
+      "position": 6,
+      "frozen_release": "2098019bd1c12426ddf518ad218ca9da055cb75f",
+      "execution_commit": "f51d1d455b61346c8711f632cad45cfea9611a9b",
+      "requests": 40,
+      "wall_seconds": 244.139442,
+      "wait_seconds": 73.292112,
+      "provider": "deepseek",
+      "deployment": null,
+      "verdict": "accepted",
+      "returns": [
+        {
+          "from": "research",
+          "to": "fund_manager",
+          "via": "tool",
+          "verdict": "accepted"
+        },
+        {
+          "from": "risk",
+          "to": "fund_manager",
+          "via": "tool",
+          "verdict": "accepted"
+        }
+      ]
+    }
+  ]
+}
