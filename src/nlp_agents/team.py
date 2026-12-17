@@ -27,6 +27,7 @@ from threading import get_ident
 from typing import Any, Protocol
 
 from nlp_agents import peer_review
+from nlp_agents import review_rules as file_rules
 from nlp_agents.experience import ExperienceError, ExperienceStore
 from nlp_agents.git_service import (
     DEFAULT_MAX_FILE_BYTES as DEFAULT_GIT_MAX_FILE_BYTES,
@@ -158,6 +159,7 @@ _SERVICE_CONFIG_DEFAULTS: dict[str, object] = {
     "git_max_total_bytes": DEFAULT_GIT_MAX_TOTAL_BYTES,
     "html_tasks": [],
     "reviewers": [],
+    "review_rules": {},
 }
 
 
@@ -1025,6 +1027,8 @@ def _validate_state(state: object) -> dict:
         raise TeamError("Config must be an object", "invalid_state")
     if not peer_review.valid_reviewers(config["reviewers"], role_ids):
         raise TeamError("Invalid peer reviewer selection", "invalid_state")
+    if not file_rules.valid(config["review_rules"], set(task_ids), config["reviewers"]):
+        raise TeamError("Invalid file requirements", "invalid_state")
     for key in (
         "require_execution_approval",
         "max_history_messages",
@@ -1418,6 +1422,7 @@ class TeamRuntime:
         git_max_total_bytes: int = DEFAULT_GIT_MAX_TOTAL_BYTES,
         allow_html_tasks: list[str] | None = None,
         reviewers: list[str] | None = None,
+        review_rules: dict | None = None,
         force: bool = False,
     ) -> TeamRuntime:
         _positive_int("max_requests", max_requests)
@@ -1457,6 +1462,9 @@ class TeamRuntime:
         if len(peers) > max_hops:
             raise TeamError("Insufficient delegation limit for review", "invalid_reviewers")
         known_task_ids = {task.task_id for task in scenario.tasks}
+        rules = {} if review_rules is None else review_rules
+        if not file_rules.valid(rules, known_task_ids, peers):
+            raise TeamError("Check task IDs, review roles and file requirements", "invalid_review_rules")
         html_tasks: list[str] = []
         raw_html_tasks = [] if allow_html_tasks is None else allow_html_tasks
         if not isinstance(raw_html_tasks, list):
@@ -1508,6 +1516,7 @@ class TeamRuntime:
                 "git_max_total_bytes": git_max_total_bytes,
                 "html_tasks": html_tasks,
                 "reviewers": list(peers),
+                "review_rules": copy.deepcopy(rules),
             },
             "code": _recorded_code_metadata(),
             "exports": [],
@@ -2123,6 +2132,12 @@ class TeamRuntime:
         if experience_context:
             system = f"{system}\n\n{experience_context}"
         system = f"{system}\n\n{self._harness_context(agent_id, item)}"
+        if item and (
+            (item.get("kind") == "task" and agent_id == self.state["scenario"]["roles"][0]["agent_id"])
+            or peer_review.assigned(self.state, item)
+        ):
+            rules = self.state["config"]["review_rules"].get(item["task_id"], {})
+            system += file_rules.guidance(rules)
         history = copy.deepcopy(agent["messages"][-limit:])
         # Old sessions may contain one tool message whose content is itself the
         # wire envelope. Copy-and-unwrap only that exact envelope; saved history
@@ -2823,6 +2838,9 @@ class TeamRuntime:
                 "error": "Include every previously reviewed file in this revision.",
             }
         counts = peer_review.file_counts(texts)
+        rules = config["review_rules"].get(task_id, {})
+        if problem := file_rules.problems(rules, texts, counts):
+            return problem
         packet = peer_review.PACKET_PREFIX + json.dumps(
             {"files": texts, "counts": counts}, ensure_ascii=False
         )
@@ -2844,6 +2862,7 @@ class TeamRuntime:
             task_id=task_id,
             status="requested",
             files=hashes,
+            rules_sha256=file_rules.fingerprint(rules),
             delegations=refs,
             private=True,
         )

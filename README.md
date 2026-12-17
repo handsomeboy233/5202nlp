@@ -127,6 +127,23 @@ uv run nlp-team export --session runs/midtest/software/session.json \
 
 每轮每位审稿人至少占用一次模型请求和一次委派，负责人还需请求模型完成送审和交付。默认整个会话最多委派 6 次，普通委派与复审共用额度。请根据题数、审稿人数和预计修改次数设置预算。例如，两名审稿人需要保留至少四个回合。错过送审时机后，界面显示剩余额度和所需回合数，系统保留进度，不会自动加额。负责人自行选择送审范围，首次漏选的文件无法得到复核保证。
 
+#### 可选的逐文件检查
+
+运行 `nlp-team init` 时可配合 `--reviewer` 传入 `--review-rules rules.json`。下面的例子要求第一题同时送审一份公告和一份短答。第二题仍保留角色审稿，文件由负责人选择。
+
+```json
+{
+  "1": {
+    "bulletin.md": {"min_words": 40, "max_words": 80, "required_phrase": "Training only"},
+    "reply.txt": {"max_words": 30, "required_phrase": "Training only"}
+  }
+}
+```
+
+规则按任务编号隔离。每个列出的文件都要提交，不能另加私人笔记。字数按空白拆分，只计含英文字母或数字的项，包括标题和表格。必备短语按完整词组匹配，忽略大小写，归一化空白与全半角。Markdown 的链接地址、注释和代码不作声明证据。这是措辞和篇幅检查，事实准确性、否定语义、读者能否理解仍需审读。仅当委托人明确需要固定用语时启用。
+
+检查失败时只给负责人返回文件名、规则与问题，尚未分发稿件或扣减委派次数。校验通过后，系统将规则摘要和文件摘要与本轮审稿绑定。若修改规则，须新建会话。检查失败仍消耗产生此次送审动作的模型请求。详见[工作台接口](docs/chat_api_contract.md)和[回归测试](tests/test_review_rules.py)。
+
 ### 失败诊断与显式 `retry-task` 恢复
 
 2026-11-16 的一个真实 HKGAI session（不是本仓库测试的成功案例）：第一次请求检查 workspace，人工批准后 `execute_python` 成功返回 exit0（workspace 为空）；第二次响应 `completion_tokens=512`（当时 per-request cap 为 512），既没有 `content` 也没有 `tool_calls`。运行时记录 `invalid_model_reply`，task 1 变为 `failed`，`active_item=None`，`queue=[]`，`requests_used=2`，全局 `max_requests=12`，usage total=3936。该 session 当时未保存 `finish_reason`，因此不能事后断言其值。**已完成的工具调用和人工审批不得重跑。**

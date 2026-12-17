@@ -30,7 +30,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from markdown_it import MarkdownIt
 
-from nlp_agents import peer_review, slides
+from nlp_agents import peer_review, review_rules, slides
 from nlp_agents.experience import ExperienceError
 from nlp_agents.git_service import (
     TOKEN_ENV,
@@ -814,6 +814,10 @@ class ChatApplication:
             reviewers, [role.agent_id for role in self.scenarios[profile].roles]
         ):
             raise APIError(400, "invalid_reviewers", "请选择不同的审稿人，负责人不能审核自己的稿件")
+        rules = body.get("review_rules", {})
+        task_ids = {task.task_id for task in self.scenarios[profile].tasks}
+        if not review_rules.valid(rules, task_ids, reviewers):
+            raise APIError(400, "invalid_review_rules", "请检查审稿人、任务编号和交付文件要求")
         if reviewers and max_requests < len(reviewers) + 2:
             raise APIError(400, "review_budget", "请为送审、每位审稿人和最终交付各预留一次请求")
         require_approval = body.get("require_execution_approval", False)
@@ -882,6 +886,7 @@ class ChatApplication:
                     sandbox_factory=self.sandbox_factory,
                     require_execution_approval=require_approval,
                     reviewers=reviewers,
+                    review_rules=rules,
                     max_requests=max_requests,
                     max_steps=max(DEFAULT_MAX_STEPS, max_requests * 3),
                     max_output_tokens=WEB_INITIAL_OUTPUT_TOKENS,

@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from nlp_agents import review_rules
 from nlp_agents.experience import ExperienceError
 from nlp_agents.providers import DeepSeekProvider, ProviderError, SchoolProvider
 from nlp_agents.scenario import ScenarioError, inspect_scenario, list_scenarios
@@ -178,6 +179,21 @@ def _load_runtime(args: argparse.Namespace, *, needs_provider: bool) -> TeamRunt
     return runtime
 
 
+def _load_review_rules(filename: str | None) -> dict:
+    if filename is None:
+        return {}
+    try:
+        with Path(filename).expanduser().open("rb") as source:
+            raw = source.read(review_rules.MAX_RULE_BYTES + 1)
+        if len(raw) <= review_rules.MAX_RULE_BYTES:
+            rules = parse_json(raw.decode("utf-8"))
+            if isinstance(rules, dict) and rules:
+                return rules
+    except (ValueError, OSError):
+        pass
+    raise TeamError("Expected a nonempty UTF-8 rules object up to 8 KiB", "invalid_review_rules")
+
+
 def _init(args: argparse.Namespace) -> int:
     runtime = TeamRuntime.create(
         args.session,
@@ -198,6 +214,7 @@ def _init(args: argparse.Namespace) -> int:
         max_tool_calls=args.max_tool_calls,
         max_hops=args.max_hops,
         reviewers=args.reviewer,
+        review_rules=_load_review_rules(args.review_rules),
         max_depth=args.max_depth,
         script_file=args.script_file,
         allow_web=args.allow_web,
@@ -406,6 +423,10 @@ def build_parser() -> argparse.ArgumentParser:
     init.add_argument(
         "--reviewer", action="append", default=[], metavar="ROLE_ID",
         help="Require this peer to approve selected text files before delivery. Repeat per role.",
+    )
+    init.add_argument(
+        "--review-rules", metavar="JSON_FILE",
+        help="Per-task file names, word ranges and required phrases. Use with --reviewer.",
     )
     init.add_argument("--max-hops", type=int, default=DEFAULT_MAX_HOPS)
     init.add_argument("--max-depth", type=int, default=DEFAULT_MAX_DEPTH)
