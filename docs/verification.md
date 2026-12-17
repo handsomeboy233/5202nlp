@@ -40,7 +40,7 @@ uv run --locked nlp-evaluate --scenario-dir runs/independent/suite --session run
 NLP_UI_TESTS=1 uv run pytest -q tests/test_peer_review.py tests/test_review_rules.py tests/test_rolling_web.py
 ```
 
-测试通过合成角色检查模型收到的题面、稿件和工具权限，覆盖短历史、退回重审、修订、预算不足、存档损坏和文件变更。浏览器用例切换团队并检查发送的审稿人列表。`nlp-evaluate` 的 `peer_review` 计数按送审轮次汇总，含未决定的委派和全票批准的轮次。文件后续发生变动不追溯删除历史决定。该统计独立于子任务验收和用户验收。若有操作者发起的轮次，另列 `operator_rounds`。通过 CLI 明确执行 `queue-review` 才能在错过送审窗口后将预先指定的文件交给审稿人。参见[文件规则及恢复](../README.md#可选的逐文件检查)。
+测试通过合成角色检查模型收到的题面、稿件和工具权限，覆盖短历史、退回重审、修订、预算不足、存档损坏和文件变更。浏览器用例切换团队并检查发送的审稿人列表。`nlp-evaluate` 的 `peer_review` 计数按送审轮次汇总，含未决定的委派和全票批准的轮次。文件后续发生变动不追溯删除历史决定。该统计独立于子任务验收和用户验收。若有操作者发起的轮次，另列 `operator_rounds`。通过 CLI 明确执行 `queue-review` 才能在错过送审窗口后将预先指定的文件交给审稿人。参见[文件规则及恢复](cli_guide.md#可选的逐文件检查)。
 
 ## 题库与会话
 

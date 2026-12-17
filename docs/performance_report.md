@@ -304,7 +304,7 @@ uv run nlp-evaluate \
 | 模型请求 | 299 | 460 |
 | 12 分钟内交付 | 6/6 | 5/6 |
 
-房间使用仪表盘的用时从 3 分 58 秒增至 24 分 33 秒。统计函数、页面服务和跨小时分摊均经历返修。新闻事实核查从发题到恢复自动运行等待约 6 分 44 秒，已计入该题用时。这次单人辅助复跑验证了独立记账与交付保留，整体耗时和模型用量均上升。逐题对照收录了两轮的计量口径、操作员参与、真实会话和冻结稿。[归档启动说明](../README.md#verify-the-submitted-outputs) · [完整对照与六份验收记录](../src/nlp_agents/web_ui/midtest_artifacts/paired-comparison.md)
+房间使用仪表盘的用时从 3 分 58 秒增至 24 分 33 秒。统计函数、页面服务和跨小时分摊均经历返修。新闻事实核查从发题到恢复自动运行等待约 6 分 44 秒，已计入该题用时。这次单人辅助复跑验证了独立记账与交付保留，整体耗时和模型用量均上升。逐题对照收录了两轮的计量口径、操作员参与、真实会话和冻结稿。[归档启动说明](cli_guide.md#工作台与中期归档) · [完整对照与六份验收记录](../src/nlp_agents/web_ui/midtest_artifacts/paired-comparison.md)
 
 11 月 26 日依据原有复核记录，已对本轮六道根任务逐题登记人工验收。评测器现计为 **6/6 ACCEPTED**，每条结论关联最终交付的 Git 提交。登记沿用原会话的 460 次模型请求与 3,358.544667 秒交付耗时。[六条验收登记记录](evidence/paired-midtest-human-verdicts.json) · [评测器逐题报告](../src/nlp_agents/web_ui/midtest_artifacts/paired-evaluation.md) · [中期配对结果](results/mid-paired.json)
 
