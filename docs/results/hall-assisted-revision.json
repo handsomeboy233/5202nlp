@@ -1,0 +1,224 @@
+{
+  "scope": "Editorial follow-up on an isolated copy of the same case. The first 12 requests are exactly the file-rules delivery and count once. Neither pause is a new test. No automated acceptance.",
+  "source_run": "hall-hkgai-rules.json",
+  "source_hashes": {
+    "01_role_initialization.md": "b61a676eabba492cf85dbb802e86a4f82de9b245638c789ece73833ac5a3bb2a",
+    "02_task.md": "552150a0d78e6691955cf917e91c81c217ba07d6a3c31f26980b39e1d8798e61"
+  },
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "http_200_matching_model": 24,
+  "stages": [
+    {
+      "phase": "Initial delivery",
+      "executing_commit": "67a08d5f3411b3b3159c09b43b0fd3f498059bbd",
+      "begin_hkt": "2026-12-17T18:04:35.393018+08:00",
+      "end_hkt": "2026-12-17T18:04:54.706117+08:00",
+      "seconds_between_events": 19.313099,
+      "calls_added": 12,
+      "calls_used": 12,
+      "max_calls": 18,
+      "token_stop_before_wave": 120000,
+      "usage_added": {
+        "total_tokens": 59884,
+        "prompt_tokens": 55879,
+        "completion_tokens": 4005
+      },
+      "status": "delivered",
+      "pause_reason": null,
+      "feedback_from_development_assistant": false,
+      "review_initiator": "lead",
+      "decisions": {
+        "fact_checker": "approve",
+        "editor": "approve"
+      }
+    },
+    {
+      "phase": "Editing feedback",
+      "executing_commit": "67a08d5f3411b3b3159c09b43b0fd3f498059bbd",
+      "begin_hkt": "2026-12-17T18:06:27.652646+08:00",
+      "end_hkt": "2026-12-17T18:06:42.300321+08:00",
+      "seconds_between_events": 14.647675,
+      "calls_added": 6,
+      "calls_used": 18,
+      "max_calls": 18,
+      "token_stop_before_wave": 120000,
+      "usage_added": {
+        "total_tokens": 61659,
+        "prompt_tokens": 59077,
+        "completion_tokens": 2582
+      },
+      "status": "budget_exhausted",
+      "pause_reason": "request_budget",
+      "feedback_from_development_assistant": true,
+      "review_initiator": null,
+      "decisions": {}
+    },
+    {
+      "phase": "Raise limit and resume",
+      "executing_commit": "ec5aefb940ab98014f93c192769a9324236eac6a",
+      "begin_hkt": "2026-12-17T18:13:21.581045+08:00",
+      "end_hkt": "2026-12-17T18:13:32.327051+08:00",
+      "seconds_between_events": 10.746006,
+      "calls_added": 3,
+      "calls_used": 21,
+      "max_calls": 24,
+      "token_stop_before_wave": 190000,
+      "usage_added": {
+        "total_tokens": 39153,
+        "prompt_tokens": 37162,
+        "completion_tokens": 1991
+      },
+      "status": "budget_exhausted",
+      "pause_reason": "review_budget",
+      "feedback_from_development_assistant": true,
+      "review_initiator": null,
+      "decisions": {}
+    },
+    {
+      "phase": "Operator queues both files",
+      "executing_commit": "ff5ed6a440e93b19ceb7226590e4c65f5c5dda0d",
+      "begin_hkt": "2026-12-17T18:16:44.142809+08:00",
+      "end_hkt": "2026-12-17T18:16:50.856663+08:00",
+      "seconds_between_events": 6.713854,
+      "calls_added": 3,
+      "calls_used": 24,
+      "max_calls": 24,
+      "token_stop_before_wave": 190000,
+      "usage_added": {
+        "total_tokens": 24280,
+        "prompt_tokens": 22431,
+        "completion_tokens": 1849
+      },
+      "status": "delivered",
+      "pause_reason": null,
+      "feedback_from_development_assistant": false,
+      "review_initiator": "operator",
+      "decisions": {
+        "fact_checker": "approve",
+        "editor": "approve"
+      }
+    }
+  ],
+  "additional_requests": 12,
+  "additional_tokens": 125092,
+  "elapsed_revision_to_delivery_seconds": 623.204017,
+  "revision_active_stage_seconds": 32.107535,
+  "original_assignment_to_last_delivery_including_pauses": 735.463631,
+  "candidate": {
+    "role": "chief_editor",
+    "count": 1,
+    "status": "candidate",
+    "lesson_sha256": "a86da33a9acef0d6add8ed1d67e440b107595c43fe9df439f2571ec7bf633bf5",
+    "evidence_included": false,
+    "retrieved_in_this_run": false
+  },
+  "review": {
+    "status": "approved",
+    "reviewers": [
+      "fact_checker",
+      "editor"
+    ],
+    "decisions": {
+      "editor": "approve",
+      "fact_checker": "approve"
+    },
+    "file_count": 2
+  },
+  "artifacts": [
+    {
+      "name": "factcheck_claim.md",
+      "sha256": "0f3e24ecfeada4b3cc58edf6c6b354e9039d30d55ed99bbf0f26736fc97caae9",
+      "bytes": 3039,
+      "whitespace_fields": 466,
+      "fields_with_letters_or_digits": 452,
+      "mock_label": true,
+      "in_latest_review": true
+    },
+    {
+      "name": "reader_reply.md",
+      "sha256": "893152aab95e00925340ca33d1e62d5d4da2aa80d5a7173f237e51325799ce75",
+      "bytes": 467,
+      "whitespace_fields": 73,
+      "fields_with_letters_or_digits": 73,
+      "mock_label": true,
+      "in_latest_review": true
+    }
+  ],
+  "task": {
+    "position": 1,
+    "source_fingerprint": "cd2e9a18ecbc722cb53b2cca457841249f11204d31c8bd5b527e5289482b8c71",
+    "status": "UNREVIEWED",
+    "delivered": true,
+    "verdict": "unreviewed",
+    "wall_seconds": 735.463631,
+    "human_wait_seconds": null,
+    "ongoing": false,
+    "requests_used": 24,
+    "failure": null
+  },
+  "aggregate": {
+    "sessions": 1,
+    "requests_used": 24,
+    "max_requests": 24,
+    "steps_used": 24,
+    "max_steps": 192,
+    "human_wait_seconds": 0.0,
+    "ongoing_human_wait_seconds": 0.0,
+    "usage": {
+      "prompt_tokens": 174549,
+      "completion_tokens": 10427,
+      "total_tokens": 184976,
+      "unknown_calls": 0
+    }
+  },
+  "peer_review": {
+    "sessions": 1,
+    "rounds": 2,
+    "assignments": 4,
+    "approvals": 4,
+    "revision_requests": 0,
+    "without_decision": 0,
+    "approved_rounds": 2,
+    "operator_rounds": 1
+  },
+  "subtask_returns": {
+    "delegations": 4,
+    "returned": 4,
+    "explicit": 4,
+    "text": 0,
+    "failed": 0,
+    "pending": 0,
+    "rate": 1.0,
+    "timed": 4,
+    "mean_seconds": 3.803098
+  },
+  "subtask_acceptance_rate": {
+    "accepted": 0,
+    "rejected": 0,
+    "unreviewed": 4,
+    "failed": 0,
+    "status": "unavailable",
+    "reason": "No parent or human review was recorded for the assigned subtasks.",
+    "delegations": 4,
+    "rate": null,
+    "reviewed_rate": null,
+    "human_reviews": 0,
+    "parent_reviews": 0
+  },
+  "memory_usage": {
+    "prepared": 24,
+    "with_lessons": 0,
+    "lesson_occurrences": 0,
+    "unobserved_requests": 0
+  },
+  "tool_observations": {
+    "events": 26,
+    "recorded_errors": 2,
+    "matched": 26,
+    "false_ok": 0,
+    "timeouts_as_ok": 0,
+    "nonzero_as_ok": 0,
+    "other_as_ok": 0,
+    "unverified": 0
+  }
+}

@@ -1,0 +1,153 @@
+{
+  "scope": "One previously seen classroom case, package 4. The original reply may be replayed for rating or audience clarification only.",
+  "tested_commit": "67a08d5f3411b3b3159c09b43b0fd3f498059bbd",
+  "source_hashes": {
+    "01_role_initialization.md": "b61a676eabba492cf85dbb802e86a4f82de9b245638c789ece73833ac5a3bb2a",
+    "02_task.md": "552150a0d78e6691955cf917e91c81c217ba07d6a3c31f26980b39e1d8798e61"
+  },
+  "suite_fingerprint": "86d62fd51e488e901274a3f72db70c0ab6fd3cd81d72767f217b4452b57831e4",
+  "start_hkt": "2026-12-17T18:04:35.393018+08:00",
+  "stop_hkt": "2026-12-17T18:04:54.706117+08:00",
+  "model": "t2_hkgai-v3_fp8_1m_e7",
+  "http_200_matching_model": 12,
+  "task": {
+    "position": 1,
+    "source_fingerprint": "cd2e9a18ecbc722cb53b2cca457841249f11204d31c8bd5b527e5289482b8c71",
+    "status": "UNREVIEWED",
+    "delivered": true,
+    "verdict": "unreviewed",
+    "wall_seconds": 19.313082,
+    "human_wait_seconds": null,
+    "ongoing": false,
+    "requests_used": 12,
+    "failure": null
+  },
+  "wall_less_human_wait_seconds": null,
+  "max_requests": 18,
+  "stop_starting_at_tokens": 120000,
+  "timeout_seconds": 75.0,
+  "max_output_tokens": 4096,
+  "turns": {
+    "chief_editor": 10,
+    "editor": 1,
+    "fact_checker": 1,
+    "reporter": 0
+  },
+  "review": {
+    "status": "approved",
+    "reviewers": [
+      "fact_checker",
+      "editor"
+    ],
+    "decisions": {
+      "editor": "approve",
+      "fact_checker": "approve"
+    },
+    "file_count": 2
+  },
+  "artifacts": [
+    {
+      "name": "factcheck_claim.md",
+      "sha256": "61bf82ba6af749fa43a105d25c3dbec0551f21478b943beb9eb028561eef6923",
+      "bytes": 2923,
+      "whitespace_fields": 446,
+      "fields_with_letters_or_digits": 435,
+      "mock_label": true,
+      "in_latest_review": true
+    },
+    {
+      "name": "reader_reply.md",
+      "sha256": "050e4aa4ffc6709bf786c4102aa2016cb8b1a7f34b44975f26278a57f536f14c",
+      "bytes": 520,
+      "whitespace_fields": 83,
+      "fields_with_letters_or_digits": 83,
+      "mock_label": true,
+      "in_latest_review": true
+    }
+  ],
+  "replayed_clarifications": 0,
+  "approvals": [],
+  "memory_records": {
+    "chief_editor": 0,
+    "editor": 0,
+    "fact_checker": 0,
+    "reporter": 0
+  },
+  "aggregate": {
+    "sessions": 1,
+    "requests_used": 12,
+    "max_requests": 18,
+    "steps_used": 12,
+    "max_steps": 192,
+    "human_wait_seconds": 0.0,
+    "ongoing_human_wait_seconds": 0.0,
+    "usage": {
+      "prompt_tokens": 55879,
+      "completion_tokens": 4005,
+      "total_tokens": 59884,
+      "unknown_calls": 0
+    }
+  },
+  "peer_review": {
+    "sessions": 1,
+    "rounds": 1,
+    "assignments": 2,
+    "approvals": 2,
+    "revision_requests": 0,
+    "without_decision": 0,
+    "approved_rounds": 1
+  },
+  "subtask_returns": {
+    "delegations": 2,
+    "returned": 2,
+    "explicit": 2,
+    "text": 0,
+    "failed": 0,
+    "pending": 0,
+    "rate": 1.0,
+    "timed": 2,
+    "mean_seconds": 2.667573
+  },
+  "subtask_acceptance_rate": {
+    "accepted": 0,
+    "rejected": 0,
+    "unreviewed": 2,
+    "failed": 0,
+    "status": "unavailable",
+    "reason": "No parent or human review was recorded for the assigned subtasks.",
+    "delegations": 2,
+    "rate": null,
+    "reviewed_rate": null,
+    "human_reviews": 0,
+    "parent_reviews": 0
+  },
+  "memory_usage": {
+    "prepared": 12,
+    "with_lessons": 0,
+    "lesson_occurrences": 0,
+    "unobserved_requests": 0
+  },
+  "tool_observations": {
+    "events": 12,
+    "recorded_errors": 1,
+    "matched": 12,
+    "false_ok": 0,
+    "timeouts_as_ok": 0,
+    "nonzero_as_ok": 0,
+    "other_as_ok": 0,
+    "unverified": 0
+  },
+  "review_rules": {
+    "1": {
+      "factcheck_claim.md": {
+        "max_words": 500,
+        "min_words": 400,
+        "required_phrase": "mock"
+      },
+      "reader_reply.md": {
+        "max_words": 120,
+        "required_phrase": "mock"
+      }
+    }
+  }
+}

@@ -17,10 +17,10 @@ uv build --wheel
 ## 复核流程
 
 ```bash
-NLP_UI_TESTS=1 uv run pytest -q tests/test_peer_review.py tests/test_rolling_web.py
+NLP_UI_TESTS=1 uv run pytest -q tests/test_peer_review.py tests/test_review_rules.py tests/test_rolling_web.py
 ```
 
-测试通过合成角色检查模型收到的题面、稿件和工具权限，覆盖短历史、退回重审、修订、预算不足、存档损坏和文件变更。浏览器用例切换团队并检查发送的审稿人列表。`nlp-evaluate` 的 `peer_review` 计数按送审轮次汇总，含未决定的委派和全票批准的轮次。文件后续发生变动不追溯删除历史决定。该统计独立于子任务验收和用户验收。
+测试通过合成角色检查模型收到的题面、稿件和工具权限，覆盖短历史、退回重审、修订、预算不足、存档损坏和文件变更。浏览器用例切换团队并检查发送的审稿人列表。`nlp-evaluate` 的 `peer_review` 计数按送审轮次汇总，含未决定的委派和全票批准的轮次。文件后续发生变动不追溯删除历史决定。该统计独立于子任务验收和用户验收。若有操作者发起的轮次，另列 `operator_rounds`。通过 CLI 明确执行 `queue-review` 才能在错过送审窗口后将预先指定的文件交给审稿人。参见[文件规则及恢复](../README.md#可选的逐文件检查)。
 
 ## 题库与会话
 
@@ -77,6 +77,8 @@ uv run python experiments/memory_date_probe.py --self-check
 ## 独立审稿与记忆对照
 
 [独立审稿记录](results/hall-04-review.json)保留第 4 号题未交付状态、文件摘要、审稿结果和用量。先按相同题面、相同角色、相同网关和已记录版本复查。[限额复测](results/hall-04-review-retest.json)另列提出送审的回合、被拒原因和实际派发数。两份记录可按 `source_hashes` 核对输入，按 `aggregate.usage` 核对用量。`test_ten_request_two_file_review_cutoff` 用合成文本测试 10 次请求内的两条路径，覆盖第 7 次送审和错过后暂停。原始会话和课堂题面保存在本地。重新运行会产生新结果，不应覆盖原有记录。
+
+[逐文件复跑](results/hall-hkgai-rules.json)和[辅助返修](results/hall-assisted-revision.json)有相同的前 12 次请求。后者按阶段记录新增请求和用量。统计总数时请去重。
 
 以下命令不会访问模型。第一条在临时记忆库中检查候选、验证、角色隔离和撤销。第二条重新计算[四组答复](results/reply-memory.json)的分数与用量，检查实验脚本摘要，并用本地替身验证调用上限与模型不匹配时的处理。
 
