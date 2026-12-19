@@ -320,3 +320,36 @@ def test_operator_cannot_resubmit_unedited_files_after_a_revise_vote(source):
         run.queue_review("1")
     assert problem.value.code == "review_unchanged"
     assert run.state["counters"]["delegation_hops"] == 2
+
+
+def test_guidance_only_mentions_a_phrase_when_a_file_requires_one():
+    assert "required_phrase" not in review_rules.guidance(
+        {"proposal.md": {"max_words": 500}, "table.md": {}}
+    )
+    mixed = {"post.md": {"required_phrase": "mock"}, "fees.md": {}}
+    guidance = review_rules.guidance(mixed)
+    assert "Where a file lists required_phrase" in guidance
+    assert json.loads(guidance.splitlines()[-1]) == mixed
+    assert review_rules.guidance({}) == ""
+
+
+@pytest.mark.parametrize("rotate", [False, True])
+def test_long_request_is_the_only_copy_and_survives_history_rotation(source, rotate):
+    task_file = source / SID / "02_task_1.md"
+    text = "Full prompt. " + ("mock portfolio. " * 70) + "Use the final assumption."
+    task_file.write_text(task_file.read_text().replace("Library test 1", text))
+    run = make(source, max_history_messages=4)
+    run.start_task("1")
+    item = run.state["queue"][0]
+    run.send_human_message("Private instruction for checker", recipient="checker")
+    if rotate:
+        for i in range(6):
+            run.send_human_message(f"Follow up {i}", recipient="lead")
+    agent = run.state["agents"]["lead"]
+    before = json.dumps(agent["messages"])
+    messages = run._provider_messages("lead", item=item)
+    assert "Full prompt." not in messages[0]["content"]
+    assert messages[1] == {"role": "user", "content": "[Group task 1 from human]\n" + text}
+    assert sum(text in (m["content"] or "") for m in messages) == 1
+    assert "Private instruction for checker" not in json.dumps(messages)
+    assert json.dumps(agent["messages"]) == before

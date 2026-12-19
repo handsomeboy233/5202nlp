@@ -2137,6 +2137,9 @@ class TeamRuntime:
                     f"- {row['delegation_id']} ({row['child']}): "
                     f"{_bounded_text(row['assignment'], 48)}" for row in reviewable[-5:]
                 )
+        # A partial duplicate in the system message can look like a truncated request.
+        if kind == "task" and sender == "human" and depth == 0:
+            assigned = "Use the complete group task in the user messages."
         lines.append(f"Assigned work item ({kind} from {sender}, depth {depth}): {assigned}")
         return _bounded_text("\n".join(lines), HARNESS_CONTEXT_MAX_CHARS - 2)
 
@@ -2170,9 +2173,17 @@ class TeamRuntime:
             if unwrapped is not None:
                 message["content"] = unwrapped
         history = _valid_tool_history(history)
-        if item and peer_review.assigned(self.state, item):
-            # The group task may have fallen out of a reviewer's short history.
-            # Restore only the assignment already shared with every role.
+        if item and (
+            peer_review.assigned(self.state, item)
+            or (
+                item.get("kind") == "task"
+                and item.get("sender") == "human"
+                and item.get("depth") == 0
+                and item.get("recipient") == agent_id
+            )
+        ):
+            # A short history can lose the original task. Restore only the
+            # assignment already shared with every role, never private replies.
             task_id = item["task_id"]
             task = next(t for t in self.state["scenario"]["tasks"] if t["task_id"] == task_id)
             original = f"[Group task {task_id} from human]\n{task['text']}"
