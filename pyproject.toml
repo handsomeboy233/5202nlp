@@ -24,7 +24,7 @@ dev = ["pytest>=8,<10", "ruff>=0.14,<1"]
 
 [tool.ruff]
 # Frozen submission outputs have their own hashes and acceptance checks.
-extend-exclude = ["deliverables", "artifacts"]
+extend-exclude = ["deliverables", "artifacts", "evaluation"]
 target-version = "py312"
 line-length = 100
 

@@ -1,0 +1,862 @@
+{
+  "model": "t2_deepseek-v4-1-flash-1017_fp8_1m",
+  "pilot": {
+    "model": "t2_deepseek-v4-1-flash-1017_fp8_1m",
+    "runner_commit": "9d33544b53755447b9fc64df119bec7adaabd552",
+    "runs": [
+      {
+        "case": "01",
+        "status": "FAILED",
+        "delivered": false,
+        "calls": 5,
+        "verified_responses": 5,
+        "tokens": 27314,
+        "seconds": 59.968768,
+        "waiting_seconds": 0.0,
+        "turns": {
+          "dev": 1,
+          "lead": 2,
+          "qa": 1,
+          "release": 0
+        },
+        "lead": "lead",
+        "subtasks": 2,
+        "returned": 0,
+        "accepted_by_parent": 0,
+        "human_acceptances": 0,
+        "review": {
+          "sessions": 0,
+          "rounds": 0,
+          "assignments": 0,
+          "approvals": 0,
+          "revision_requests": 0,
+          "without_decision": 0,
+          "approved_rounds": 0
+        },
+        "tool_errors": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "word_counts": {},
+        "sha256": {
+          "calls.jsonl": "5dd246df1c2bf44be3cf9c4d269dcdc47d53612f545704a13e1bd6c9d7a82e65",
+          "dialogue.json": "bb0ec0e8f0c17613fef5b0687e3c4febeb80ab7bb02779b77881a6c652fa380f",
+          "metrics.json": "da83703515a8633097d1ee70d144182b900521d64f0499587ced801896845917",
+          "protocol.json": "9d8e1dda095b42242d7a24ad97e1ef7b677007311dfd9f3faac5580421fb8c42"
+        },
+        "failure": {
+          "type": "ProviderOutputLimitError",
+          "phase": "provider",
+          "code": "provider_output_limit"
+        }
+      },
+      {
+        "case": "03",
+        "status": "UNREVIEWED",
+        "delivered": true,
+        "calls": 8,
+        "verified_responses": 8,
+        "tokens": 43110,
+        "seconds": 45.09815,
+        "waiting_seconds": 0.0,
+        "turns": {
+          "chief_editor": 6,
+          "editor": 1,
+          "fact_checker": 1,
+          "reporter": 0
+        },
+        "lead": "chief_editor",
+        "subtasks": 2,
+        "returned": 2,
+        "accepted_by_parent": 2,
+        "human_acceptances": 0,
+        "review": {
+          "sessions": 1,
+          "rounds": 1,
+          "assignments": 2,
+          "approvals": 2,
+          "revision_requests": 0,
+          "without_decision": 0,
+          "approved_rounds": 1
+        },
+        "tool_errors": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "word_counts": {
+          "article.md": {
+            "whitespace_fields": 497,
+            "fields_with_letters_or_digits": 495
+          },
+          "social.md": {
+            "whitespace_fields": 98,
+            "fields_with_letters_or_digits": 96
+          }
+        },
+        "sha256": {
+          "calls.jsonl": "6107a4b6fa95aab174030d4fcc5029807db0ee0466c4c71cbfe2ed0fcb9fb627",
+          "dialogue.json": "9e63883ab35b4608e6f1362553e015e874174feb55aa1d98e3a237052dfdf93e",
+          "files/chief_editor/article.md": "361256492fa2e9aec27e55395e0c8401c8a589962b532cc7c73bba09f0c33f45",
+          "files/chief_editor/social.md": "f47fa011772fd635796d3f6b352f7225c07dd026a3705439691969690e6805ca",
+          "metrics.json": "eec2391a7422f45fb4f15e18ac64576e8767a116e87d878bb6ab83fda1027d79",
+          "protocol.json": "5821bc55b7a347ae76fd1e8416541f0a21f2820098c60cb2241b6f9d81c6755b"
+        },
+        "failure": null
+      },
+      {
+        "case": "04",
+        "status": "UNREVIEWED",
+        "delivered": true,
+        "calls": 7,
+        "verified_responses": 7,
+        "tokens": 36402,
+        "seconds": 28.650867,
+        "waiting_seconds": 0.0,
+        "turns": {
+          "chief_editor": 5,
+          "editor": 1,
+          "fact_checker": 1,
+          "reporter": 0
+        },
+        "lead": "chief_editor",
+        "subtasks": 2,
+        "returned": 2,
+        "accepted_by_parent": 2,
+        "human_acceptances": 0,
+        "review": {
+          "sessions": 1,
+          "rounds": 1,
+          "assignments": 2,
+          "approvals": 2,
+          "revision_requests": 0,
+          "without_decision": 0,
+          "approved_rounds": 1
+        },
+        "tool_errors": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "word_counts": {
+          "factcheck_claim.md": {
+            "whitespace_fields": 481,
+            "fields_with_letters_or_digits": 462
+          },
+          "reader_reply.md": {
+            "whitespace_fields": 109,
+            "fields_with_letters_or_digits": 109
+          }
+        },
+        "sha256": {
+          "calls.jsonl": "230b5cc7151096c7b34f3c31b499e0a670a1858210d541cca6c40dbbcb55626b",
+          "dialogue.json": "91f3b63f0a83d36759f078f001367938fcd79fefe9e4e03788c07712adf42bba",
+          "files/chief_editor/factcheck_claim.md": "8ef5a5ff49eda92cccb087137e82e7d096cec8382c190704188c002897c563e0",
+          "files/chief_editor/reader_reply.md": "13515f58ad35fbfaf769df3317047af59e2665b547e0eb192de75c756e591cf1",
+          "metrics.json": "36a9efd540fa5f8f0f40e876c786ac26c99c9cba915566b213be2dec6bdc028d",
+          "protocol.json": "288d2a688804a5b34477faa80bfd1322ede5e7c6432bacfb4dd1c57bdfbe7754"
+        },
+        "failure": null
+      },
+      {
+        "case": "09",
+        "status": "BUDGET_EXHAUSTED",
+        "delivered": false,
+        "calls": 23,
+        "verified_responses": 21,
+        "tokens": 219037,
+        "seconds": 185.620915,
+        "waiting_seconds": 0.0,
+        "turns": {
+          "chief_editor": 13,
+          "editor": 4,
+          "fact_checker": 4,
+          "reporter": 0
+        },
+        "lead": "chief_editor",
+        "subtasks": 8,
+        "returned": 8,
+        "accepted_by_parent": 0,
+        "human_acceptances": 0,
+        "review": {
+          "sessions": 1,
+          "rounds": 4,
+          "assignments": 8,
+          "approvals": 1,
+          "revision_requests": 7,
+          "without_decision": 0,
+          "approved_rounds": 0,
+          "operator_rounds": 1
+        },
+        "tool_errors": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "word_counts": {
+          "comparison.md": {
+            "whitespace_fields": 643,
+            "fields_with_letters_or_digits": 585
+          },
+          "factcheck.md": {
+            "whitespace_fields": 537,
+            "fields_with_letters_or_digits": 497
+          },
+          "social.md": {
+            "whitespace_fields": 104,
+            "fields_with_letters_or_digits": 101
+          }
+        },
+        "sha256": {
+          "at-review-stop.json": "103f9b8d45caedb14a4ace7e4e9952eda5d870cda3551dcfe2920a3d27686248",
+          "calls.jsonl": "2238a327e00ef55a9a69c06f2a22fa32339473329c5c027bbca3804d10606c7c",
+          "dialogue.json": "fd89ce12bbcc07642b4986a30fb152a0e1b4794abb512d3a83461aecffec7be2",
+          "files/chief_editor/comparison.md": "6439b0c12a957863052a2fd572961571d2109ea73ac3626f19990029b9dba243",
+          "files/chief_editor/factcheck.md": "7e834444a1606f5fd15c1e72bc853b2d011fab52a3c0088157c77c1c071c613b",
+          "files/chief_editor/social.md": "9f4c3fccc9b8c4c8b3bba70cbb20706b66f35669215d4ec661950d82c5fc35c2",
+          "interrupted.json": "5b972deada59b74827d16729968a30a657132607632ceca21a797019a54dd26f",
+          "metrics.json": "f07fed8b551e4cd44f6cee3e062ddaa84905eb1a79d2fdfe857466c7bdf6d789",
+          "protocol.json": "42c4e41faf68aa4458ac1dab5efc458807b271804dfea32d42cae5831caff97e"
+        },
+        "failure": {
+          "type": null,
+          "phase": null,
+          "code": "budget_exhausted"
+        }
+      },
+      {
+        "case": "10",
+        "status": "FAILED",
+        "delivered": false,
+        "calls": 5,
+        "verified_responses": 5,
+        "tokens": 32857,
+        "seconds": 65.394289,
+        "waiting_seconds": 0.0,
+        "turns": {
+          "chief_editor": 3,
+          "editor": 0,
+          "fact_checker": 1,
+          "reporter": 0
+        },
+        "lead": "chief_editor",
+        "subtasks": 2,
+        "returned": 1,
+        "accepted_by_parent": 0,
+        "human_acceptances": 0,
+        "review": {
+          "sessions": 1,
+          "rounds": 1,
+          "assignments": 2,
+          "approvals": 1,
+          "revision_requests": 0,
+          "without_decision": 1,
+          "approved_rounds": 0
+        },
+        "tool_errors": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "word_counts": {
+          "briefing.md": {
+            "whitespace_fields": 461,
+            "fields_with_letters_or_digits": 451
+          },
+          "fees.md": {
+            "whitespace_fields": 315,
+            "fields_with_letters_or_digits": 254
+          },
+          "social.md": {
+            "whitespace_fields": 102,
+            "fields_with_letters_or_digits": 101
+          }
+        },
+        "sha256": {
+          "calls.jsonl": "6e8abfc4de36554b7ac089a8ad650266ffe681df08b09e2460be8b2addbbd810",
+          "dialogue.json": "2606367406f5fedea82b61da5437ef48beae97673a1dc504388ef229d40ee7f6",
+          "files/chief_editor/briefing.md": "94784dfd25a0ae90205289bae04affc4cc46c798a38dee29a2d698cda3a48c32",
+          "files/chief_editor/fees.md": "06d011eaeb0d166b79cff07991cca1cdaf8c7aa812b13d6cfa37757aa67af9bb",
+          "files/chief_editor/social.md": "a45df9859c3b4e05a6f15d6c021944488200380bee8577ad6bf0d5935826be0f",
+          "metrics.json": "e98720c1d29e4952effa337cc81d78dece91152369cc8be2f14e70db8adf7c7c",
+          "protocol.json": "5665e08014cd3afe79f8488b75953c106b65331d290868d344590bfdd72a7fe6"
+        },
+        "failure": {
+          "type": "ProviderOutputLimitError",
+          "phase": "provider",
+          "code": "provider_output_limit"
+        }
+      }
+    ],
+    "totals": {
+      "delivered": 2,
+      "calls": 48,
+      "verified_responses": 46,
+      "tokens": 358720,
+      "seconds": 384.732989,
+      "waiting_seconds": 0.0,
+      "subtasks": 16,
+      "returned": 13,
+      "accepted_by_parent": 4,
+      "human_acceptances": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "tool_errors": 0
+    }
+  },
+  "runner_commit": "8906a695d1f0ecee1e2500e7fb1bc5df74a56753",
+  "classroom": {
+    "calls": 48,
+    "dialogue_sha256": "f5d23d40f7234902c234b99ea6de939688f1146f4320b5e2e09ae8de8ab7b8e0"
+  },
+  "runs": [
+    {
+      "case": "01",
+      "failure": {
+        "type": "ProviderOutputLimitError",
+        "phase": "provider",
+        "code": "provider_output_limit"
+      },
+      "status": "FAILED",
+      "delivered": false,
+      "calls": 8,
+      "verified_responses": 8,
+      "gateway_errors": {},
+      "tokens": 41736,
+      "seconds": 54.364394,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "dev": 1,
+        "lead": 4,
+        "qa": 2,
+        "release": 0
+      },
+      "lead": "lead",
+      "subtasks": 2,
+      "returned": 0,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 0,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "INTERFACE.md": {
+          "whitespace_fields": 443,
+          "fields_with_letters_or_digits": 405
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "639ee6ad253f32777b97dfea47591fa95e15bc1c74b4a2dbf3df344831222661",
+        "dialogue.json": "e0ab6adea9eb9487b54b1ac483aee9936b2a8ceaaf600c163587a10f93ca1ed2",
+        "files/dev/INTERFACE.md": "faf99e78ee48c4f3cebb0a46b03c1a74ed936150a65d494cc3e8fd4ff9db779b",
+        "files/lead/INTERFACE.md": "faf99e78ee48c4f3cebb0a46b03c1a74ed936150a65d494cc3e8fd4ff9db779b",
+        "files/qa/INTERFACE.md": "faf99e78ee48c4f3cebb0a46b03c1a74ed936150a65d494cc3e8fd4ff9db779b",
+        "metrics.json": "92c132e119773855d2456c48794df4c7fb4d45c5e96ef8a267adff39d16d3e92",
+        "protocol.json": "80b9692f4feccf508559678be254112f9d873f2f1d3ae49944729300c4f6e811"
+      }
+    },
+    {
+      "case": "02",
+      "failure": {
+        "type": "ProviderError",
+        "phase": "provider",
+        "code": null
+      },
+      "status": "FAILED",
+      "delivered": false,
+      "calls": 6,
+      "verified_responses": 5,
+      "gateway_errors": {
+        "5": 500
+      },
+      "tokens": 27073,
+      "seconds": 27.711055,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "dev": 0,
+        "lead": 4,
+        "qa": 0,
+        "release": 0
+      },
+      "lead": "lead",
+      "subtasks": 2,
+      "returned": 0,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 0,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "CONTRACT.md": {
+          "whitespace_fields": 763,
+          "fields_with_letters_or_digits": 658
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "2c3868529b3350b3f4b227946f3c870f2a8c7eb3f9e24dea84ec4ee2ce9ab194",
+        "dialogue.json": "8d57616dbb69d71dd8e6bbfd8843c8d379566e99689499ddad1c82b583eed1f5",
+        "files/lead/CONTRACT.md": "3e583d1aebd6c37420a8c73ec5683132ca09c5584daa446c3bb2e79b615b0884",
+        "metrics.json": "00e4b2aa4dc983e7d4947800b988d05186a07c704d2e33cf2633e4045a513a5d",
+        "protocol.json": "8d6008a2985e0e23384ff057ae3ca1c2f348d1475e096e75ebe2ef6c3abd816b"
+      }
+    },
+    {
+      "case": "03",
+      "failure": {
+        "type": null,
+        "phase": null,
+        "code": "budget_exhausted"
+      },
+      "status": "BUDGET_EXHAUSTED",
+      "delivered": false,
+      "calls": 25,
+      "verified_responses": 25,
+      "gateway_errors": {},
+      "tokens": 225045,
+      "seconds": 150.704868,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "chief_editor": 17,
+        "editor": 4,
+        "fact_checker": 4,
+        "reporter": 0
+      },
+      "lead": "chief_editor",
+      "subtasks": 8,
+      "returned": 8,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 4,
+        "assignments": 8,
+        "approvals": 0,
+        "revision_requests": 8,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "article.md": {
+          "whitespace_fields": 500,
+          "fields_with_letters_or_digits": 496
+        },
+        "social.md": {
+          "whitespace_fields": 112,
+          "fields_with_letters_or_digits": 112
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "3212a139ed2002342e4b8fdb5c6b812f74ea7ff61b380eb3c1edf36b5cf86cb3",
+        "dialogue.json": "a9e77051d10dd6f0042c98a55afa8011cd2826517d70d09e12f71874e1cec897",
+        "files/chief_editor/article.md": "fa3dc954a42c7ebc7ada78f6d6edfbe7087294879f0c3252217e8cbee7be2dee",
+        "files/chief_editor/social.md": "23f004875790c7af2bf9b33ad4fddb0e918fc1e8dae59276ac9ec7a0a24beee5",
+        "metrics.json": "780f3057edd998b33756b09ec493b2efe4b5bf86af9fa6041444039dc9fda483",
+        "protocol.json": "3b523e7bdde0d4b0d470ad3e6f5f1ebac23a2a6afcef92299057f2e896430b9c"
+      }
+    },
+    {
+      "case": "04",
+      "failure": null,
+      "status": "UNREVIEWED",
+      "delivered": true,
+      "calls": 14,
+      "verified_responses": 14,
+      "gateway_errors": {},
+      "tokens": 85661,
+      "seconds": 64.563867,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "chief_editor": 8,
+        "editor": 3,
+        "fact_checker": 3,
+        "reporter": 0
+      },
+      "lead": "chief_editor",
+      "subtasks": 6,
+      "returned": 6,
+      "accepted_by_parent": 5,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 3,
+        "assignments": 6,
+        "approvals": 3,
+        "revision_requests": 3,
+        "without_decision": 0,
+        "approved_rounds": 1
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "factcheck_claim.md": {
+          "whitespace_fields": 524,
+          "fields_with_letters_or_digits": 492
+        },
+        "reader_reply.md": {
+          "whitespace_fields": 113,
+          "fields_with_letters_or_digits": 111
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "c6aa87f2710225b54dbd2e6d8df4d6084b6d98febb81fcffb2970a47c0f9eb77",
+        "dialogue.json": "671b029fee18e38abd1ab9549a7d7613e8da379047d1edf392af97face7e0ec7",
+        "files/chief_editor/factcheck_claim.md": "a09c690a0555e553112be1318ecc15c46708dd50a2e65d939ec93cad4f5aed8e",
+        "files/chief_editor/reader_reply.md": "403a0b3fa7218be93e7a6d9392fc5ac4db193a467a35c11870cbb05759736ff6",
+        "metrics.json": "516a4f6608790b31cf9d594b5c465f2de0d001bebd15041129c3e60f28e1fe41",
+        "protocol.json": "49985dd7717ff18b712654cf30c0e4c83469dbd8ba9159aa0b09f96f4685760e"
+      }
+    },
+    {
+      "case": "05",
+      "failure": null,
+      "status": "RUNNING",
+      "delivered": false,
+      "calls": 27,
+      "verified_responses": 27,
+      "gateway_errors": {},
+      "tokens": 351616,
+      "seconds": 197.90215,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "fund_manager": 24,
+        "marketing": 0,
+        "research": 2,
+        "risk": 1
+      },
+      "lead": "fund_manager",
+      "subtasks": 4,
+      "returned": 2,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 2,
+        "assignments": 4,
+        "approvals": 0,
+        "revision_requests": 2,
+        "without_decision": 2,
+        "approved_rounds": 0
+      },
+      "tool_errors": 4,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "proposal.md": {
+          "whitespace_fields": 490,
+          "fields_with_letters_or_digits": 482
+        },
+        "tables.md": {
+          "whitespace_fields": 843,
+          "fields_with_letters_or_digits": 647
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "1cabe479e84f8e9cd112c45ae0cdb18850145cf1f2f70040d3eae61ca3dd9bc7",
+        "dialogue.json": "c0cb8c79d4b1fd28be57c75fd96693f4157e9b24eb4c4e9a7a5902e1ac4037e8",
+        "files/fund_manager/proposal.md": "10a437d24283744d52b68ce2665a16ff5a72b90326e890ac27c6a72f1afe6115",
+        "files/fund_manager/tables.md": "d515399f5d0dde0079dbbf027f683185872505883b8b73a09f947e66dccb26e5",
+        "metrics.json": "9c30f8e53d8bd01f0c712a605081c584a97697c68960f982c00e0a4747eae917",
+        "protocol.json": "7dd1bdf4e03205f0fd5070b47374c7b348ab54b5d42033f720e3951ade9c18ba"
+      }
+    },
+    {
+      "case": "06",
+      "failure": {
+        "type": "ProviderOutputLimitError",
+        "phase": "provider",
+        "code": "provider_output_limit"
+      },
+      "status": "FAILED",
+      "delivered": false,
+      "calls": 1,
+      "verified_responses": 1,
+      "gateway_errors": {},
+      "tokens": 9692,
+      "seconds": 31.104208,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "fund_manager": 0,
+        "marketing": 0,
+        "research": 0,
+        "risk": 0
+      },
+      "lead": "fund_manager",
+      "subtasks": 0,
+      "returned": 0,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {},
+      "sha256": {
+        "calls.jsonl": "092eecfa31906a757643d2cd1c4e6548bfc288b2533d986e015045a6255b50a0",
+        "dialogue.json": "deff1a89381424bc536ba2b974902d8a2bd8d0ffdb065a735918393a51c7af12",
+        "metrics.json": "71eb13018f5acaf61274531a2b2e4d923c2e4ad2702eb2f789dbc575505d8387",
+        "protocol.json": "49b749592c4fb259ee0f2520553d826e6c52cf7d8c7fda422afd270485f7e4cb"
+      }
+    },
+    {
+      "case": "07",
+      "failure": {
+        "type": "ProviderError",
+        "phase": "provider",
+        "code": null
+      },
+      "status": "FAILED",
+      "delivered": false,
+      "calls": 20,
+      "verified_responses": 19,
+      "gateway_errors": {
+        "20": 500
+      },
+      "tokens": 200469,
+      "seconds": 102.316618,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "dev": 1,
+        "lead": 3,
+        "qa": 15,
+        "release": 0
+      },
+      "lead": "lead",
+      "subtasks": 2,
+      "returned": 0,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 0,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 3,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "SPEC.md": {
+          "whitespace_fields": 901,
+          "fields_with_letters_or_digits": 782
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "164715bd39057ccbabb51aa6a1ca3d994fd8eb8be579e4c6041138954b634f68",
+        "dialogue.json": "75f51fb64d7127acdcd784f940c1f613dccf50f14302c0781104c075ca202647",
+        "files/dev/SPEC.md": "0a4376d3eedb0e77e06aa28ceed65da1462ab11fb67c5af16ae80d2325c3eef5",
+        "files/lead/SPEC.md": "0a4376d3eedb0e77e06aa28ceed65da1462ab11fb67c5af16ae80d2325c3eef5",
+        "files/qa/SPEC.md": "0a4376d3eedb0e77e06aa28ceed65da1462ab11fb67c5af16ae80d2325c3eef5",
+        "files/qa/test_workshop.py": "67addd653282a2f90c7a3a931d9ee6a8e0b142265dfb33cd7a466402b2680693",
+        "metrics.json": "c99ed23b2e1cdc589244af7ddb5fe69d017c8ea9cd28dfd9b8d24520dc9f5468",
+        "protocol.json": "f8833620a8b3a19eebef0b351d899746453e16f4876b0eaab9b32629257872cd"
+      }
+    },
+    {
+      "case": "08",
+      "failure": null,
+      "status": "RUNNING",
+      "delivered": false,
+      "calls": 26,
+      "verified_responses": 26,
+      "gateway_errors": {},
+      "tokens": 359807,
+      "seconds": 111.050015,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "dev": 1,
+        "lead": 4,
+        "qa": 21,
+        "release": 0
+      },
+      "lead": "lead",
+      "subtasks": 2,
+      "returned": 0,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 0,
+        "rounds": 0,
+        "assignments": 0,
+        "approvals": 0,
+        "revision_requests": 0,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 5,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "SPEC.md": {
+          "whitespace_fields": 892,
+          "fields_with_letters_or_digits": 754
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "14178464b9a082a958bc7254f4ba1185a8fab838270ddf94dfafff6641d09cc2",
+        "dialogue.json": "6b64fe76cb1abf54ca4058b84503edf8883db395b19fd34a0f920ea151493aab",
+        "files/dev/SPEC.md": "a1dd2ddd5f5bad3760230088abe4fba7212abbab6c164e209021a7f2e33c2782",
+        "files/lead/SPEC.md": "a1dd2ddd5f5bad3760230088abe4fba7212abbab6c164e209021a7f2e33c2782",
+        "files/qa/SPEC.md": "a1dd2ddd5f5bad3760230088abe4fba7212abbab6c164e209021a7f2e33c2782",
+        "files/qa/test_lostfound.py": "acf7472978573cc59094a3c5176052fd801c08f72db7e3690212373548b88d0b",
+        "metrics.json": "e605c3019bcdf2e45f47fe148d7c765d9ae00e11599f180155a7e680c5f857d5",
+        "protocol.json": "b4a8679e9090a5027ec07d96c7aaa4cc261c1bf70d9055e88d344e5b4773475a"
+      }
+    },
+    {
+      "case": "09",
+      "failure": null,
+      "status": "UNREVIEWED",
+      "delivered": true,
+      "calls": 16,
+      "verified_responses": 16,
+      "gateway_errors": {},
+      "tokens": 133133,
+      "seconds": 96.750285,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "chief_editor": 12,
+        "editor": 2,
+        "fact_checker": 2,
+        "reporter": 0
+      },
+      "lead": "chief_editor",
+      "subtasks": 4,
+      "returned": 4,
+      "accepted_by_parent": 4,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 2,
+        "assignments": 4,
+        "approvals": 3,
+        "revision_requests": 1,
+        "without_decision": 0,
+        "approved_rounds": 1
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "comparison.md": {
+          "whitespace_fields": 576,
+          "fields_with_letters_or_digits": 491
+        },
+        "factcheck.md": {
+          "whitespace_fields": 515,
+          "fields_with_letters_or_digits": 490
+        },
+        "social.md": {
+          "whitespace_fields": 99,
+          "fields_with_letters_or_digits": 97
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "b6dd33a04874fa1d71c7304ab1491279952b9b0f72acc3d25e96f9327a3596b3",
+        "dialogue.json": "259f159424aa69f7f21cdf0ed3df7d5858af5769aca996bfe1df4bf4469e2f4a",
+        "files/chief_editor/comparison.md": "bc94d7ab01d354655b2a71676ea2f7097518eb6967294969ec250faab8aca512",
+        "files/chief_editor/factcheck.md": "b688a89535cce5c1205b7dd668a193461ebd3eaa510697d3bd0eb32dfc89e097",
+        "files/chief_editor/social.md": "c34ba75c21b2795070ebaf89531d5a1a076b13c770940c819f6213d3973ca26e",
+        "metrics.json": "5eb15ae458a69a3f46e043dffd900182c28f7fb017820616a571910752979e38",
+        "protocol.json": "7313d28c80f6c7d9d1747ae39cfefca952bb0a4c7674013adfeb88fac85051b3"
+      }
+    },
+    {
+      "case": "10",
+      "failure": null,
+      "status": "RUNNING",
+      "delivered": false,
+      "calls": 19,
+      "verified_responses": 19,
+      "gateway_errors": {},
+      "tokens": 163798,
+      "seconds": 117.554828,
+      "waiting_seconds": 0.0,
+      "turns": {
+        "chief_editor": 13,
+        "editor": 3,
+        "fact_checker": 3,
+        "reporter": 0
+      },
+      "lead": "chief_editor",
+      "subtasks": 6,
+      "returned": 6,
+      "accepted_by_parent": 0,
+      "human_acceptances": 0,
+      "review": {
+        "sessions": 1,
+        "rounds": 3,
+        "assignments": 6,
+        "approvals": 3,
+        "revision_requests": 3,
+        "without_decision": 0,
+        "approved_rounds": 0
+      },
+      "tool_errors": 0,
+      "prior_lessons": 0,
+      "clarifications": 0,
+      "word_counts": {
+        "briefing.md": {
+          "whitespace_fields": 502,
+          "fields_with_letters_or_digits": 494
+        },
+        "fees.md": {
+          "whitespace_fields": 425,
+          "fields_with_letters_or_digits": 357
+        },
+        "social.md": {
+          "whitespace_fields": 101,
+          "fields_with_letters_or_digits": 100
+        }
+      },
+      "sha256": {
+        "calls.jsonl": "218dad5796c835aa7678627d32aefde390b5712f4ab4a218e75f7a8e2e19f965",
+        "dialogue.json": "1aff457833510f61ac5b9b1367078195ea2c8391230f32aa4a9aa26c13afac59",
+        "files/chief_editor/briefing.md": "af7352844f36d07c475259135f53c4deaf89b47938046b53aa46aef6b7d0fdb3",
+        "files/chief_editor/fees.md": "28ed5854a3fde2b8230ce3a4b25bc86514e58cbe6fcfc0446338890d95d7356c",
+        "files/chief_editor/social.md": "5e2a7675e1b3a49f73b0d0f1012d96d913fc4950e457fac00c629a6a7547c9e1",
+        "metrics.json": "d09cdbce21af2e8e35e559705a15aa391572a3fdc9f2feee52b0581d4f7c2a0b",
+        "protocol.json": "703241128c2864b559b970e0a7f1ece4c28792b2f529e6b45bb5aa0c3d7e45a2"
+      }
+    }
+  ],
+  "totals": {
+    "delivered": 2,
+    "calls": 162,
+    "verified_responses": 160,
+    "tokens": 1598030,
+    "seconds": 954.022288,
+    "waiting_seconds": 0.0,
+    "subtasks": 36,
+    "returned": 26,
+    "accepted_by_parent": 9,
+    "human_acceptances": 0,
+    "prior_lessons": 0,
+    "clarifications": 0,
+    "tool_errors": 12
+  },
+  "followups": {}
+}
