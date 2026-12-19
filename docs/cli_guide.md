@@ -457,11 +457,11 @@ DeepSeek 适配器直接调用官方 HTTPS API，请求带 `max_tokens`，并显
 - `SCHOOL_AUTH_MODE=api-key`（HKUST 默认）：只发送 `api-key: <key>`，兼容 HKUST GenAI 网关；
 - `SCHOOL_AUTH_MODE=bearer`（课程 HKGAI 新地址的默认值）：只发送 `Authorization: Bearer <key>`。
 
-使用 [12 月 17 日更正的 HKGAI 接口](https://canvas.ust.hk/courses/73253/discussion_topics/663770)和[新密钥](https://canvas.ust.hk/courses/73253/discussion_topics/663616)。新接口校验模型、请求路径、Bearer 鉴权和响应型号。旧会话绑定原网关，换地址时请新建会话。以下 Bash 示例在本机隐藏输入密钥。
+使用 [12 月 18 日公布的 DeepSeek 型号](https://canvas.ust.hk/courses/73253/discussion_topics/663942)、[12 月 17 日更正的 HKGAI 接口](https://canvas.ust.hk/courses/73253/discussion_topics/663770)和[新密钥](https://canvas.ust.hk/courses/73253/discussion_topics/663616)。新接口校验模型、请求路径、Bearer 鉴权和响应型号。旧会话绑定原网关，切换型号或地址时请新建会话。以下 Bash 示例在本机隐藏输入密钥。
 
 ```bash
 export SCHOOL_API_BASE_URL='https://test-new-api.hkchat.app/v1'
-export SCHOOL_MODEL='t2_hkgai-v3_fp8_1m_e7'
+export SCHOOL_MODEL='t2_deepseek-v4-1-flash-1017_fp8_1m'
 export SCHOOL_AUTH_MODE='bearer'
 read -rsp 'HKGAI key: ' SCHOOL_API_KEY && echo
 export SCHOOL_API_KEY

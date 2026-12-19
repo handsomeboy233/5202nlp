@@ -5,7 +5,7 @@ import pytest
 from nlp_agents.providers import CallBudget, SchoolProvider
 
 HKGAI = "https://test-new-api.hkchat.app/v1"
-HKGAI_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+HKGAI_MODEL = "t2_deepseek-v4-1-flash-1017_fp8_1m"
 GATEWAY = "https://hkust.azure-api.net/hkust-genai/v1"
 FLASH = "deepseek/deepseek-v4-flash"
 
@@ -235,6 +235,7 @@ def test_web_cannot_switch_school_gateway_while_a_created_task_is_waiting(
     [
         (settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}, None),
         (settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}, FLASH),
+        (settings(HKGAI, HKGAI_MODEL) | {"SCHOOL_AUTH_MODE": "bearer"}, "t2_hkgai-v3_fp8_1m_e7"),
         (settings(model="hkgai/hkgai-v3"), FLASH),
         (settings(model="deepseek/deepseek-v4-pro"), None),
         (settings(model="deepseek/deepseek-v4-pro"), FLASH),
@@ -307,6 +308,7 @@ def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffi
     [
         {"SCHOOL_AUTH_MODE": "api-key"},
         {"SCHOOL_MODEL": "school-alias"},
+        {"SCHOOL_MODEL": "t2_hkgai-v3_fp8_1m_e7"},
         {"SCHOOL_API_BASE_URL": HKGAI + "/v1"},
         {"SCHOOL_API_BASE_URL": HKGAI.replace("/v1", ":8080/v1")},
     ],

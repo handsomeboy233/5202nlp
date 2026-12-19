@@ -24,7 +24,8 @@ DEFAULT_MAX_CALLS = 6
 DEFAULT_MAX_OUTPUT_TOKENS = 512
 DEFAULT_TIMEOUT_SECONDS = 60.0
 COURSE_HKGAI_HOST = "test-new-api.hkchat.app"
-COURSE_HKGAI_MODEL = "t2_hkgai-v3_fp8_1m_e7"
+# The HKGAI course gateway switched to DeepSeek on 18 December 2026.
+COURSE_HKGAI_MODEL = "t2_deepseek-v4-1-flash-1017_fp8_1m"
 SCHOOL_AUTH_MODES = ("api-key", "bearer")
 SCHOOL_TOKEN_PARAMETERS = ("max_tokens", "max_completion_tokens")
 OUTPUT_LIMIT_FINISH_REASONS = frozenset({"length", "max_tokens"})
@@ -443,7 +444,7 @@ def _validate_school_selection(endpoint: str, model: str, key: str) -> None:
             or address.path != "/v1/chat/completions"
             or address.port not in {None, 443}
         ):
-            raise ValueError("Use the announced HKGAI model and /v1 course endpoint")
+            raise ValueError("Use the announced DeepSeek model on the HKGAI /v1 course endpoint")
     # The shared campus gateway also serves unrelated model families. Leave
     # other institutions' private deployment aliases to their own configuration.
     if host == "hkust.azure-api.net" and not re.fullmatch(

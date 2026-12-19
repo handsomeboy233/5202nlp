@@ -1,6 +1,6 @@
 # 开发、模型接入与费用控制
 
-本文保留 2026 年 11 月 17 日的开发记录。现行 HKGAI 接口和鉴权见 [12 月 17 日更新](course_requirements.md)及[配置模板](../.env.example)。
+本文保留 2026 年 11 月 17 日的开发记录。现行 HKGAI 接口和鉴权见 [12 月 18 日更新](course_requirements.md)及[配置模板](../.env.example)。
 
 ## 接入边界
 

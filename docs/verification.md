@@ -23,7 +23,7 @@ uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input
 uv run --locked nlp-evaluate --scenario-dir runs/checked-input/suite
 ```
 
-下列命令会实际产生 HKGAI 调用，需要在环境中配置课程 `SCHOOL_API_KEY`。运行记录写入另一个新目录。离线验证不需要这一步。
+下列命令通过课程 HKGAI 网关实际调用 12 月 18 日公布的 DeepSeek 部署。历史结果保留原模型名称。新实验需要在环境中配置课程 `SCHOOL_API_KEY`。运行记录写入另一个新目录。离线验证不需要这一步。
 
 ```bash
 uv run --locked python experiments/final_case.py "$SOURCE" runs/independent --allow-live
@@ -80,7 +80,7 @@ uv run nlp-evaluate --scenario-dir "$SUITE" --session "$SESSION" --summary-json 
 
 ## 模型与经验对照
 
-学校网关通过 `school` 适配器配置。按[新公告](https://canvas.ust.hk/courses/73253/discussion_topics/663770)使用 `https://test-new-api.hkchat.app/v1`、`t2_hkgai-v3_fp8_1m_e7` 和 Bearer 鉴权。模板位于 [.env.example](../.env.example)。[真实双人审稿](results/hall-hkgai.json)的每次响应均回显该型号。HKUST 的 DeepSeek V4 Flash 使用 `https://hkust.azure-api.net/hkust-genai/v1`、模型 `deepseek/deepseek-v4-flash`、`api-key` 和 `max_tokens`，并核验返回的模型名。保持密钥在本机，禁止把本地配置、完整会话和工作区打入提交包。API 未授权、模型不匹配或预算不足时，保留失败记录并检查配置。
+学校网关通过 `school` 适配器配置。按[12 月 18 日型号更新](https://canvas.ust.hk/courses/73253/discussion_topics/663942)使用 `https://test-new-api.hkchat.app/v1`、`t2_deepseek-v4-1-flash-1017_fp8_1m` 和 Bearer 鉴权。模板位于 [.env.example](../.env.example)。[12 月 17 日的双人审稿](results/hall-hkgai.json)保留当时的 HKGAI 型号，不能用旧型号向当前课程端点发送请求。HKUST 的 DeepSeek V4 Flash 使用 `https://hkust.azure-api.net/hkust-genai/v1`、模型 `deepseek/deepseek-v4-flash`、`api-key` 和 `max_tokens`，并核验返回的模型名。保持密钥在本机，禁止把本地配置、完整会话和工作区打入提交包。API 未授权、模型不匹配或预算不足时，保留失败记录并检查配置。
 
 在共享 HKUST 网关上，配置检查只接受标明 DeepSeek 或 HKGAI 系列的部署名，并要求响应中的模型与请求完全一致。当前实际验证过的路径只有上述 Flash 型号。其他别名和部署即使通过本地格式检查，仍须确认课程许可和服务开通情况。其他自定义网关可以使用部署别名。明确指向课程禁用模型的配置或响应会被拒绝。校验失败仍会保留已发请求的计数及可用的用量，不会发起替补请求。
 
@@ -109,7 +109,7 @@ uv run --locked python -m pytest -q tests/test_reply_memory.py tests/test_peer_r
 
 如需另做付费实验，脚本要求显式传入 `--allow-live` 与指向新目录的 `--output`，密钥从宿主的 `SCHOOL_API_KEY` 读取。仅允许预设的 HKUST DeepSeek V4 Flash。至多 8 次请求，每次输出上限 640 token。输入为合成题、通用编辑角色和测试经验，题目和评分项在调用前固定。每次结果只保存该实验的答复和计量数据。
 
-[数值迁移对照](../experiments/memory_transfer_probe.py)使用临时团队。离线命令只检查经验复制、不同角色之间的隔离及撤销。测试还会按预设判定重新计算逐题结果及总用量。实时模式需要显式的 `--allow-live`、新的 `--output` 目录和 `SCHOOL_API_KEY`，最多 8 次请求，每次最多输出 512 token，固定使用更正后的 HKGAI 网关。
+[数值迁移对照](../experiments/memory_transfer_probe.py)使用临时团队。离线命令只检查经验复制、不同角色之间的隔离及撤销。测试还会按预设判定重新计算逐题结果及总用量。实时模式需要显式的 `--allow-live`、新的 `--output` 目录和 `SCHOOL_API_KEY`，最多 8 次请求，每次最多输出 512 token，固定使用更正后的 HKGAI 网关及当前 DeepSeek 型号。
 
 ```sh
 uv run --locked python experiments/memory_transfer_probe.py

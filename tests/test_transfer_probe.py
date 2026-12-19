@@ -92,7 +92,8 @@ def test_published_pairs_rescore_with_the_predeclared_script():
     for data in (archive, failed):
         assert data["script_sha256"] == hashlib.sha256(SCRIPT.read_bytes()).hexdigest()
         assert data["lesson_sha256"] == hashlib.sha256(probe.LESSON.encode()).hexdigest()
-        assert data["stages"] == stages and data["model"] == probe.COURSE_HKGAI_MODEL
+        # These trials predate the 18 December switch to DeepSeek.
+        assert data["stages"] == stages and data["model"] == "t2_hkgai-v3_fp8_1m_e7"
     assert failed["calls"] == failed["usage"]["unknown_calls"] == 1
     assert failed["rows"][0]["error"] == "provider_error" and failed["usage"]["total_tokens"] is None
     assert archive["calls"] == len(pairs)

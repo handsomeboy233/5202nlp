@@ -1,4 +1,4 @@
-"""Prepare Go8Team's assigned final test offline. Live HKGAI execution is opt-in."""
+"""Prepare Go8Team's assigned final test offline. Live course DeepSeek execution is opt-in."""
 
 import argparse
 import hashlib
@@ -134,7 +134,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("source", type=Path, help="Folder with the two original Markdown files")
     parser.add_argument("output", type=Path, help="New private directory for this trial")
-    parser.add_argument("--allow-live", action="store_true", help="Send up to 18 HKGAI requests")
+    parser.add_argument(
+        "--allow-live", action="store_true", help="Send up to 18 course DeepSeek requests"
+    )
     args = parser.parse_args()
     if args.allow_live and not os.environ.get("SCHOOL_API_KEY"):
         parser.error("Live execution requires SCHOOL_API_KEY")
