@@ -66,6 +66,9 @@ def test_transport_sees_single_request_block_and_never_auto_accepts(sample, monk
         body = kwargs["json"]
         sent.append(body)
         assert body["model"] == COURSE_HKGAI_MODEL
+        assert body["thinking"] == {"type": "disabled"}
+        assert body["max_tokens"] == script["OUTPUT_CAP"]
+        assert script["WORKFLOW"] in body["messages"][0]["content"]
         assert "Hidden header" not in json.dumps(body) and "Hidden title" not in json.dumps(body)
         assert [m["content"] for m in body["messages"] if m["role"] == "user"] == [request]
         assert body["messages"][0]["content"].startswith("Act as lead.")

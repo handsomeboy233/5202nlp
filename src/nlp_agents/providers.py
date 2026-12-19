@@ -479,7 +479,7 @@ class SchoolProvider:
         host = (urlsplit(self.endpoint).hostname or "").rstrip(".")
         # This deployment returns HTTP 400 for an empty array. Retain each
         # other gateway's existing wire format, including replayed diagnostics.
-        self._omit_empty_tools = host == COURSE_HKGAI_HOST
+        self._course_gateway = host == COURSE_HKGAI_HOST
         # Both verified course routes echo the selected deployment. Keep
         # custom aliases usable on other, independently configured gateways.
         self.verify_response_model = verify_response_model or host in {
@@ -521,7 +521,11 @@ class SchoolProvider:
             "messages": messages,
             self.token_parameter: self.budget.max_output_tokens,
         }
-        if tools or not self._omit_empty_tools:
+        if self._course_gateway:
+            # Match the direct DeepSeek tool route. Reserve the completion
+            # allowance for complete function arguments on this deployment.
+            body["thinking"] = {"type": "disabled"}
+        if tools or not self._course_gateway:
             body["tools"] = tools
         return _post_chat(
             "School",

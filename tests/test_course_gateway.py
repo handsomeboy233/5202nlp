@@ -281,6 +281,7 @@ def test_announced_gateway_uses_bearer_and_one_version_prefix(monkeypatch, suffi
         assert url == HKGAI + "/chat/completions"
         assert headers == {"Authorization": "Bearer dummy-local-value"}
         assert json["model"] == HKGAI_MODEL and "max_tokens" in json
+        assert json["thinking"] == {"type": "disabled"}
         if tools:
             assert json["tools"] == tools
         else:

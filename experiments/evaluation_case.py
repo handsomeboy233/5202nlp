@@ -40,6 +40,19 @@ FILES = {
 # Check before scheduling a new wave. A running wave can cross either limit.
 TIME_LIMIT = 600
 TOKEN_STOP = 350_000
+OUTPUT_CAP = 6144
+# Workflow instructions belong to the system context, never to the requester's message.
+WORKFLOW = (
+    "Keep each tool call small. For a code task, agree on a minimal interface before "
+    "parallel implementation and testing. Use standard Python and keep each stored "
+    "source chunk below 4096 UTF-8 bytes. Run tests in a separate temporary directory "
+    "under /tmp in the offline sandbox. The lead must collect the deliverables in "
+    "one workspace with instructions and observed test evidence. "
+    "For calculations use executable arithmetic, check boundary cases and distinguish "
+    "equality from strict improvement. For writing, keep tables outside prose files "
+    "when requested separately. Check that every output uses the precise event names "
+    "in the source. Make all required changes before resubmitting drafts for review."
+)
 
 
 def policy(case):
@@ -48,7 +61,7 @@ def policy(case):
     if case in FUND:
         files = {"proposal.md": {"max_words": 500}, "tables.md": {}}
         return 32, ["research", "risk"], {"1": files}
-    return 24, ["fact_checker", "editor"], {"1": FILES[case]}
+    return 28, ["fact_checker", "editor"], {"1": FILES[case]}
 
 
 def save(path, obj):
@@ -98,6 +111,10 @@ def prepare(case, source, output):
             "reviewers": peers,
             "rules": files,
             "model": COURSE_HKGAI_MODEL,
+            "output_cap": OUTPUT_CAP,
+            "thinking": "disabled",
+            "max_parallel": MAX_AUTO_PARALLEL,
+            "workflow_sha256": hashlib.sha256(WORKFLOW.encode()).hexdigest(),
             "time_limit_seconds": TIME_LIMIT,
             "token_stop": TOKEN_STOP,
         },
@@ -128,7 +145,11 @@ class EvaluationProvider(SchoolProvider):
         )
 
     def respond(self, messages, tools):
-        return super().respond(requester_message(messages, self.request), tools)
+        clean = requester_message(messages, self.request)
+        system = clean[0]
+        if system.get("role") == "system" and len(tools) > 1:
+            clean[0] = {**system, "content": system["content"] + "\n" + WORKFLOW}
+        return super().respond(clean, tools)
 
 
 def run_team(case, output, request, key):
@@ -145,7 +166,7 @@ def run_team(case, output, request, key):
         require_execution_approval=False,
         max_requests=cap,
         max_steps=192,
-        max_output_tokens=6144,
+        max_output_tokens=OUTPUT_CAP,
         timeout=90.0,
         max_hops=12,
         max_depth=4,
