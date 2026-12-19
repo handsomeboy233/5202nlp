@@ -128,3 +128,102 @@ def test_source_chunk_advice_is_specific_to_software():
     for case in ("03", "04", "09", "10"):
         assert "write_python" not in script["workflow"](case)
         assert script["output_cap"](case) == 6144
+
+
+def test_focused_software_keeps_the_request_and_a_real_question(sample, monkeypatch):
+    script, folder, output = sample
+    role = folder / script["ROLE"]
+    role.write_text(
+        role.read_text()
+        .replace("checker", "dev")
+        .replace("editor", "qa")
+        .replace("clerk", "release")
+    )
+    index = script["prepare"].__globals__["INDEX"]
+    rows = json.loads(index.read_text())
+    rows["02"][role.name] = hashlib.sha256(role.read_bytes()).hexdigest()
+    index.write_text(json.dumps(rows))
+    request = script["prepare"]("02", folder, output, focused=True)
+    protocol = json.loads((output / "protocol.json").read_text())
+    assert protocol["focused"] and protocol["max_calls"] == 40
+    assert protocol["workflow_sha256"] == {
+        k: hashlib.sha256(v.encode()).hexdigest() for k, v in script["SOFTWARE_BRIEFS"].items()
+    }
+
+    def post(client, url, **kwargs):
+        body = kwargs["json"]
+        system, task = body["messages"]
+        assert task == {"role": "user", "content": request}
+        assert system["content"].startswith("Act as lead.")
+        assert system["content"].endswith(script["SOFTWARE_BRIEFS"]["lead"])
+        names = {t["function"]["name"] for t in body["tools"]}
+        assert {"delegate_task", "ask_human", "finish_task", "import_artifact"} <= names
+        assert "write_python" not in names and "append_python" not in names
+        reply = batch(call("ask_human", question="How many?"))
+        return httpx.Response(
+            200,
+            json={
+                "model": COURSE_HKGAI_MODEL,
+                "choices": [{"message": reply, "finish_reason": "tool_calls"}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 12, "total_tokens": 22},
+            },
+        )
+
+    monkeypatch.setattr(httpx.Client, "post", post)
+    assert not script["run_team"]("02", output, request, "inert-key", focused=True)
+    assert (
+        json.loads((output / "metrics.json").read_text())["tasks"][0]["status"] == "WAITING_HUMAN"
+    )
+
+
+@pytest.mark.parametrize("case,role", [("04", "editor"), ("06", "risk")])
+def test_focused_private_review_preserves_history_but_sends_only_current_version(
+    sample, monkeypatch, case, role
+):
+    script, _, _ = sample
+    request = "Use the mock figures."
+    provider = script["EvaluationProvider"](None, "inert-key", request, case, focused_role=role)
+    header = script["peer_review"].PACKET_PREFIX
+    system = {"role": "system", "content": "Act as " + role}
+    task = {"role": "user", "content": "[Group task 1 from human]\n" + request}
+    delegation = {"role": "user", "content": "[Delegated task from parent]\nPlease check."}
+    old = {"role": "user", "content": header + "old"}
+    current = {"role": "user", "content": header + "updated"}
+    messages = [
+        system,
+        task,
+        delegation,
+        old,
+        {"role": "assistant", "content": "revise"},
+        delegation,
+        current,
+    ]
+    before = json.dumps(messages)
+    tools = [{"function": {"name": "finish_task"}}]
+
+    def send(self, clean, menu):
+        assert clean[0]["content"].endswith(script["REVIEW_BRIEF"])
+        assert clean[1:] == [{"role": "user", "content": request}, delegation, current]
+        assert menu == tools
+        return {"ok": True}
+
+    monkeypatch.setattr(script["SchoolProvider"], "respond", send)
+    assert provider.respond(messages, tools) == {"ok": True}
+    assert json.dumps(messages) == before
+    convo = script["requester_message"](messages, request)
+    convo.append({"role": "user", "content": "Keep this correction."})
+    assert script["current_review"](convo, request) == convo
+
+
+def test_focused_tool_views_only_narrow_the_offered_subset(sample):
+    script, _, _ = sample
+    names = ["import_artifact", "read_python", "execute_python", "publish_artifact", "finish_task"]
+    subset = [{"function": {"name": name}} for name in names]
+    for role in script["CODE_TOOLS"]:
+        menu = script["focused_tools"]("01", role, subset)
+        assert all(t in subset for t in menu)
+        assert subset[-1] in menu
+        assert (subset[3] in menu) == (role == "dev")
+        assert (subset[0] in menu) == (role != "dev")
+    assert script["focused_tools"]("04", "fact_checker", subset[-1:]) == subset[-1:]
+    assert script["focused_tools"]("05", "fund_manager", []) == []

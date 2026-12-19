@@ -13,7 +13,7 @@ import sys
 import time
 from pathlib import Path
 
-from nlp_agents import evaluation
+from nlp_agents import evaluation, peer_review
 from nlp_agents.providers import COURSE_HKGAI_HOST, COURSE_HKGAI_MODEL, SchoolProvider
 from nlp_agents.scenario import load_scenario
 from nlp_agents.team import TeamRuntime
@@ -82,6 +82,117 @@ CODE_WORKFLOW = (
 )
 
 
+# Optional role-specific views. These narrow the advertised tools, never the
+# runtime's checks. The benchmark requests, role prompts and budgets stay fixed.
+SOFTWARE_BRIEFS = {
+    "lead": (
+        "Delegate only to dev first. Ask for a single persistent offline app.py published to "
+        "lead, qa and release. Let dev choose and describe a concise CLI. Wait for the ID. "
+        "Import that exact app.py and delegate two tasks together to qa and release, giving "
+        "each the ID and commands. Ask for evidence and usage inline. Review actual results. "
+        "If a fix is essential, use a new destination for the corrected snapshot and retest. "
+        "Write a single short README.md in your workspace with tested filename, usage, "
+        "assumptions, version and rule-by-rule observed evidence. Finish with both files. "
+        "Do not write a competing implementation or a plan file."
+    ),
+    "dev": (
+        "Implement one small local app.py with a command per process and a persistent data "
+        "file in the working directory. Use only the Python standard library. Check the exact "
+        "permitted starting states for all transitions. Keep money in cents where relevant. "
+        "Write the first source chunk now with write_python. Send one chunk per turn under "
+        "3000 bytes. Continue with append_python using the actual last SHA. Aim for 2–3 chunks. "
+        "Publish app.py to lead, qa and release. Immediately finish with its artifact_id, "
+        "commands and mock IDs in under 750 characters. QA owns tests. No other files."
+    ),
+    "qa": (
+        "Import the exact published artifact to app.py. Use execute_python directly. "
+        "Copy /workspace/app.py into a fresh directory under /tmp. Run short subprocess "
+        "commands there with sys.executable, restarting for each command. Print actual results "
+        "including rejected transitions and saved state. Use one or two small checks covering "
+        "every rule. No test framework or extra files. Use finish_task to report the tested ID, "
+        "commands, expected and actual results and any defects in under 750 characters."
+    ),
+    "release": (
+        "Import the published app.py and inspect its CLI. Return version, mock IDs, exact "
+        "example commands, data location and limitations inline via finish_task in under 750 "
+        "characters. The lead will write the README. No other files."
+    ),
+}
+TEXT_TOOLS = {
+    "write_text",
+    "read_text",
+    "update_text",
+    "execute_python",
+    "request_review",
+    "count_words",
+    "list_files",
+    "review_subtasks",
+}
+CODE_TOOLS = {
+    "lead": {
+        "delegate_task",
+        "import_artifact",
+        "read_python",
+        "review_subtasks",
+        "write_text",
+        "read_text",
+        "update_text",
+        "list_files",
+        "execute_python",
+    },
+    "dev": {"write_python", "read_python", "append_python", "publish_artifact", "execute_python"},
+    "qa": {"import_artifact", "read_python", "execute_python"},
+    "release": {"import_artifact", "read_python"},
+}
+REVIEW_BRIEF = (
+    "Judge the current version against the original request and supplied data. "
+    "Group all material errors into one specific report. Distinguish a factual or numerical "
+    "error from a style preference. Cite evidence for the decision in under 1000 characters."
+)
+
+
+def focused_brief(case, agent):
+    if case in SOFTWARE:
+        return SOFTWARE_BRIEFS[agent]
+    if agent in policy(case)[1]:
+        return REVIEW_BRIEF
+    if case in FUND:
+        return FUND_WORKFLOW + (
+            " Show gross and net amounts, the source of fees and timing. Reconcile remaining "
+            "balances after payments. Distinguish amounts owed from amounts paid. Retain full "
+            "precision until display. For time series use one row per year with comparable "
+            "end balances side by side. Explain formulas and rounding in the table file. "
+            "Use only one or two calculation calls. Keep each file under 4000 bytes."
+        )
+    return WORKFLOW + (
+        " Check short posts independently. Preserve exclusions, distinct alternatives and "
+        "uncertainty in every applicable output. Use quoted phrases exactly. Avoid claims "
+        "about the real world. Lead with the answer and state what cannot be concluded."
+    )
+
+
+def focused_tools(case, agent, tools):
+    allowed = CODE_TOOLS[agent] if case in SOFTWARE else TEXT_TOOLS
+    names = allowed | {"finish_task", "ask_human"}
+    return [t for t in tools if t["function"]["name"] in names]
+
+
+def current_review(messages, request):
+    """Send only the current independent review, keeping the full transcript on disk."""
+    if len(messages) < 4 or messages[0]["role"] != "system":
+        return messages
+    task, assignment, packet = messages[1], messages[-2], messages[-1]
+    if (
+        task != {"role": "user", "content": request}
+        or assignment["role"] != "user"
+        or packet["role"] != "user"
+        or not assignment["content"].startswith("[Delegated task from ")
+        or not packet["content"].startswith(peer_review.PACKET_PREFIX)
+    ):
+        return messages
+    return [messages[0], task, assignment, packet]
+
+
 def output_cap(case):
     return EXTENDED_OUTPUT_CAP if case in SOFTWARE | FUND else OUTPUT_CAP
 
@@ -107,7 +218,7 @@ def save(path, obj):
         f.write("\n")
 
 
-def prepare(case, source, output):
+def prepare(case, source, output, *, focused=False):
     """Check original bytes, then change only metadata outside the prompt blocks."""
     hashes = json.loads(INDEX.read_bytes())[case]
     inputs = {}
@@ -138,6 +249,12 @@ def prepare(case, source, output):
     initial = evaluation._summary_metrics(evaluation.evaluate(root))
     if initial["counts"]["NOT_RUN"] != 1 or len(initial["tasks"]) != 1:
         raise ValueError("Expected one unstarted assignment")
+    workflow_hash = hashlib.sha256(workflow(case).encode()).hexdigest()
+    if focused:
+        workflow_hash = {
+            r.agent_id: hashlib.sha256(focused_brief(case, r.agent_id).encode()).hexdigest()
+            for r in spec.roles
+        }
     save(output / "initial.json", initial)
     save(
         output / "protocol.json",
@@ -151,7 +268,8 @@ def prepare(case, source, output):
             "output_cap": output_cap(case),
             "thinking": "disabled",
             "max_parallel": MAX_AUTO_PARALLEL,
-            "workflow_sha256": hashlib.sha256(workflow(case).encode()).hexdigest(),
+            "workflow_sha256": workflow_hash,
+            **({"focused": True} if focused else {}),
             "time_limit_seconds": TIME_LIMIT,
             "token_stop": TOKEN_STOP,
         },
@@ -169,8 +287,10 @@ def requester_message(messages, request):
 
 
 class EvaluationProvider(SchoolProvider):
-    def __init__(self, budget, key, request, case):
-        self.workflow = workflow(case)
+    def __init__(self, budget, key, request, case, *, focused_role=None):
+        self.case = case
+        self.focused_role = focused_role
+        self.workflow = focused_brief(case, focused_role) if focused_role else workflow(case)
         self.request = request
         super().__init__(
             budget,
@@ -184,13 +304,19 @@ class EvaluationProvider(SchoolProvider):
 
     def respond(self, messages, tools):
         clean = requester_message(messages, self.request)
+        if self.focused_role:
+            if self.focused_role in policy(self.case)[1] and [
+                t["function"]["name"] for t in tools
+            ] == ["finish_task"]:
+                clean = current_review(clean, self.request)
+            tools = focused_tools(self.case, self.focused_role, tools)
         system = clean[0]
-        if system.get("role") == "system" and len(tools) > 1:
+        if system.get("role") == "system" and (self.focused_role or len(tools) > 1):
             clean[0] = {**system, "content": system["content"] + "\n" + self.workflow}
         return super().respond(clean, tools)
 
 
-def run_team(case, output, request, key):
+def run_team(case, output, request, key, *, focused=False):
     cap, reviewers, rules = policy(case)
     run = TeamRuntime.create(
         output / SESSION,
@@ -198,7 +324,7 @@ def run_team(case, output, request, key):
         SCENARIO,
         provider_name="school",
         provider_factory=lambda agent, state, budget: EvaluationProvider(
-            budget, key, request, case
+            budget, key, request, case, focused_role=agent if focused else None
         ),
         allow_live=True,
         allow_web=False,
@@ -249,14 +375,19 @@ def main():
     parser.add_argument(
         "--allow-live", action="store_true", help="Use the course DeepSeek deployment"
     )
+    parser.add_argument(
+        "--focused", action="store_true", help="Use role-specific briefs and smaller tool menus"
+    )
     args = parser.parse_args()
     key = os.environ.get("SCHOOL_API_KEY")
     if args.allow_live and not key:
         parser.error("Live execution requires SCHOOL_API_KEY")
     try:
-        request = prepare(args.case, args.source, args.output)
+        request = prepare(args.case, args.source, args.output, focused=args.focused)
         print("Verified both source files and prepared a new four-role team")
-        if args.allow_live and not run_team(args.case, args.output, request, key):
+        if args.allow_live and not run_team(
+            args.case, args.output, request, key, focused=args.focused
+        ):
             return 1
     except (OSError, ValueError) as error:
         print("Cannot complete the trial.", type(error).__name__, file=sys.stderr)
