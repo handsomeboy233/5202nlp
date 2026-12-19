@@ -8,7 +8,7 @@ A lead agent and three specialists divide assignments, ask for clarification and
 
 ## Where to start
 
-The Canvas ZIP opens with `SUBMISSION.md`. It links the final PowerPoint, the illustrated [report](FINAL_REPORT.md) and each item below. The student number and the evaluation dialogues are confined to the course submission.
+After extracting the Canvas ZIP, open **`OPEN_FIRST.html`** in a browser to read the classroom answer, expand each agent’s messages and compare reruns. The [report](FINAL_REPORT.md) and `SUBMISSION.md` map the evidence to the assignment. The student number and the evaluation dialogues are confined to the course submission.
 
 | To check | In the extracted ZIP | Here on GitHub |
 |---|---|---|
@@ -25,10 +25,11 @@ The Canvas ZIP opens with `SUBMISSION.md`. It links the final PowerPoint, the il
 | [Question 04 on December 17](FINAL_REPORT.md#independent-replay-after-the-review-changes) | 1/1 | 2/2 | 21.19 |
 | [Ten questions, first batch](FINAL_REPORT.md#december-evaluation) | 2/10 | 26/36 | 954.02 |
 | [Ten questions, second batch](FINAL_REPORT.md#december-evaluation) | 3/10 | 19/29 | 1,310.24 |
+| [Ten questions, third batch](FINAL_REPORT.md#third-batch-with-role-specific-instructions) | 3/10 | 13/18 | 837.01 |
 
-**Question 04** asks whether every undergraduate has a guaranteed hall place. The classroom article exceeded the 500-word limit by 53 words. In the second December batch the team delivered a 440-word article and a 104-word reply in 22.46 seconds. It distinguished offers from occupancy and identified the first-year deadline.
+**Question 04** asks whether every undergraduate has a guaranteed hall place. The classroom article exceeded the 500-word limit by 53 words. In the second December batch the team delivered a 440-word article and a 104-word reply in 22.46 seconds. It distinguished offers from occupancy and identified the first-year deadline. A third team finished in 17.65 seconds. Its wording about a shortage goes beyond the offer counts.
 
-The two batches use the same ten questions. Each includes question 04. Times sum the task durations, including waits and time spent before a stop. Only the six mid-test tasks have recorded human acceptances. The [report](FINAL_REPORT.md#december-evaluation) separates later retries and operator assistance.
+All three batches use the same ten questions. Each includes question 04. Times sum the task durations, including waits and time spent before a stop. Only the six mid-test tasks have recorded human acceptances. The [report](FINAL_REPORT.md#december-evaluation) separates later retries and operator assistance.
 
 ## Verify the submitted outputs
 
@@ -72,14 +73,14 @@ To inspect the six mid-test deliveries in a browser, [start NLP Studio offline](
 
 | What to check | Code | Evidence |
 |---|---|---|
-| Private and group chat | [Human](src/nlp_agents/team.py#L2707) · [Agent](src/nlp_agents/team.py#L3005) | [Privacy test](tests/test_team.py#L558) |
-| Delegation and pauses | [Assign](src/nlp_agents/team.py#L2941) · [Resume](src/nlp_agents/team.py#L4651) | [Two levels](docs/results/mid-returns.json) · [Restart test](tests/test_team_smoke.py#L41) |
+| Private and group chat | [Human](src/nlp_agents/team.py#L2718) · [Agent](src/nlp_agents/team.py#L3016) | [Privacy test](tests/test_team.py#L558) |
+| Delegation and pauses | [Assign](src/nlp_agents/team.py#L2952) · [Resume](src/nlp_agents/team.py#L4662) | [Two levels](docs/results/mid-returns.json) · [Restart test](tests/test_team_smoke.py#L41) |
 | Draft approval | [Review rules](src/nlp_agents/peer_review.py#L98) | [HKGAI run](docs/results/hall-hkgai-independent.json) |
 | Memory reuse | [Private store](src/nlp_agents/experience.py#L86) | [Memory trials](FINAL_REPORT.md#what-changed-in-private-memory) |
 | File and code isolation | [Files](src/nlp_agents/workspace.py#L101) · [Sandbox](src/nlp_agents/sandbox.py#L136) | [Docker tests](tests/test_docker_integration.py#L221) |
 | External tools | [Web search](src/nlp_agents/web_research.py#L582) · [Git push](src/nlp_agents/git_service.py#L668) | [Push check](docs/evidence/git_transport_check.md) |
 | Rates and timing | [Evaluator](src/nlp_agents/evaluation.py#L835) | [Definitions](FINAL_REPORT.md#method-and-scope) |
 
-On Python 3.12, `uv run --locked pytest -q -rs` passed 772 tests and skipped 16 optional checks. With [Docker, Chromium and the original mid-test files](docs/verification.md#安装与测试), all **788 tests passed**.
+On Python 3.12, `uv run --locked pytest -q -rs` passed 785 tests and skipped 16 optional checks. With [Docker, Chromium and the original mid-test files](docs/verification.md#安装与测试), all **801 tests passed**.
 
 [Reproduce the final case](docs/verification.md#复现第-4-号终测题) · [Review the final-test runner](experiments/final_case.py)

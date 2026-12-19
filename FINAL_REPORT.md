@@ -21,7 +21,7 @@ For **Go8Team’s final test**, the classroom system delivered an article and a 
 
 The two final-test columns cover the same assignment. The classroom run is the first exposure. Subsequent runs measure behaviour on a known case. None of the acceptance figures represents a course grade.
 
-The [December evaluation](#december-evaluation) covers ten questions, including the same classroom task. New teams delivered two tasks in the first batch and three in the second before reaching the stopping rules. **On question 04 the second batch delivered a 440-word article and a 104-word reply in 22.46 seconds.** The other seven stopped teams later completed their work with an operator's help. These are separate results.
+The [December evaluation](#december-evaluation) covers ten questions, including the same classroom task. New teams delivered 2/10, 3/10 and 3/10 tasks across three batches before any operator help. **On question 04 the second batch delivered a 440-word article and a 104-word reply in 22.46 seconds.** With help, the other seven teams from the second batch later completed their tasks on saved copies.
 
 ## Method and scope
 
@@ -106,13 +106,13 @@ The revised 452-word article and 73-word reply both disclose the simulation. The
 
 ## December evaluation
 
-The [December 18 release](https://canvas.ust.hk/courses/73253/discussion_topics/663962) contains [ten standalone cases](https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ). Both [input digests](docs/results/evaluation-inputs.json) for 04 match the original hall assignment. The [submission clarification](https://canvas.ust.hk/courses/73253/discussion_topics/663964) makes the other nine questions optional. In the ZIP, open `evaluation/README.md` to see each conversation and the resulting files.
+The [December 18 release](https://canvas.ust.hk/courses/73253/discussion_topics/663962) contains [ten standalone cases](https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ). Both [input digests](docs/results/evaluation-inputs.json) for 04 match the original hall assignment. The [submission clarification](https://canvas.ust.hk/courses/73253/discussion_topics/663964) makes the other nine questions optional. In the ZIP, open `OPEN_FIRST.html` for the classroom example or `evaluation/README.md` to see each conversation and the resulting files.
 
 The [runner](experiments/evaluation_case.py) opened a fresh session for every case in each batch. Each team received four individual role prompts, then only the task block from the requester. No role retrieved an earlier lesson. The teams used the [updated deployment](https://canvas.ust.hk/courses/73253/discussion_topics/663942) `t2_deepseek-v4-1-flash-1017_fp8_1m` through HKGAI, with web and Git tools disabled. No requester supplied an answer or verdict. We kept the applications offline and the two financial exercises wholly simulated.
 
-### Results at the original stopping points
+### First and second batches
 
-The times include every task up to delivery or its recorded stop. The last column lists separate follow-up work. A plus sign indicates extra model calls on a saved copy. The 20 runs cover ten distinct assignments.
+The times include every task up to delivery or its recorded stop. The last column lists separate follow-up work. A plus sign indicates extra model calls on a saved copy. The first two batches cover the same ten assignments.
 
 | Question | First batch | Calls | Seconds | Second batch | Calls | Seconds | Follow-up |
 |---|---|---:|---:|---|---:|---:|---|
@@ -136,14 +136,44 @@ The runner checked elapsed time (600 seconds) and reported usage (350,000 tokens
 
 ### The original question under the new deployment
 
-Both runs of **04** delivered complete files. The first took 14 calls and 64.564 seconds for a 492-word article and 111-word reply. The second took six calls, 27,844 tokens and 22.457 seconds for 440 and 104 words. Both second-batch reviewers approved. The complete files have 449 and 104 whitespace fields including punctuation. Each count is in range.
+The first two runs of **04** delivered complete files. The first took 14 calls and 64.564 seconds for a 492-word article and 111-word reply. The second took six calls, 27,844 tokens and 22.457 seconds for 440 and 104 words. Both second-batch reviewers approved. The complete files have 449 and 104 whitespace fields including punctuation. Each count is in range.
 
 The second team described a first-year guarantee for applications by June 15. It treated the four rates (100%, 40%, 62% and 62.5%) as offers to applicants. Those records say nothing about who moved in. The Year 2 example is consistent with the allocation policy. The original classroom article and reply remain available for comparison.
 
-### What changed after the stops
+The third team delivered a 481-word article and 105-word reply in 17.653 seconds, using 6 calls and 23,175 tokens. Both reviewers approved. Its phrase “a shortfall of 1,900 places” could suggest inadequate capacity. Subtracting 3,100 offers from 5,000 applications gives 1,900 applications without an offer. The mock source provides no occupancy count.
+
+### Third batch with role-specific instructions
+
+In a [third batch](https://github.com/handsomeboy233/5202nlp/tree/22ef294c3288738006133bee638c2caa3802a855), we reduced the tools offered to each role. The developer was asked to publish one application to the lead, tester and release manager. For a text review, the reviewer saw the full task, the latest delegation and the current draft. The event log still preserves earlier drafts and decisions. The two most recent batches had the same role prompts, tasks, time limits and token allowances. We reused these questions while developing the workflow. They cannot measure performance on unseen tasks.
+
+| Third batch | Result at stop | Calls | Seconds | Tokens | Returns |
+|---|---|---:|---:|---:|---:|
+| 01 · Equipment loans | Token limit | 26 | 114.68 | 374,982 | 0/1 |
+| 02 · Expense claims | Token limit | 22 | 107.69 | 355,717 | 0/1 |
+| 03 · Campus access | Output truncated | 9 | 67.47 | 49,042 | 3/4 |
+| 04 · Hall offers | Delivered | 6 | 17.65 | 23,175 | 2/2 |
+| 05 · Tuition | Question pending | 1 | 3.85 | 3,366 | 0/0 |
+| 06 · Withdrawals | Output truncated | 19 | 140.30 | 268,006 | 0/2 |
+| 07 · Workshops | Token limit | 37 | 189.75 | 360,786 | 3/3 |
+| 08 · Lost property | Token limit | 24 | 100.66 | 369,449 | 1/1 |
+| 09 · Reusable cups | Delivered | 13 | 60.94 | 100,734 | 2/2 |
+| 10 · Clinic fees | Delivered | 8 | 34.03 | 37,837 | 2/2 |
+| **Total** | **3 of 10 delivered** | **165** | **837.01** | **1,943,094** | **13/18** |
+
+All 165 responses matched the course model. The developer in 01 rewrote the application and stopped before restoring its command-line entry point. In 02 the developer tested a runnable claims app without handing it over. In 07 all three specialists returned their results. The lead had the program and a guide, yet crossed the token threshold before final delivery. In 03 the second editorial round hit the response limit. The ZIP retains all stops.
+
+In 05, the manager mistook a shortened reminder for an incomplete request and asked about an unspecified phrase. The transport record confirms the full task was present. We subsequently removed the partial duplicate, retained the full request when the history window rotates and made phrase instructions conditional on the file rules. Offline checks with all ten inputs covered both modes before and after history rotation. The table records the run before this fix.
+
+The [first-year calculation](docs/verification.md) also exposed a problem in 06. Both reviewers ran out of output space. The unfinished table applied a 20% decline and then added the usual 4% growth to that same year. The resulting factor was 0.832. Taking the exercise's first-year return as −20% gives 0.80. In that simulation an initial HKD 4,000 a month first falls short in year 20, and the new HKD 3,400 assumption falls short by HKD 44,691.43 in year 25. The second-batch continuation modelled a different amount, HKD 3,200.
+
+We made 52 further calls to the four software drafts in isolated containers. Two calls reproduced the unfinished entry point in 01. The 15 checks on 02 and 16 on 07 covered claim limits, budget boundaries, queue order and attendance. The 19 checks on 08 included an attempted disposal during a dispute. This new version refused the action without changing the file. None of the four teams reached final delivery. In 10 the new social post preserved the insurance exception for exchange students.
+
+The overall count stayed at 3/10, with the same three deliveries as in the second batch. The third batch used 165 calls compared with 200 and used 437,270 fewer tokens. Several failures also happened earlier, so those lower totals do not establish faster completion in general. In 09 the article kept both loss and disuse, although the table’s final note describes the scope of the second analysis too narrowly.
+
+### What changed after the second batch stopped
 
 - **Software.** Later handoffs for 01, 02, 07 and 08 used 59 additional calls and 1,011,906 tokens. We increased the allowance and gave each role concise instructions and a narrower set of existing tools. The submitted `evaluation/checks/finish_rules.py` records that intervention. All four lead copies match the application bytes at the earlier stop. A different copy of 01 received more budget alone. It still stopped after 16 additional calls.
-- **Newsroom.** In 03, a retry on a copy raised the output limit to 8,192. The article and post reached delivery after nine additional calls. They preserved uncertainty about the lift outage and the limits of the small poll. In 09, both posts shorten “loss or disuse” to loss alone. In 10, the briefing and table record an exception for exchange students that the post omits.
+- **Newsroom.** In 03, a retry on a copy raised the output limit to 8,192. The article and post reached delivery after nine additional calls. They preserved uncertainty about the lift outage and the limits of the small poll. In 09, the first two posts shorten “loss or disuse” to loss alone. In the second run of 10, the briefing and table record an exception for exchange students that the post omits.
 - **Simulations.** More time for review added four calls on 05 and eighteen on 06. In 05 the table correctly allows for a fee on the forced sale. The text overstates how much of the bill that sale covers. In 06 both reviewers noticed the draft counted an unpaid amount as paid. The revision reduces cumulative payments by HKD 6,751.62 to HKD 1,159,522.13 in the supplied stress scenario.
 
 The seven continuations that reached delivery used 90 extra calls in total. They leave the original outcomes unchanged. Their elapsed time includes idle periods between runs. We also preserved the unsuccessful 16-call branch on 01. No continuation carries a human acceptance.

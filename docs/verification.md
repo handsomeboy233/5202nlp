@@ -36,12 +36,21 @@ uv run --locked python experiments/evaluation_case.py 04 "$SOURCE" runs/live-04 
 
 第二轮独立评测使用 [462c9ff](https://github.com/handsomeboy233/5202nlp/tree/462c9ff3f51a3addd8a5626ce83bcb3bd831f025)。`recheck/` 保存十个停止点。软件交接保存在 `confirm/`，第 3 题延长输出的重试保存在 `retry/`，仅扩充预算的分支保存在 `repair/`。每个分支从同一道题的第二轮停止点复制。程序校对停止时的指标、请求和对话前缀。分支耗时含暂停时间，调用数和用量只把新增部分计入额外开销。
 
-在课程提交包根目录可复算模拟数字，再用本机 Docker 缓存的 `python:3.12-slim` 镜像检查离线应用。第二条命令不挂载主机目录，也不联网。末项 `08-original` 的检查目标是复现原程序在认领冲突时允许处置物品的问题。修正版放在独立目录，原始输出保持不变。
+第三轮使用 [22ef294](https://github.com/handsomeboy233/5202nlp/tree/22ef294c3288738006133bee638c2caa3802a855)。选项 `--focused` 按角色精简可见工具，审稿时只发送本次委派和当前版本。题目原文、四份角色原文、停止条件与第二轮一致。完整历史保存在 `focused/`。以下命令仅准备输入，真实调用需要另加 `--allow-live`。当前源码还修正了第 5 题暴露的摘要截断误导和未指定短语时的多余提示。复现运行时的旧提示请以该轮提交为准。
+
+```bash
+uv run --locked python experiments/evaluation_case.py 04 "$SOURCE" runs/focused-04 --focused
+```
+
+在课程提交包根目录可复算模拟数字，再用本机 Docker 缓存的 `python:3.12-slim` 镜像检查离线应用。后两条命令均不挂载主机目录，也不联网。第三条对第三轮的草稿做 52 次独立进程检查，其中第 1 题明确复现缺少命令入口的现象。末项 `08-original` 的检查目标是复现原程序在认领冲突时允许处置物品的问题。修正版放在独立目录，原始输出保持不变。
 
 ```bash
 python3 -I -S evaluation/checks/recompute.py
 python3 -I -S evaluation/checks/run_software.py 01 02 07 08 08-original
+python3 -I -S evaluation/checks/run_software.py focus-01 focus-02 focus-07 focus-08
 ```
+
+复算第 6 题时，压力情境的第一年按股权部分当年跌 20% 处理。第三轮草稿在下跌后又加了一次正常年份的 4% 增长，把当年净跌幅写成了 16.8%。复算程序逐行比对修正表和原稿首行，输出每个方案的首次缺口。提交包内的修正版位于 `evaluation/checked/06/third-batch.md`。
 
 ## 复现第 4 号终测题
 
