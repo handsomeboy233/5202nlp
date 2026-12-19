@@ -49,7 +49,7 @@
 \raggedbottom
 \pagestyle{plain}
 \newcommand{\baseurl}{https://github.com/handsomeboy233/5202nlp}
-\newcommand{\rev}{d93a25a9931b11a8a384fce2d09bab24977052dc}
+\newcommand{\rev}{687d5a2d42249ab3d3a5e31551422973ae35bde7}
 \newcommand{\repo}[2]{\href{\baseurl/blob/\rev/#1}{#2}}
 \newcommand{\record}[2]{\repo{docs/results/#1.json}{#2}}
 \newcommand{\commit}[2]{\href{\baseurl/commit/#1}{\texttt{#2}}}
@@ -79,19 +79,19 @@
   \vspace{4pt}
   {\sffamily\fontsize{10.6}{14}\selectfont
     \textbf{YAN, Hao}\ifdefined\StudentNumber\sep ID \StudentNumber\fi\sep Go8Team\par
-    HKUST ARIN5202 / MAIE5221\sep Final project performance report\sep 17 December 2026\par}}
+    HKUST ARIN5202 / MAIE5221\sep Final project performance report\sep 20 December 2026\par}}
 \vspace{7pt}
 {\fontsize{12}{16.5}\selectfont\RaggedRight
-All six mid-test assignments reached delivery and received local human acceptance.
-The final classroom team also delivered both files, but its article exceeded the limit by
-\textbf{53 words}. In a later run, two reviewers approved a shorter article that still
-confused housing offers with occupancy.\par}
+The team delivered all six mid-test assignments. The classroom article on hall
+places exceeded its limit by 53 words. A new run of the assigned question
+distinguished \textbf{offers from occupancy}. The December evaluation also covered
+nine optional questions.\par}
 
 \heading{Measured outcomes}
 {\tablefont
 \begin{tabularx}{\linewidth}{@{}Yrrr@{}}
 \toprule
-\thd{Measure} & \thd{Mid-test} & \thd{Final in class} & \thd{Final replay}\\
+\thd{Measure} & \thd{Mid-test} & \thd{Final in class} & \thd{17 Dec replay}\\
 \midrule
 Tasks delivered & \textbf{6/6} & \textbf{1/1} & \textbf{1/1}\\
 Delegations returned & 17/17 & 3/3 & 2/2\\
@@ -104,24 +104,25 @@ Model requests & 460 & 48 & 11\\
 \captionline{Task delivery and subtask return reached 100\% in each column. The two final columns cover one assignment, first with DeepSeek on 25 November and then with HKGAI on 17 December. Mid-test time sums six tasks across three sessions.}
 
 \heading{What the measurements establish}
-The system tracked all 17 specialist returns, including two sent as text. In the
-six mid-test tasks, operators handled 14 approval requests and raised two budgets.
-On the independent replay, file checks caught a short draft before review. Neither
-reviewer questioned what the housing figures actually measured.
+Mid-test operators handled 14 approval requests and raised two budgets.
+In the \doclink{suite}{ten December cases}, the first full batch delivered
+\textbf{2 of 10} tasks. After changes to scheduling and review,
+a separate batch delivered \textbf{3 of 10}. The remaining seven needed retries, more time or help collecting files. Neither batch has a human verdict.
 
 \heading{Reading guide}
-The project is in a private repository at \href{\baseurl}{\texttt{github.com/handsomeboy233/5202nlp}}.
-Select a section below, or use the ZIP for \doclink{verify}{offline verification}.
+\href{\baseurl}{\texttt{github.com/handsomeboy233/5202nlp}}\sep Open \texttt{SUBMISSION.md} in the ZIP.
 
-{\sffamily\fontsize{10}{12.6}\selectfont\setlength{\parskip}{4.7pt}
+{\sffamily\fontsize{10}{12.6}\selectfont\setlength{\parskip}{3.4pt}
 \guide{design}{System and measures}{Routing, review and isolation}
 \guide{mid}{Mid-test performance}{Time and interventions across six tasks}
 \guide{audit}{Failure analysis}{Booking defect and tool errors}
-\guide{final}{Classroom test and replays}{Seven runs of one assignment}
+\guide{final}{Classroom test and replays}{Seven runs through 17 December}
 \guide{content}{Content audit}{What the housing figures support}
 \guide{memory}{Private memory}{Assisted revision and four paired checks}
+\guide{suite}{December evaluation}{Ten cases and their separate reruns}
+\guide{checks}{Independent checks}{Programs, calculations and source claims}
 \guide{verify}{Reproduction and attribution}{Commands, evidence and authorship}
-\guide{historya}{Git history}{138 commits across ten dates}}
+\guide{historya}{Git history}{First 138 commits through 17 December}}
 
 % ---------------------------------------------------------------------------
 \paperpage{design}{1}{How a task moves through the team}
@@ -351,7 +352,7 @@ The original verdicts predate file snapshots at acceptance. As a result, 48 sour
 entries remain unverified. The HTML export hash matches. Reconstructing the \record{release-index}{six Git trees} verifies the 28 released files, but cannot recover every intermediate workspace.
 
 % ---------------------------------------------------------------------------
-\paperpage{final}{4}{One housing question, seven runs}
+\paperpage{final}{4}{Housing tests through 17 December}
 {On 25 November, Go8Team received \href{https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT}{case 4}, \emph{Student Hall Housing Fact-Check}.
 The team had to write an article of 400 to 500 words and a reply of up to 120 words
 using four mock sources.}
@@ -503,26 +504,91 @@ hits. The eight scored HKGAI calls used 2,154 tokens. A \record{hkgai-transfer-s
 separate HTTP 400 diagnostic had unknown usage. Omitting an empty tool list
 fixed the text-only request.
 % ---------------------------------------------------------------------------
-\paperpage{verify}{7}{How to verify the results}
-{The submission contains 56 independently hashed output files. The \repo{experiments/verify_release.py}{offline verifier} checks
-the six Git release trees and recounts the final-test files without calling a model.}
+\paperpage{suite}{7}{Ten questions, two separate runs}
+{The \href{https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ}{December release} includes the hall question assigned to Go8Team and \href{https://canvas.ust.hk/courses/73253/discussion_topics/663964}{nine optional questions}. Both source files for question 04 match the classroom package byte for byte.}
+
+The \repo{experiments/evaluation_case.py}{runner} started a new four-role team for each question, passed role instructions separately and sent only the task block as the request. Both batches used the \href{https://canvas.ust.hk/courses/73253/discussion_topics/663942}{18 December DeepSeek deployment} on the course gateway. Web and Git access were disabled. No team retrieved a prior lesson or received a requester reply.
+
+\heading{Where each team stopped}
+{\compacttable\setlength{\tabcolsep}{6.4pt}
+\begin{tabularx}{\linewidth}{@{}YZ{23mm}rrZ{23mm}rr@{}}
+\toprule
+& \multicolumn{3}{c}{\thd{First batch}} & \multicolumn{3}{c}{\thd{Second batch}}\\
+\cmidrule(lr){2-4}\cmidrule(l){5-7}
+\thd{Question} & \thd{Result} & \thd{Calls} & \thd{Sec.} & \thd{Result} & \thd{Calls} & \thd{Sec.}\\
+\midrule
+01 Equipment loans & Truncated & 8 & 54.4 & Token limit & 36 & 136.5\\
+02 Expense claims & HTTP 500 & 6 & 27.7 & Token limit & 29 & 207.6\\
+03 Campus access & Review limit & 25 & 150.7 & Truncated & 8 & 68.0\\
+04 Hall offers & \textbf{Delivered} & 14 & 64.6 & \textbf{Delivered} & 6 & 22.5\\
+05 Tuition & Token limit & 27 & 197.9 & Token limit & 28 & 217.4\\
+06 Withdrawals & Truncated & 1 & 31.1 & Token limit & 17 & 250.9\\
+07 Workshops & HTTP 500 & 20 & 102.3 & Token limit & 29 & 162.8\\
+08 Lost property & Token limit & 26 & 111.1 & Token limit & 27 & 141.5\\
+09 Reusable cups & \textbf{Delivered} & 16 & 96.8 & \textbf{Delivered} & 9 & 61.5\\
+10 Clinic fees & Idle & 19 & 117.6 & \textbf{Delivered} & 11 & 41.5\\
+\midrule
+\thd{Total} & \thd{2 of 10} & 162 & 954.0 & \thd{3 of 10} & 200 & 1,310.2\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Times include unfinished work up to each stop. The \record{evaluation}{run index} uses unrounded durations. A truncated response hit the output cap. An idle team had no more actions queued. No human accepted or rejected a delivery.}
+
+\heading{Why delivery remained difficult}
+In the first batch, specialists returned 26 of 36 assignments. Leads accepted nine. Two gateway errors left token usage unknown for those requests. The other 160 responses accounted for 1,598,030 tokens. In question 10 the lead paused for advice even though the editor had already sent it.
+
+In the second batch, specialists returned 19 of 29 assignments. Leads accepted eight. All 200 responses matched the model and used 2,380,364 tokens in total. The scheduler kept unfinished specialists in the queue and passed back longer review comments. We also raised the output cap for code and calculations. Six teams crossed the 350,000-token threshold before handoff. The runner checks the threshold before each group of parallel calls.
+
+\heading{How much extra work was needed?}
+Seven stopped teams delivered on saved copies. Four software teams received extra guidance and 59 more calls in total. A longer review reply allowed question 03 to finish in nine more calls. Questions 05 and 06 needed four and eighteen more calls. A separate 16-call extension on 01 still stopped. These continuations and a five-question pilot are excluded from the table.
+
+\paperpage{checks}{8}{What the independent checks found}
+{A delivered file can meet its word limit and still misstate a source. We checked the newsroom's claims against the mock materials, recalculated the figures and tested the four programs across restarts.}
+
+\heading{The assigned question on hall offers}
+In the second batch the team delivered its \textbf{440-word article and 104-word reply} in 22.457 seconds. Both reviewers approved. The article limits the first-year guarantee to students applying by 15 June. It describes the data as offers, leaving actual occupancy unknown.
+
+{\tablefont\begin{tabularx}{\linewidth}{@{}lrrY@{}}
+\toprule
+\thd{Newsroom case} & \thd{Article} & \thd{Reply or post} & \thd{Evidence to check}\\
+\midrule
+03 Campus access & 484 & 106 & Five of seven reported a late or missed class.\\
+04 Hall offers & 440 & 104 & 3,100 of 5,000 returning applicants got offers.\\
+09 Reusable cups & 468 & 93 & With hot washing, steel ties at 120 uses.\\
+10 Clinic fees & 448 & 92 & The fee list conflicts with an older FAQ.\\
+\bottomrule
+\end{tabularx}\par}
+\captionline{Counts cover whole files. Case 03 used a retry. The others come from the second batch. Articles require 400--500 words and posts require 80--120. The reply has a 120-word ceiling.}
+
+\heading{When the arithmetic changes the explanation}
+In the tuition simulation, the first alternative in the second batch leaves HKD 299,500 cash after fees. The HKD 500 gap requires a sale of HKD 500.50. The second alternative needs a sale of HKD 100,500.50. Its proposal overstates the contribution from selling shares. Cash still covers most of the bill.
+
+The withdrawal simulation initially counted HKD 1,166,273.75 as paid by year 20 under stress. Both reviewers identified the missing shortfall. Subtracting HKD 6,751.62 gives \textbf{HKD 1,159,522.13 paid}. The team corrected the table. A lower starting withdrawal lasts 25 years in the simulation, subject to the requester's agreement.
+
+\heading{The lost property app rejected two pending claims}
+We ran 81 commands in fresh processes across four offline programs, including a corrected copy of the lost property app. The original app let an organiser dispose of an item with two claims pending. It rejected both claims. Our separate fix leaves both pending until a decision is made. Another 27 calls to the original program reproduced the defect and checked other rules.
+
+\heading{What the short posts left out}
+The cup poll covered both loss and disuse. Both cup posts mention only loss. The clinic's table lists an insurance exception for exchange students, but the post leaves it out. The ZIP's \texttt{evaluation/CHECKS.md} links the evidence and gives corrected wording. The \repo{experiments/verify_evaluation.py}{offline verifier} checks the preserved files and their histories.
+
+\paperpage{verify}{9}{How to verify the results}
+{The two offline checks cover 56 historical artifacts, six release trees and the later
+evaluation records. Both rely on Python's standard library. Neither runs generated code.}
 
 \heading{Reproduce the checks}
-Open \texttt{SUBMISSION.md} in the extracted \texttt{Go8Team} folder for direct links
-to the releases. Run the first command below from that folder before editing
-the files. It uses the Python standard library. The other commands use Python~3.12 and \texttt{uv}. Installing dependencies may require network access.
+Run these commands in the extracted \texttt{Go8Team} folder. The final two use Python~3.12 and \texttt{uv}, which may download dependencies.
 
 \begingroup
 \leftskip=1em\ttfamily\fontsize{10}{14.3}\selectfont
 python3 -I -S experiments/verify\_release.py --artifacts artifacts\\
+python3 -I -S experiments/verify\_evaluation.py --evidence evaluation\\
 uv run --locked examples/team\_demo.py\\
 uv run --locked pytest -q -rs
 \par
 \endgroup
 The scripted example exercises the real scheduler and storage. Expect two deliveries,
 six returns and four peer approvals. Human verdicts remain open. The default
-test configuration passed 742 tests and skipped 16. With Docker, Chromium and
-the original mid-test files, all 758 passed. The \repo{docs/verification.md}{verification guide} gives the full settings.
+test configuration passed 772 tests and skipped 16. With Docker, Chromium and
+the original mid-test files, all 788 passed. The \repo{docs/verification.md}{verification guide} gives the full settings.
 
 \heading{Locate the evidence offline}
 {\tablefont\begin{tabularx}{\linewidth}{@{}Z{58mm}Y@{}}
@@ -532,14 +598,14 @@ the original mid-test files, all 758 passed. The \repo{docs/verification.md}{ver
 \texttt{artifacts/mid/} & 28 released files across the six measured tasks.\\
 \texttt{artifacts/classroom/} & 16 files from the seven trials and the assisted revision.\\
 \texttt{artifacts/maintenance/} & 12 files for the corrected booking application.\\
+\texttt{evaluation/README.md} & Dialogues, files and checks for the ten cases.\\
+\texttt{FINAL\_PRESENTATION.pptx} & Five-minute presentation with evaluation appendix.\\
 \texttt{docs/results/} & Task counts, model usage, trial settings and hashes.\\
 \repo{ARCHITECTURE.md}{\texttt{ARCHITECTURE.md}} & Scheduling, memory, review rules and isolation.\\
 \texttt{GIT\_HISTORY.txt} and \texttt{GIT\_HEAD.png} & \doclink{historya}{Submission history} and the final branch state.\\
 \bottomrule
 \end{tabularx}\par}
-\captionline{Set \texttt{SOURCE} to the folder with the two original downloads to check the case 4 inputs offline.\\
-\texttt{uv run --locked python experiments/final\_case.py "\$SOURCE" runs/checked-input}\\
-The ZIP excludes instructor inputs, private transcripts and API credentials.}
+\captionline{The ZIP includes classroom and December dialogues. Credentials, live session state and the instructor's original downloads stay outside the archive.}
 
 \heading{Contribution and model disclosure}
 YAN, Hao is the \repo{docs/contributions.md}{sole student contributor} to Go8Team, recorded as \texttt{YuesaQie}.
@@ -562,9 +628,7 @@ Runtime release commits use a separate bot identity.
   \vspace{3pt}
   \noindent\includegraphics[width=\linewidth]{docs/git-history/#5.png}\par}
 \historypage{historya}{A.1\enspace From prototype to mid-test}{Commits 1--35}
-{The Git history covers 138 commits on ten dates from 15 November to 17 December 2026.
-Each row lists the commit, date, author and subject. Read each page from top to bottom.
-The \repo{docs/contributions.md}{contribution log} includes the earlier snapshots.}
+{This appendix covers the first 138 commits from 15 November to 17 December. Each row lists the date, author and subject. The ZIP adds the complete log and a current screenshot. The \repo{docs/contributions.md}{contribution log} links earlier captures.}
 {print-001-035}
 
 \historypage{historyb}{A.2\enspace Acceptance and tool checks}{Commits 36--71}
