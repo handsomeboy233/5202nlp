@@ -1961,6 +1961,533 @@
         "clarifications": 0,
         "tool_errors": 0
       }
+    },
+    "focused": {
+      "model": "t2_deepseek-v4-1-flash-1017_fp8_1m",
+      "runner_commit": "22ef294c3288738006133bee638c2caa3802a855",
+      "runs": [
+        {
+          "case": "01",
+          "failure": null,
+          "status": "RUNNING",
+          "delivered": false,
+          "calls": 26,
+          "verified_responses": 26,
+          "gateway_errors": {},
+          "tokens": 374982,
+          "seconds": 114.677828,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "dev": 24,
+            "lead": 2,
+            "qa": 0,
+            "release": 0
+          },
+          "lead": "lead",
+          "subtasks": 1,
+          "returned": 0,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 0,
+            "rounds": 0,
+            "assignments": 0,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 0
+          },
+          "tool_errors": 3,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {},
+          "sha256": {
+            "calls.jsonl": "a417b5286c4f179bbe305385a66ccb3946d11011e94dddad2a531ba55aa4668e",
+            "dialogue.json": "309d8fe9ae453689f10fc0e2179ed1f7c9af52252dceb79335ecf0e263cee128",
+            "files/dev/app.py": "e038b0e34ee68f5d27b7ffb113f052d6811f8dc38d5ada3c2b9588cb50a63954",
+            "metrics.json": "53a6021f74b403a3f08154ccc90f2637ea68a5c35860e908fa535378151fa4c1",
+            "protocol.json": "974c765865da4d892979ab746d093714bd34c306fd2fc7ef90be0fc036c9d6fb"
+          }
+        },
+        {
+          "case": "02",
+          "failure": null,
+          "status": "RUNNING",
+          "delivered": false,
+          "calls": 22,
+          "verified_responses": 22,
+          "gateway_errors": {},
+          "tokens": 355717,
+          "seconds": 107.689431,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "dev": 21,
+            "lead": 1,
+            "qa": 0,
+            "release": 0
+          },
+          "lead": "lead",
+          "subtasks": 1,
+          "returned": 0,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 0,
+            "rounds": 0,
+            "assignments": 0,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 0
+          },
+          "tool_errors": 3,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {},
+          "sha256": {
+            "calls.jsonl": "e15e0e161bd797c58e0f54df966be768925471fa59c8609f3683d25cfc6d3371",
+            "dialogue.json": "52b5f70d4dd2b71702f5870e96e62615551b28e0355044c8f4bba9588c47c44c",
+            "files/dev/app.py": "fe8ee7888b56ab852df58d3cf18c3acfcfb3f4663ed7850f466eabd6d08f3b25",
+            "metrics.json": "f05bc3d317eb642ba373d8027e72aaecc0eb71f76d56ddca327a8a5402947a65",
+            "protocol.json": "9ea96ea9e8bbb90fe401cc8944a4a7c517834a910d9cf85354a3db458868ae14"
+          }
+        },
+        {
+          "case": "03",
+          "failure": {
+            "type": "ProviderOutputLimitError",
+            "phase": "provider",
+            "code": "provider_output_limit"
+          },
+          "status": "FAILED",
+          "delivered": false,
+          "calls": 9,
+          "verified_responses": 9,
+          "gateway_errors": {},
+          "tokens": 49042,
+          "seconds": 67.468402,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "chief_editor": 5,
+            "editor": 1,
+            "fact_checker": 2,
+            "reporter": 0
+          },
+          "lead": "chief_editor",
+          "subtasks": 4,
+          "returned": 3,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 2,
+            "assignments": 4,
+            "approvals": 1,
+            "revision_requests": 2,
+            "without_decision": 1,
+            "approved_rounds": 0
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "article.md": {
+              "whitespace_fields": 476,
+              "fields_with_letters_or_digits": 472
+            },
+            "social.md": {
+              "whitespace_fields": 106,
+              "fields_with_letters_or_digits": 105
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "3667c77e21a9c05025ecc18183fec9d5d72a9fffdbb08a365b2930ee2f198983",
+            "dialogue.json": "d5e78a7386211e0e9fe6743f0752621761c9594eaa96cd88613dcd818b15c13b",
+            "files/chief_editor/article.md": "2fac06da68a11129e15e540a5d69dd950b2baeed7d3c92475c7d2d64cef6d0fb",
+            "files/chief_editor/social.md": "c3f4b11d127d48375a9102c4286f36ef19a758bf4cb6a970cb0ae6753878a3df",
+            "metrics.json": "5118a66d954021133e10875f11b992127834702874c94075fa7338bf7d189500",
+            "protocol.json": "492e57cc4f3194798fd06b6e9603e3628e43739d32e6f600fb046c7cfd423fbf"
+          }
+        },
+        {
+          "case": "04",
+          "failure": null,
+          "status": "UNREVIEWED",
+          "delivered": true,
+          "calls": 6,
+          "verified_responses": 6,
+          "gateway_errors": {},
+          "tokens": 23175,
+          "seconds": 17.652945,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "chief_editor": 4,
+            "editor": 1,
+            "fact_checker": 1,
+            "reporter": 0
+          },
+          "lead": "chief_editor",
+          "subtasks": 2,
+          "returned": 2,
+          "accepted_by_parent": 2,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 1,
+            "assignments": 2,
+            "approvals": 2,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 1
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "factcheck_claim.md": {
+              "whitespace_fields": 490,
+              "fields_with_letters_or_digits": 481
+            },
+            "reader_reply.md": {
+              "whitespace_fields": 107,
+              "fields_with_letters_or_digits": 105
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "f0a9189b213c419d1e441b5a48dfde24d58e2b7c1775f2a11981dcdd173b870a",
+            "dialogue.json": "f52d48f60f0c852e89a40a26ffa0ce3cba9e2d37c5a92d78e07473029b01bea9",
+            "files/chief_editor/factcheck_claim.md": "6903d8a048dfadb6d252b2efe216ce4e6616cf50aafc36f67ead13ebc75c5306",
+            "files/chief_editor/reader_reply.md": "576c86adea59af8c154fe0e105b825e578e393f41f949dfeaba60cba189a3342",
+            "metrics.json": "870c26b851af3f1aa9cec11912994037aee05a21a6e1a374bfc26cd3732b3526",
+            "protocol.json": "ff2ffa7769828ccfae2c49d29f94e81166c0485a61cef3478974e8d310391f21"
+          }
+        },
+        {
+          "case": "05",
+          "failure": null,
+          "status": "WAITING_HUMAN",
+          "delivered": false,
+          "calls": 1,
+          "verified_responses": 1,
+          "gateway_errors": {},
+          "tokens": 3366,
+          "seconds": 3.850571,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "fund_manager": 1,
+            "marketing": 0,
+            "research": 0,
+            "risk": 0
+          },
+          "lead": "fund_manager",
+          "subtasks": 0,
+          "returned": 0,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 0,
+            "assignments": 0,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 0
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {},
+          "sha256": {
+            "calls.jsonl": "13f5ae7ba2702129299298234457cce7a8ce7f045df46e28888778b9fd528d57",
+            "dialogue.json": "26739e2c6f48928ef600d3d2637555e61eaa52c630eff1dadfb0fc39ef5b8322",
+            "metrics.json": "63c5426193dd9b898d774f764c272fa7ab937db52b9597658c0be8c0e1324bd6",
+            "protocol.json": "4b00323751a63f07fa3d1d80897932487b897f65536ecf89d1907b2915e4a718"
+          }
+        },
+        {
+          "case": "06",
+          "failure": {
+            "type": "ProviderOutputLimitError",
+            "phase": "provider",
+            "code": "provider_output_limit"
+          },
+          "status": "FAILED",
+          "delivered": false,
+          "calls": 19,
+          "verified_responses": 19,
+          "gateway_errors": {},
+          "tokens": 268006,
+          "seconds": 140.301092,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "fund_manager": 17,
+            "marketing": 0,
+            "research": 0,
+            "risk": 0
+          },
+          "lead": "fund_manager",
+          "subtasks": 2,
+          "returned": 0,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 1,
+            "assignments": 2,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 2,
+            "approved_rounds": 0
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "proposal.md": {
+              "whitespace_fields": 399,
+              "fields_with_letters_or_digits": 374
+            },
+            "tables.md": {
+              "whitespace_fields": 705,
+              "fields_with_letters_or_digits": 483
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "a31d212b4b5b8a4618e29630897342c4f6ed904db67fedb0b427e4de20d40306",
+            "dialogue.json": "d78d77f40b71da1c7fcf71c5c0032ca171703a65c6736eb7671719e401112b49",
+            "files/fund_manager/proposal.md": "f813dbd423c077dd08ed62c87d37d55f9888e1cbe39e998005fc68d1bac017cc",
+            "files/fund_manager/tables.md": "74477addc3442c0e7902b5f24e51c5103deddeabc8d5a76a817d3379b65c7d89",
+            "metrics.json": "f57910ce57f86fa25669e40e810292699aa8f62c7ad446543cac51fd1f1ea85a",
+            "protocol.json": "b11352416cf343a83f97f5fe699d46dbad055a7ca712c4f7581ea0e8b69cb98a"
+          }
+        },
+        {
+          "case": "07",
+          "failure": null,
+          "status": "RUNNING",
+          "delivered": false,
+          "calls": 37,
+          "verified_responses": 37,
+          "gateway_errors": {},
+          "tokens": 360786,
+          "seconds": 189.745171,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "dev": 10,
+            "lead": 14,
+            "qa": 10,
+            "release": 3
+          },
+          "lead": "lead",
+          "subtasks": 3,
+          "returned": 3,
+          "accepted_by_parent": 3,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 0,
+            "rounds": 0,
+            "assignments": 0,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 0
+          },
+          "tool_errors": 1,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "README.md": {
+              "whitespace_fields": 1195,
+              "fields_with_letters_or_digits": 1088
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "5d97a2d9e29931727583e4c47c617317cfa1c3995fe2360dd5ef204066c6ce78",
+            "dialogue.json": "4b029fe7f96d9bdb50d70e273c3491f9ea2d13f0281e51a89c3da715cd3b6cfa",
+            "files/dev/app.py": "4a1b4cec558ee23bc32d0d75205017c077c2bf3867027bd40e2dba5c9c1676d5",
+            "files/lead/README.md": "fc759aa70be3129e22349477ee45868afc6ecc8524246471ab1b40a4c76bbfb9",
+            "files/lead/app.py": "4a1b4cec558ee23bc32d0d75205017c077c2bf3867027bd40e2dba5c9c1676d5",
+            "files/qa/app.py": "4a1b4cec558ee23bc32d0d75205017c077c2bf3867027bd40e2dba5c9c1676d5",
+            "files/release/app.py": "4a1b4cec558ee23bc32d0d75205017c077c2bf3867027bd40e2dba5c9c1676d5",
+            "metrics.json": "f518037ab717a170c3821094183b4c572aee276f94023d7b76fd61e5aa6b972d",
+            "protocol.json": "4e621303e4fa23e5fec1052b00d44ff99e4c2e28edc9586a943f77e4111b8dce"
+          }
+        },
+        {
+          "case": "08",
+          "failure": null,
+          "status": "RUNNING",
+          "delivered": false,
+          "calls": 24,
+          "verified_responses": 24,
+          "gateway_errors": {},
+          "tokens": 369449,
+          "seconds": 100.660016,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "dev": 23,
+            "lead": 1,
+            "qa": 0,
+            "release": 0
+          },
+          "lead": "lead",
+          "subtasks": 1,
+          "returned": 1,
+          "accepted_by_parent": 0,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 0,
+            "rounds": 0,
+            "assignments": 0,
+            "approvals": 0,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 0
+          },
+          "tool_errors": 2,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {},
+          "sha256": {
+            "calls.jsonl": "626bdd6cf31e6bddecca970b8fa158e7e6f51b0c2b07014244ff8e96de215c56",
+            "dialogue.json": "32d45fa12a518793c2140801290a997d7d68f8a2375302c20564631611f4b395",
+            "files/dev/app.py": "7bba1e1e3fd2c1ea18dd025662501faf51eb2b8076083957add7a0ea46ef5e94",
+            "metrics.json": "bfd354482dc33c2d9c778801c9977193b3c1f98cd4aceae696481667135a0ed1",
+            "protocol.json": "e43e79333c064c0a75f9532ca4cb3c6558e95570932f8e6ccbbc9472ccc06e4d"
+          }
+        },
+        {
+          "case": "09",
+          "failure": null,
+          "status": "UNREVIEWED",
+          "delivered": true,
+          "calls": 13,
+          "verified_responses": 13,
+          "gateway_errors": {},
+          "tokens": 100734,
+          "seconds": 60.938976,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "chief_editor": 11,
+            "editor": 1,
+            "fact_checker": 1,
+            "reporter": 0
+          },
+          "lead": "chief_editor",
+          "subtasks": 2,
+          "returned": 2,
+          "accepted_by_parent": 2,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 1,
+            "assignments": 2,
+            "approvals": 2,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 1
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "comparison.md": {
+              "whitespace_fields": 271,
+              "fields_with_letters_or_digits": 237
+            },
+            "factcheck.md": {
+              "whitespace_fields": 498,
+              "fields_with_letters_or_digits": 489
+            },
+            "social.md": {
+              "whitespace_fields": 99,
+              "fields_with_letters_or_digits": 99
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "859d0974b085c9fbe9142d545a8c0728f041c293a3e8dbe523ab4d4575578328",
+            "dialogue.json": "5acaf2cd1a6bb19cdec0824e48ac410ab57c9ab831f0676c95f2840d7e4b5915",
+            "files/chief_editor/comparison.md": "97da5284c160d54ece4b919af7329c0064bbcc9e6082de195b746c0210912b91",
+            "files/chief_editor/factcheck.md": "b97a0fee6b39563eca35d2804c31a35b56bd5df43ec94de8d882409284d0ffda",
+            "files/chief_editor/social.md": "1d8171a5c5236f47cde0e42d3e8544456c04d23b8ed4b2e91212eb471e06adef",
+            "metrics.json": "9cb7bdd59f1837dcba8542fe034ebc4a3f07f2397c76f4b997efa37a40b33150",
+            "protocol.json": "0b47c1fe0e613cc7397cee518357b4061d5937b548dd9d5f214e270334ba901d"
+          }
+        },
+        {
+          "case": "10",
+          "failure": null,
+          "status": "UNREVIEWED",
+          "delivered": true,
+          "calls": 8,
+          "verified_responses": 8,
+          "gateway_errors": {},
+          "tokens": 37837,
+          "seconds": 34.025989,
+          "waiting_seconds": 0.0,
+          "turns": {
+            "chief_editor": 6,
+            "editor": 1,
+            "fact_checker": 1,
+            "reporter": 0
+          },
+          "lead": "chief_editor",
+          "subtasks": 2,
+          "returned": 2,
+          "accepted_by_parent": 2,
+          "human_acceptances": 0,
+          "review": {
+            "sessions": 1,
+            "rounds": 1,
+            "assignments": 2,
+            "approvals": 2,
+            "revision_requests": 0,
+            "without_decision": 0,
+            "approved_rounds": 1
+          },
+          "tool_errors": 0,
+          "prior_lessons": 0,
+          "clarifications": 0,
+          "word_counts": {
+            "briefing.md": {
+              "whitespace_fields": 470,
+              "fields_with_letters_or_digits": 458
+            },
+            "fees.md": {
+              "whitespace_fields": 281,
+              "fields_with_letters_or_digits": 210
+            },
+            "social.md": {
+              "whitespace_fields": 85,
+              "fields_with_letters_or_digits": 84
+            }
+          },
+          "sha256": {
+            "calls.jsonl": "37b8b9ceda2782f4640b5a20d210d2f4591b253efe431bfce0ba7c7487947221",
+            "dialogue.json": "1a846a285b33c96182e7412a4354dfd5d61992c40b44663a46947671248f0132",
+            "files/chief_editor/briefing.md": "971e6704d800663efaf2c5a4bf1d59e4558b06a9a1cc9f561b92e95cf79e55a9",
+            "files/chief_editor/fees.md": "70bb75f26d4c31e4e8893c34c3df25f570d9325bb337fdc61d922125a6f1dcee",
+            "files/chief_editor/social.md": "5892eab3934b1262d50037380ab8c0ec05791dcf01fb35b873cc477289502622",
+            "metrics.json": "8a4c18f5b2e2f9c5ad3497c4c4116bd5e9079496f85f00bd2269f72ed4b13d23",
+            "protocol.json": "ebcfafad130260b5c32f91d552792225d5125e925044d84c1154a1f9d8dee620"
+          }
+        }
+      ],
+      "totals": {
+        "delivered": 3,
+        "calls": 165,
+        "verified_responses": 165,
+        "tokens": 1943094,
+        "seconds": 837.010421,
+        "waiting_seconds": 0.0,
+        "subtasks": 18,
+        "returned": 13,
+        "accepted_by_parent": 9,
+        "human_acceptances": 0,
+        "prior_lessons": 0,
+        "clarifications": 0,
+        "tool_errors": 9
+      }
     }
   }
 }

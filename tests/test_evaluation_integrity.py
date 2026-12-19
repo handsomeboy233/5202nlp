@@ -164,3 +164,33 @@ def test_continuation_keeps_the_original_stop_intact(tmp_path, change):
         return
     with pytest.raises(ValueError):
         CHECK["check_continuation"](tmp_path, "repair", later, prior)
+
+
+@pytest.mark.parametrize("change", ["none", "prompt", "question", "limit", "brief", "operator"])
+def test_focused_comparison_requires_matching_requests_and_allowances(change, tmp_path):
+    import json
+
+    row = {"case": "04", "clarifications": int(change == "operator"), "turns": {"lead": 1}}
+    for label in ("focused", "recheck"):
+        folder = tmp_path / label / "04"
+        folder.mkdir(parents=True)
+        newer = label == "focused"
+        protocol = {
+            "max_calls": 40 if newer and change == "limit" else 28,
+            "workflow_sha256": "9" * 64,
+        }
+        if newer:
+            protocol.update(
+                focused=True, workflow_sha256={"lead": "bad" if change == "brief" else "8" * 64}
+            )
+        entry = {
+            "initial_role_prompt": "changed" if newer and change == "prompt" else "Role",
+            "messages": ["changed" if newer and change == "question" else "Task", label],
+        }
+        (folder / "protocol.json").write_text(json.dumps(protocol))
+        (folder / "dialogue.json").write_text(json.dumps({"roles": {"lead": entry}}))
+    if change == "none":
+        CHECK["check_focused"](tmp_path, row)
+        return
+    with pytest.raises(ValueError):
+        CHECK["check_focused"](tmp_path, row)

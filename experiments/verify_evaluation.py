@@ -54,7 +54,7 @@ def check_index(group, label):
     check(group["model"] == MODEL, f"{label} model")
     check(re.fullmatch("[a-f0-9]{40}", group["runner_commit"]), f"{label} revision")
     check(cases and sorted(set(cases)) == cases and set(cases) <= set(CASES), f"{label} cases")
-    if label in {"standard", "recheck"}:
+    if label in {"standard", "recheck", "focused"}:
         check(cases == CASES, "ten distinct packages")
     if label == "pilot":
         check(cases == ["01", "03", "04", "09", "10"], "pilot cases")
@@ -214,6 +214,35 @@ def verify_run(root, row, label, revision, hashes):
             check(rule.get("min_words", 0) <= words <= rule.get("max_words", 16384), name)
 
 
+def check_focused(root, row):
+    """Check that the new team had the same task and allowance as the second batch."""
+    case = row["case"]
+    check(row["clarifications"] == 0, f"{case} requester intervention")
+    if root is None:
+        return
+    here = root / "focused" / case
+    then = root / "recheck" / case
+    protocol, original = (read(p / "protocol.json") for p in (here, then))
+    check(protocol.get("focused") is True, f"{case} protocol")
+    briefs = protocol["workflow_sha256"]
+    check(isinstance(briefs, dict) and set(briefs) == set(row["turns"]), f"{case} role briefs")
+    for name, sha in briefs.items():
+        check(re.fullmatch("[0-9a-f]{64}", sha), f"{case} brief for {name}")
+    # Only the brief signatures and mode flag may differ.
+    normalized = {**protocol, "workflow_sha256": original["workflow_sha256"]}
+    del normalized["focused"]
+    check(normalized == original, f"{case} changed evaluation conditions")
+    current, prior = (read(p / "dialogue.json")["roles"] for p in (here, then))
+    check(set(current) == set(prior), f"{case} roster")
+    for role, entry in current.items():
+        earlier = prior[role]
+        check(
+            entry["initial_role_prompt"] == earlier["initial_role_prompt"]
+            and entry["messages"][0] == earlier["messages"][0],
+            f"{case} {role} original inputs",
+        )
+
+
 def check_continuation(root, label, row, prior):
     """Operator branches start at the exact recorded stop. Count only the suffix as new."""
     n = row["case"]
@@ -275,7 +304,10 @@ def main():
         check(inventory(root / "classroom-04") == expected, "classroom conversation")
     groups = {"standard": data, "pilot": data["pilot"], **data.get("followups", {})}
     for label, group in groups.items():
-        check(label in {"standard", "pilot", "recheck", "confirm", "repair", "retry"}, "batch")
+        check(
+            label in {"standard", "pilot", "recheck", "confirm", "repair", "retry", "focused"},
+            "batch",
+        )
         rows = check_index(group, label)
         if root is not None:
             folder = root if label == "standard" else root / label
@@ -283,6 +315,9 @@ def main():
             for row in rows:
                 case = row["case"]
                 verify_run(folder / case, row, label, group["runner_commit"], inputs[case])
+        if label == "focused":
+            for row in rows:
+                check_focused(root, row)
         total = totals(rows)
         if label in {"repair", "confirm", "retry"}:
             baseline = {r["case"]: r for r in groups["recheck"]["runs"]}
