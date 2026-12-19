@@ -32,7 +32,7 @@ During the paired dashboard task the lead delegated to the developer, who in tur
 
 ## Parallelism, pauses and recovery
 
-The [workbench](src/nlp_agents/team_web.py) can issue up to three independent sibling calls concurrently. Each gets a snapshot and a private one-call budget. A single writer reserves calls before inference, then applies tool effects and messages in queue order. A crash after reservation can leave a counted attempt without a gateway receipt. Reported token usage stays unknown when the gateway provides no record.
+The [workbench](src/nlp_agents/team_web.py) can issue up to three independent sibling calls concurrently. Each gets a snapshot and a private one-call budget. A single writer reserves calls before inference, then applies tool effects and messages in queue order. If two siblings both need another tool turn, the scheduler puts both back in the queue in their original order. They can proceed together again after a save and reload. A crash after reservation can leave a counted attempt without a gateway receipt. Reported token usage stays unknown when the gateway provides no record.
 
 The scheduler checkpoints the current item, pending question or action, request ID and remaining tool calls. A reply must match the outstanding ID. Repeated replies and writes from stale copies are rejected. Before applying an approval, the runtime claims the action. If interrupted after a side effect, it requires inspection before retry. A local file checkpoint cannot roll back a remote push.
 
@@ -42,7 +42,7 @@ A blocked agent can use `ask_human`. Live teams default to approval for Python. 
 
 The requester may nominate reviewers and provide [per-task file rules](examples/review-rules.json). The lead selects one to four Markdown or plain-text drafts totalling up to 16 KiB. The runtime checks paths, content size, file set, word ranges and required phrases before sharing anything. Markdown destinations, code and comments do not count as prose disclosures. A phrase match cannot establish the truth of a sentence.
 
-Each designated reviewer receives the task and a private copy of the selected text. The only available action on that turn is to return a reasoned `approve` or `revise` decision. The [review log](src/nlp_agents/peer_review.py) binds each decision to a delegation ID, a digest of the rules and hashes of the submitted bytes. An edit or missing file blocks delivery until a fresh review succeeds.
+Each designated reviewer receives the task and a private copy of the selected text. The only available action on that turn is to return a reasoned `approve` or `revise` decision. The [review log](src/nlp_agents/peer_review.py) binds each decision to a delegation ID, a digest of the rules and hashes of the submitted bytes. An edit or missing file blocks delivery until a fresh review succeeds. A peer can send up to 8,192 characters of feedback to the lead. For longer reviews the runtime retains both ends and marks the omitted middle. Ordinary subtask summaries keep their 800-character cap.
 
 For two reviewers the normal path needs four remaining requests, covering submission, two decisions and delivery. If the lead misses that window and exactly three turns remain, the operator can explicitly queue the full predefined set. The same checks apply. This path neither raises the limit nor supplies a vote. The evaluator counts operator-initiated rounds.
 

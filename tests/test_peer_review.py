@@ -6,6 +6,7 @@ import pytest
 from test_audit_regression import batch, call, delegate, done, make, provider
 from test_audit_regression import source as source  # noqa: PLC0414
 
+from nlp_agents import peer_review
 from nlp_agents.team import TeamError, TeamRuntime
 
 
@@ -464,6 +465,7 @@ def test_assigned_reviewer_prompt_describes_only_the_decision(source):
     assert "simulated" in context and "unsupported" in context
     assert "denominators" in context and "unmarked rounding" in context
     assert "calculation" in context and "later outcomes" in context
+    assert "required edits first" in context
 
 
 def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
@@ -483,6 +485,7 @@ def test_lead_reserves_review_budget_and_sees_actual_decisions(source):
     restored = TeamRuntime.load(run.session_path)
     follow = restored._harness_context("lead", restored.state["queue"][0])
     assert "editor=revise" in follow and "checker=approve" in follow
+    assert "send_message does not schedule a review" in follow
     assert "DRAFT CONTENT" not in follow and "PRIVATE NOTES" not in follow
 
 
@@ -640,3 +643,36 @@ def test_ten_request_two_file_review_cutoff(source, submit_now):
         assert ("Version two" in messages) is submit_now
         assert ("Short reply" in messages) is submit_now
         assert "PRIVATE NOTES" not in messages
+
+
+@pytest.mark.parametrize("length", [3250, 12000])
+def test_long_private_review_keeps_last_correction_across_reload(source, length):
+    note = "Start here. " + "x" * length + " Fix the last caption in story.md."
+    run = reviewed_run(
+        source,
+        {
+            "lead": [batch(request())],
+            "checker": [decision()],
+            "editor": [batch(call("finish_task", summary=note, review_decision="revise"))],
+        },
+    )
+    run.step()
+    run.step_wave()
+    state = TeamRuntime.load(run.session_path).state
+    (event,) = [e for e in state["event_log"] if e.get("review_decision") == "revise"]
+    text = event["summary"]
+    assert event["private"] and event["recipients"] == ["lead"]
+    assert text.startswith("[Draft review: revise] Start here.")
+    assert text.endswith("Fix the last caption in story.md.")
+    assert len(text) <= peer_review.FEEDBACK_LIMIT
+    if length < peer_review.FEEDBACK_LIMIT:
+        assert text == "[Draft review: revise] " + note
+    else:
+        assert "omitted for length" in text
+    assert any(
+        m["content"].endswith(text)
+        for m in state["agents"]["lead"]["messages"]
+        if m["role"] == "user"
+    )
+    for who in ("checker", "clerk"):
+        assert "last caption" not in json.dumps(state["agents"][who]["messages"])

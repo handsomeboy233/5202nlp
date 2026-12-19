@@ -41,18 +41,55 @@ FILES = {
 TIME_LIMIT = 600
 TOKEN_STOP = 350_000
 OUTPUT_CAP = 6144
+EXTENDED_OUTPUT_CAP = 12_288
 # Workflow instructions belong to the system context, never to the requester's message.
 WORKFLOW = (
-    "Keep each tool call small. For a code task, agree on a minimal interface before "
-    "parallel implementation and testing. Use standard Python and keep each stored "
-    "source chunk below 4096 UTF-8 bytes. Run tests in a separate temporary directory "
-    "under /tmp in the offline sandbox. The lead must collect the deliverables in "
-    "one workspace with instructions and observed test evidence. "
+    "Keep each tool call small. "
     "For calculations use executable arithmetic, check boundary cases and distinguish "
     "equality from strict improvement. For writing, keep tables outside prose files "
     "when requested separately. Check that every output uses the precise event names "
-    "in the source. Make all required changes before resubmitting drafts for review."
+    "in the source. Preserve qualifications and alternatives even in headlines and short "
+    "posts. Do not infer unnamed causes, access routes, sampling procedures or outcomes. "
+    "Use plain prose for articles. For a 400 to 500 word range aim for 440 words, including "
+    "headings. Avoid table markup in prose. If requested, put a compact table in its own "
+    "file. Check raw whitespace fields and the supplied English counts. "
+    "Make all required changes before resubmitting drafts for review."
 )
+
+
+FUND_WORKFLOW = (
+    "This is a simulation. Use only supplied assumptions and label any additional ones. "
+    "Start with a short execute_python calculation under 50 lines to compute the figures. "
+    "Do not draft the full proposal in the same response. Check that fees, dates, "
+    "shortfalls and rounding are consistent. Write the complete tables and a short "
+    "300 to 400 word client proposal in separate files. Both write_text and update_text "
+    "replace the entire file. Keep the calculations visible in the tables. "
+    "Submit both files for review as soon as the counts are in range. Reserve several "
+    "turns for addressing required corrections. Do not execute transactions."
+)
+CODE_WORKFLOW = (
+    "Deliver a minimal offline Python CLI with documented commands and persistent records. "
+    "Use the standard library. Aim for a single small app file. Avoid verbose scaffolding. "
+    "Send only ONE source chunk per response, under 3000 bytes. Start with write_python, "
+    "then append_python using the actual SHA from the last write. Keep explanations short. "
+    "The lead should agree a short interface with the developer, then get a runnable app "
+    "to QA early. Pass artifact IDs to the named recipients who must import each file. "
+    "For QA, copy the app from /workspace into a fresh temporary directory under /tmp, "
+    "run concise checks of each rule across separate processes and report observed outputs. "
+    "Use a small test script with assertions, not a large test framework. Have release "
+    "document actual usage. Collect the working files, instructions and evidence in the "
+    "lead workspace before finish_task. send_message alone never schedules a teammate."
+)
+
+
+def output_cap(case):
+    return EXTENDED_OUTPUT_CAP if case in SOFTWARE | FUND else OUTPUT_CAP
+
+
+def workflow(case):
+    if case in SOFTWARE:
+        return CODE_WORKFLOW
+    return FUND_WORKFLOW if case in FUND else WORKFLOW
 
 
 def policy(case):
@@ -111,10 +148,10 @@ def prepare(case, source, output):
             "reviewers": peers,
             "rules": files,
             "model": COURSE_HKGAI_MODEL,
-            "output_cap": OUTPUT_CAP,
+            "output_cap": output_cap(case),
             "thinking": "disabled",
             "max_parallel": MAX_AUTO_PARALLEL,
-            "workflow_sha256": hashlib.sha256(WORKFLOW.encode()).hexdigest(),
+            "workflow_sha256": hashlib.sha256(workflow(case).encode()).hexdigest(),
             "time_limit_seconds": TIME_LIMIT,
             "token_stop": TOKEN_STOP,
         },
@@ -132,7 +169,8 @@ def requester_message(messages, request):
 
 
 class EvaluationProvider(SchoolProvider):
-    def __init__(self, budget, key, request):
+    def __init__(self, budget, key, request, case):
+        self.workflow = workflow(case)
         self.request = request
         super().__init__(
             budget,
@@ -148,7 +186,7 @@ class EvaluationProvider(SchoolProvider):
         clean = requester_message(messages, self.request)
         system = clean[0]
         if system.get("role") == "system" and len(tools) > 1:
-            clean[0] = {**system, "content": system["content"] + "\n" + WORKFLOW}
+            clean[0] = {**system, "content": system["content"] + "\n" + self.workflow}
         return super().respond(clean, tools)
 
 
@@ -159,14 +197,16 @@ def run_team(case, output, request, key):
         output / "suite",
         SCENARIO,
         provider_name="school",
-        provider_factory=lambda agent, state, budget: EvaluationProvider(budget, key, request),
+        provider_factory=lambda agent, state, budget: EvaluationProvider(
+            budget, key, request, case
+        ),
         allow_live=True,
         allow_web=False,
         allow_git=False,
         require_execution_approval=False,
         max_requests=cap,
         max_steps=192,
-        max_output_tokens=OUTPUT_CAP,
+        max_output_tokens=output_cap(case),
         timeout=90.0,
         max_hops=12,
         max_depth=4,

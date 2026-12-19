@@ -624,3 +624,27 @@ def test_36_malformed_review_baseline_is_rejected_gracefully(source):
     r.session_path.write_text(json.dumps(state))
     with pytest.raises(EvaluationError):
         evaluate(source, [r.session_path])
+
+
+@pytest.mark.parametrize("reload", [False, True])
+def test_multiple_unfinished_siblings_both_progress_on_each_wave(source, reload):
+    scripts = {
+        "lead": [batch(delegate(), delegate("editor")), batch(done())],
+        "checker": [batch(call("list_files")), batch(call("list_files")), batch(done("A"))],
+        "editor": [batch(call("list_files")), batch(call("list_files")), batch(done("B"))],
+    }
+    run = make(source, scripts=scripts, max_requests=8)
+    run.start_task("1")
+    assert run.step()["status"] == "continue"
+    for _ in range(2):
+        result = run.step_wave()
+        assert [item["agent_id"] for item in result] == ["checker", "editor"]
+        assert [item["status"] for item in result] == ["continue", "continue"]
+        if reload:
+            run = TeamRuntime.load(run.session_path, provider_factory=provider(scripts))
+        assert run.state["active_item"] is None
+        assert [item["recipient"] for item in run.state["queue"]] == ["checker", "editor"]
+    assert [item["status"] for item in run.step_wave()] == ["subtask_completed"] * 2
+    assert [item["recipient"] for item in run.state["queue"]] == ["lead"]
+    assert run.step()["status"] == "delivered"
+    assert run.state["budget"]["requests_used"] == 8

@@ -2105,7 +2105,8 @@ class TeamRuntime:
                 "Use fields_with_letters_or_digits from write results. Avoid recounting or "
                 "rereading unchanged files. Check each standalone reply for "
                 "necessary disclosures, including mock sources where applicable. "
-                "After revise, address feedback and resubmit every file. Once all approve, "
+                "After revise, fix issues and request_review again with every file. "
+                "send_message does not schedule a review. Once all approve, "
                 "finish_task without changing the approved files. Any edit needs a fresh review.",
             )
         if depth == 0 and not peers:
@@ -3189,14 +3190,15 @@ class TeamRuntime:
                         "code": "decision_required",
                         "error": "Set review_decision to approve or revise.",
                     }
-                summary = f"[Draft review: {decision}] {summary}"
+                bounded_summary = peer_review.feedback(decision, summary)
                 review["review_decision"] = decision
+            else:
+                bounded_summary = _bounded_text(summary, PARENT_SUMMARY_MAX_CHARS)
             chain = item.get("chain")
             chain = list(chain) if isinstance(chain, list) else []
             fallback = item.get("parent")
             parent_id = chain[-2] if len(chain) >= 2 else fallback
             parent_id = parent_id if parent_id in self.state["agents"] else None
-            bounded_summary = _bounded_text(summary, PARENT_SUMMARY_MAX_CHARS)
             recipient = parent_id or "human"
             if parent_id is not None:
                 self._append_message(
@@ -4558,7 +4560,7 @@ class TeamRuntime:
         results: list[dict] = []
         deferred: list[dict] = []
         discard_reason: str | None = None
-        for index, invocation in enumerate(invocations):
+        for invocation in invocations:
             item = invocation["item"]
             agent_id = invocation["agent_id"]
             task_id = invocation["task_id"]
@@ -4593,11 +4595,12 @@ class TeamRuntime:
                 discard_reason = "prior_failure"
             elif outcome == "delivered":
                 discard_reason = "task_delivered"
-            elif index + 1 < len(invocations) and self.state["active_item"] is not None:
-                # A sibling can finish its current tool turn while still having
-                # more work. Preserve it and apply the other ready replies.
+            elif self.state["active_item"] is not None:
+                # Requeue every unfinished sibling in order, including the last.
+                # Leaving one active prevents another wave until that role finishes.
                 deferred.append(self.state["active_item"])
                 self.state["active_item"] = None
+                self.state["agents"][agent_id]["status"] = "available"
                 self.state["queue"].append(deferred[-1])
             self._save()
 

@@ -67,8 +67,8 @@ def test_transport_sees_single_request_block_and_never_auto_accepts(sample, monk
         sent.append(body)
         assert body["model"] == COURSE_HKGAI_MODEL
         assert body["thinking"] == {"type": "disabled"}
-        assert body["max_tokens"] == script["OUTPUT_CAP"]
-        assert script["WORKFLOW"] in body["messages"][0]["content"]
+        assert body["max_tokens"] == script["EXTENDED_OUTPUT_CAP"]
+        assert script["CODE_WORKFLOW"] in body["messages"][0]["content"]
         assert "Hidden header" not in json.dumps(body) and "Hidden title" not in json.dumps(body)
         assert [m["content"] for m in body["messages"] if m["role"] == "user"] == [request]
         assert body["messages"][0]["content"].startswith("Act as lead.")
@@ -85,6 +85,10 @@ def test_transport_sees_single_request_block_and_never_auto_accepts(sample, monk
     monkeypatch.setattr(httpx.Client, "post", post)
     assert script["run_team"]("02", output, request, "inert-key") is not question
     assert len(sent) == 1
+    protocol = json.loads((output / "protocol.json").read_text())
+    assert sent[0]["max_tokens"] == protocol["output_cap"]
+    expected = hashlib.sha256(script["CODE_WORKFLOW"].encode()).hexdigest()
+    assert protocol["workflow_sha256"] == expected
     record = json.loads((output / "metrics.json").read_text())
     assert record["rates"]["accepted"] == 0 and record["rates"]["denominator"] == 1
     assert record["tasks"][0]["status"] == ("WAITING_HUMAN" if question else "UNREVIEWED")
@@ -111,3 +115,16 @@ def test_archived_source_digests_and_role_policies():
             assert peers == ["research", "risk"] and rules["1"]["proposal.md"]["max_words"] == 500
         else:
             assert peers == ["fact_checker", "editor"] and 2 <= len(rules["1"]) <= 3
+
+
+def test_source_chunk_advice_is_specific_to_software():
+    script = runpy.run_path(str(SCRIPT))
+    for case in ("01", "02", "07", "08"):
+        assert "ONE source chunk" in script["workflow"](case)
+        assert script["output_cap"](case) == 12_288
+    for case in ("05", "06"):
+        assert "simulation" in script["workflow"](case)
+        assert script["output_cap"](case) == 12_288
+    for case in ("03", "04", "09", "10"):
+        assert "write_python" not in script["workflow"](case)
+        assert script["output_cap"](case) == 6144
