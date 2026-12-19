@@ -14,6 +14,35 @@ uv build --wheel
 
 运行测试无需提供模型密钥。可用 `NLP_MIDTEST_DIR` 指向已解压的中期套件。未指定时，外部题库检查会查找仓库旁的 `course-project-materials/mid-test`，不存在则单独跳过。独立的 `uv run --locked python examples/team_demo.py` 使用仓库内虚构题，覆盖双层委派、澄清恢复和双人审稿。集成用例通过真实容器核验断网、超时、清理、工作区隔离及自动 Python 无写权限。浏览器用例覆盖预算校验、任务授权、会话切换和演示翻页。
 
+## 独立复核十二月的十题评测
+
+使用 [12 月 18 日题包](https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ)。两份输入的原文保留在课程 Drive，仓库只发布[输入哈希](results/evaluation-inputs.json)和[运行摘要](results/evaluation.json)。在仓库内可以先验证摘要。在提交包中可进一步复算全部文件哈希，并将记录与逐次调用、对话和输出核对。程序不运行评测产生的代码。
+
+```bash
+python3 -I -S experiments/verify_evaluation.py
+python3 -I -S experiments/verify_evaluation.py --evidence evaluation
+```
+
+准备单题时，让 `SOURCE` 指向包含 `01_role_initialization.md` 和 `02_task.md` 的原始文件夹。每次使用新的目的目录。下面第一条命令仅校对并生成测试输入。只有第二条命令会调用学校 API，需要在本机设置 `SCHOOL_API_KEY`，软件题还需要已缓存的 Docker 镜像。
+
+```bash
+uv run --locked python experiments/evaluation_case.py 04 "$SOURCE" runs/verify-04
+uv run --locked python experiments/evaluation_case.py 04 "$SOURCE" runs/live-04 --allow-live
+```
+
+[运行脚本](../experiments/evaluation_case.py)逐项检查原件摘要，为每题建立独立会话。四份角色文字分别初始化，发送给模型的请求人消息只包含题面代码块的正文。无历史记忆，不启用网页和 Git，不自动答复澄清问题或代替请求人验收。软件代码只在隔离环境中执行。重跑时模型的选择、输出和耗时都可能不同。
+
+统一批次对应 [8906a69](https://github.com/handsomeboy233/5202nlp/tree/8906a695d1f0ecee1e2500e7fb1bc5df74a56753)，每次输出上限为 6,144 个 token。后续复测使用修正的审稿意见回传和分类工作提示，软件题和模拟基金题的单次上限改为 12,288。新闻、模拟基金和软件分别允许 28、32 和 40 次请求。每轮开始前检查 600 秒和 350,000 个已知 token 上限，最后一轮可能跨过阈值。每题的 `protocol.json` 记录对应参数，`metrics.json` 固定停止时的状态，`dialogue.json` 保存角色对话和工具结果。离线校验将并发请求按编号对应，单独标记未返回或无模型输出的请求。
+
+第二轮独立评测使用 [462c9ff](https://github.com/handsomeboy233/5202nlp/tree/462c9ff3f51a3addd8a5626ce83bcb3bd831f025)。`recheck/` 保存十个停止点。软件交接保存在 `confirm/`，第 3 题延长输出的重试保存在 `retry/`，仅扩充预算的分支保存在 `repair/`。每个分支从同一道题的第二轮停止点复制。程序校对停止时的指标、请求和对话前缀。分支耗时含暂停时间，调用数和用量只把新增部分计入额外开销。
+
+在课程提交包根目录可复算模拟数字，再用本机 Docker 缓存的 `python:3.12-slim` 镜像检查离线应用。第二条命令不挂载主机目录，也不联网。末项 `08-original` 的检查目标是复现原程序在认领冲突时允许处置物品的问题。修正版放在独立目录，原始输出保持不变。
+
+```bash
+python3 -I -S evaluation/checks/recompute.py
+python3 -I -S evaluation/checks/run_software.py 01 02 07 08 08-original
+```
+
 ## 复现第 4 号终测题
 
 原件取自 11 月 25 日课堂展示时分发的 [Google Drive 第 4 号文件夹](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT)。将 `SOURCE` 指向持有的两份原始 Markdown 文件所在的目录。命令校验两份文件的 SHA-256，在全新目录中只更改题目标题的序号，再核对完整的套件指纹、题面指纹和单题分母。沿用[上次带文件规则的记录](results/hall-hkgai-rules.json)中保存的摘要和规则。不要把原件、会话或凭据提交到 Git。

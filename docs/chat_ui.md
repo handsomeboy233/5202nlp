@@ -36,17 +36,17 @@ uv run nlp-chat \
   --host 127.0.0.1 \
   --port 7860 \
   --allow-live \
-  --private-config .env.chat.local.json
+  --private-config .env.hkgai.final.local.json
 ```
 
-`.env.chat.local.json` 是私有 JSON 对象，仅接受下列配置项。
+`.env.hkgai.final.local.json` 是私有 JSON 对象，仅接受下列配置项。
 `DEEPSEEK_API_KEY`、`DEEPSEEK_MODEL`、`SCHOOL_API_KEY`、
 `SCHOOL_API_BASE_URL`、`SCHOOL_MODEL`、`SCHOOL_AUTH_MODE`、`SCHOOL_TOKEN_PARAMETER`。
 请把它加入本地忽略规则，不要提交；服务不会在 HTTP 响应、启动日志或命令行参数中
 回显这些值。`--allow-live` 关闭时，会话仍可创建，但运行按钮对应的 API 会返回
 `live_not_allowed`，`/api/config` 中提供方的 `configured` 字段表示凭据是否就绪。
 
-12 月 17 日的 HKGAI 接口使用 Bearer 鉴权，参见[学校配置模板](../.env.example)。现有会话如果绑定其他网关，应保留旧配置并为新网关新建会话。若本机已有工作台在运行，指定不同的端口和会话目录即可分别使用。
+新会话使用 [12 月 18 日更新的模型 ID](https://canvas.ust.hk/courses/73253/discussion_topics/663942) `t2_deepseek-v4-1-flash-1017_fp8_1m` 和 Bearer 鉴权。按[学校配置模板](../.env.example)检查私有配置，启动时将 `--private-config` 指向该文件。现有会话如果绑定其他网关，应保留旧配置并为新网关新建会话。若本机已有工作台在运行，指定不同的端口和会话目录即可分别使用。
 
 ## 预算与执行范围
 

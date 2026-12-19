@@ -1,6 +1,6 @@
 # Multi-agent collaboration from assignment to verified delivery
 
-**ARIN5202 / MAIE5221 · Go8Team · Final project report · 17 December 2026**
+**ARIN5202 / MAIE5221 · Go8Team · Final project report · 20 December 2026**
 
 [LaTeX source](FINAL_REPORT.tex) · [Build the PDF](#build-the-pdf) · [GitHub repository](https://github.com/handsomeboy233/5202nlp) · [System design](ARCHITECTURE.md) · [Commit history and contributions](docs/contributions.md) · [Run the offline example](README.md#run-the-two-task-example)
 
@@ -8,9 +8,9 @@
 
 The platform delivered all **six mid-test tasks** in three two-task sessions. All six have local human acceptance records. Specialist agents returned **17 of 17 assignments**, including a developer delegating to a release manager. The six task durations totalled **55 min 58.54 s**, including approval waits. Operators intervened throughout the run.
 
-For **Go8Team’s final test**, the classroom system delivered an article and a reply in **168.32 s**. The article exceeded the requested length. The latest independent HKGAI replay delivered both files in **21.19 s**, met both word limits and labelled the mock sources. Two specialist agents approved the files. Both missed an inference about occupancy that the offer figures could not support.
+For **Go8Team’s final test**, the classroom system delivered an article and a reply in **168.32 s**. The article exceeded the requested length. The independent HKGAI replay on December 17 delivered both files in **21.19 s**, met both word limits and labelled the mock sources. Two specialist agents approved the files. Both missed an inference about occupancy that the offer figures could not support.
 
-| Measured outcome | Mid-test | Final test in class | Latest independent replay |
+| Measured outcome | Mid-test | Final test in class | Dec 17 replay |
 |---|---:|---:|---:|
 | Overarching tasks delivered | 6/6 (100%) | 1/1 (100%) | 1/1 (100%) |
 | Delegations returned | 17/17 (100%) | 3/3 (100%) | 2/2 (100%) |
@@ -21,11 +21,13 @@ For **Go8Team’s final test**, the classroom system delivered an article and a 
 
 The two final-test columns cover the same assignment. The classroom run is the first exposure. Subsequent runs measure behaviour on a known case. None of the acceptance figures represents a course grade.
 
+The [December evaluation](#december-evaluation) covers ten questions, including the same classroom task. New teams delivered two tasks in the first batch and three in the second before reaching the stopping rules. **On question 04 the second batch delivered a 440-word article and a 104-word reply in 22.46 seconds.** The other seven stopped teams later completed their work with an operator's help. These are separate results.
+
 ## Method and scope
 
 The [mid-test release](https://canvas.ust.hk/courses/73253/modules/items/1916529) supplied three teams of four roles. Within a team, task 2 continued the same session as task 1. The principal results below use the November 26 paired run, with distinct task IDs and preserved release commits. Earlier development runs remain in the [experiment log](docs/performance_report.md). Their requests and scores are excluded from this table.
 
-The final test uses [package 4, Student Hall Housing Fact-Check](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT), issued to Go8Team for the [November 25 presentation](https://canvas.ust.hk/courses/73253/discussion_topics/659120). The folder contains one role file and one assignment. The [input record](docs/results/hall-04.json) gives their SHA-256 digests. All four role prompts match the classroom run. Its pasted task text matches after normalising copy artefacts. In the [replay script](experiments/final_case.py), only the Markdown title changes from task 4 to local position 1. The fenced task text is byte-identical. An unused classroom slot carried no assignment. No other team's case enters the denominator.
+The final test uses [package 4, Student Hall Housing Fact-Check](https://drive.google.com/drive/folders/1KLm-Z_zqnuJiW_HnRN_EnsBa34VfHTCT), issued to Go8Team for the [November 25 presentation](https://canvas.ust.hk/courses/73253/discussion_topics/659120). The folder contains one role file and one assignment. The [input record](docs/results/hall-04.json) gives their SHA-256 digests. All four role prompts match the classroom run. Its pasted task text matches after normalising copy artefacts. In the [replay script](experiments/final_case.py), only the Markdown title changes from task 4 to local position 1. The fenced task text is byte-identical. An unused classroom slot carried no assignment. The classroom result has one task in its denominator. We report the ten-question evaluation released in December separately.
 
 The [evaluator](src/nlp_agents/evaluation.py) measures four outcomes independently.
 
@@ -102,6 +104,56 @@ A development assistant provided two rounds of editorial feedback on a copy of t
 
 The revised 452-word article and 73-word reply both disclose the simulation. The four offer rates are 2,400/2,400 = 100%, 120/300 = 40%, 3,100/5,000 = 62% and 250/400 = 62.5%. An offer gives no occupancy count. The guarantee covers the first year only for first-year undergraduates applying by 15 June. The Year 2 reader falls outside it. The sources give no selection method for late applicants. These checks explain why the edited files are more defensible even though both versions received identical peer votes.
 
+## December evaluation
+
+The [December 18 release](https://canvas.ust.hk/courses/73253/discussion_topics/663962) contains [ten standalone cases](https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ). Both [input digests](docs/results/evaluation-inputs.json) for 04 match the original hall assignment. The [submission clarification](https://canvas.ust.hk/courses/73253/discussion_topics/663964) makes the other nine questions optional. In the ZIP, open `evaluation/README.md` to see each conversation and the resulting files.
+
+The [runner](experiments/evaluation_case.py) opened a fresh session for every case in each batch. Each team received four individual role prompts, then only the task block from the requester. No role retrieved an earlier lesson. The teams used the [updated deployment](https://canvas.ust.hk/courses/73253/discussion_topics/663942) `t2_deepseek-v4-1-flash-1017_fp8_1m` through HKGAI, with web and Git tools disabled. No requester supplied an answer or verdict. We kept the applications offline and the two financial exercises wholly simulated.
+
+### Results at the original stopping points
+
+The times include every task up to delivery or its recorded stop. The last column lists separate follow-up work. A plus sign indicates extra model calls on a saved copy. The 20 runs cover ten distinct assignments.
+
+| Question | First batch | Calls | Seconds | Second batch | Calls | Seconds | Follow-up |
+|---|---|---:|---:|---|---:|---:|---|
+| 01 · Equipment loans | Truncated | 8 | 54.36 | Token limit | 36 | 136.49 | Handoff, +19 |
+| 02 · Expense claims | HTTP 500 | 6 | 27.71 | Token limit | 29 | 207.63 | Handoff, +19 |
+| 03 · Campus access | Review limit | 25 | 150.70 | Truncated | 8 | 68.01 | Retry, +9 |
+| 04 · Hall offers | Delivered | 14 | 64.56 | Delivered | 6 | 22.46 | Rates checked |
+| 05 · Tuition | Token limit | 27 | 197.90 | Token limit | 28 | 217.44 | Review, +4 |
+| 06 · Withdrawals | Truncated | 1 | 31.10 | Token limit | 17 | 250.91 | Review, +18 |
+| 07 · Workshops | HTTP 500 | 20 | 102.32 | Token limit | 29 | 162.81 | Handoff, +12 |
+| 08 · Lost property | Token limit | 26 | 111.05 | Token limit | 27 | 141.48 | Handoff, +9 |
+| 09 · Reusable cups | Delivered | 16 | 96.75 | Delivered | 9 | 61.48 | GHG checked |
+| 10 · Clinic fees | Idle | 19 | 117.55 | Delivered | 11 | 41.54 | Fees checked |
+| **Total** | **2/10** | **162** | **954.02** | **3/10** | **200** | **1,310.24** | Separate |
+
+In [the first batch](https://github.com/handsomeboy233/5202nlp/tree/8906a695d1f0ecee1e2500e7fb1bc5df74a56753), specialists returned 26 of 36 assignments and leads accepted nine. The gateway returned HTTP 500 twice. The 160 matched replies reported 1,598,030 tokens. Truncation stopped two tasks at the 6,144-token response limit. Case 03 lacked the remaining allowance needed for review. In 10, the lead paused with no queued actions because it was still waiting for edits the editor had already supplied.
+
+In [the second batch](https://github.com/handsomeboy233/5202nlp/tree/462c9ff3f51a3addd8a5626ce83bcb3bd831f025), specialists returned 19 of 29 assignments and leads accepted eight. All 200 replies matched the model and reported 2,380,364 tokens. The scheduler kept unfinished parallel work in its queue. Leads could see longer review comments. The response limit for programming and calculations rose to 12,288 tokens and the workflow instructions changed. The comparison cannot isolate the effect of one change.
+
+The runner checked elapsed time (600 seconds) and reported usage (350,000 tokens) before each group of calls. The last group could cross a threshold. Six second-batch teams had files in progress when the token check stopped them. In case 03 one review was truncated, so the runtime discarded the parallel result. The [index](docs/results/evaluation.json) retains these stops and a separate five-case pilot. The interrupted pilot for 09 has two outbound requests with no observed responses.
+
+### The original question under the new deployment
+
+Both runs of **04** delivered complete files. The first took 14 calls and 64.564 seconds for a 492-word article and 111-word reply. The second took six calls, 27,844 tokens and 22.457 seconds for 440 and 104 words. Both second-batch reviewers approved. The complete files have 449 and 104 whitespace fields including punctuation. Each count is in range.
+
+The second team described a first-year guarantee for applications by June 15. It treated the four rates (100%, 40%, 62% and 62.5%) as offers to applicants. Those records say nothing about who moved in. The Year 2 example is consistent with the allocation policy. The original classroom article and reply remain available for comparison.
+
+### What changed after the stops
+
+- **Software.** Later handoffs for 01, 02, 07 and 08 used 59 additional calls and 1,011,906 tokens. We increased the allowance and gave each role concise instructions and a narrower set of existing tools. The submitted `evaluation/checks/finish_rules.py` records that intervention. All four lead copies match the application bytes at the earlier stop. A different copy of 01 received more budget alone. It still stopped after 16 additional calls.
+- **Newsroom.** In 03, a retry on a copy raised the output limit to 8,192. The article and post reached delivery after nine additional calls. They preserved uncertainty about the lift outage and the limits of the small poll. In 09, both posts shorten “loss or disuse” to loss alone. In 10, the briefing and table record an exception for exchange students that the post omits.
+- **Simulations.** More time for review added four calls on 05 and eighteen on 06. In 05 the table correctly allows for a fee on the forced sale. The text overstates how much of the bill that sale covers. In 06 both reviewers noticed the draft counted an unpaid amount as paid. The revision reduces cumulative payments by HKD 6,751.62 to HKD 1,159,522.13 in the supplied stress scenario.
+
+The seven continuations that reached delivery used 90 extra calls in total. They leave the original outcomes unchanged. Their elapsed time includes idle periods between runs. We also preserved the unsuccessful 16-call branch on 01. No continuation carries a human acceptance.
+
+### Independent checks of delivered files
+
+The course package includes the sandbox runner, standard-library calculations, original programs, a marked patch and the detailed findings in `evaluation/CHECKS.md`. We checked 81 separate process invocations across the four software tasks, using a maintenance copy for 08. We made 27 further invocations on the original 08 program and reproduced its disposal of an item with two pending claims. The separate fix requires the organiser to resolve the claims first.
+
+For the retirement exercise we checked 320 amounts across the first ten years of four scenarios. The displayed values differ from a full-precision calculation by at most one cent. For the cup comparison we distinguished equal emissions from the first strictly lower whole-use count. The latter is 23 uses for ceramic and 121 or 61 for steel under the two washing assumptions. None of these checks assigns a course grade.
+
 ## What changed in private memory
 
 The paired mid-test left no stored lessons in the inspected role stores. Those 460 calls predate per-call retrieval logging. The classroom chief editor proposed one word-count lesson. The assisted revision produced a second candidate about exact rates and evidence limits in a separate store. Both remain candidates. Neither the 24 contexts in the assisted session nor the 11 in the independent replay retrieved a lesson. The new checks in the independent replay came from changes to the runtime instructions.
@@ -119,13 +171,13 @@ The disclosure experiment used an authored lesson. The numerical experiment tran
 
 ## Reproduction and attribution
 
-The [offline rehearsal](examples/team_demo.py) uses scripted decisions with real routing and storage. Run `python3 -I -S experiments/verify_release.py --artifacts artifacts` from the extracted submission before modifying the evidence directories. With the two original downloads, run `uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input` to verify the exact test offline. The [verification notes](docs/verification.md) document tests and live configuration. The submission omits API credentials, private transcripts and instructor input packs.
+The [offline rehearsal](examples/team_demo.py) uses scripted decisions with real routing and storage. Run `python3 -I -S experiments/verify_release.py --artifacts artifacts` from the extracted submission before modifying the evidence directories. With the two original downloads, run `uv run --locked python experiments/final_case.py "$SOURCE" runs/checked-input` to verify the exact test offline. The [verification notes](docs/verification.md) document tests and live configuration. Run `python3 -I -S experiments/verify_evaluation.py --evidence evaluation` to check the December batches. The Canvas archive includes course dialogues, generated files and independent checks. It omits credentials, unrelated chats and the original instructor download folders. The public repository contains input digests and the run index.
 
 Go8Team has one student contributor, YAN, Hao, recorded in Git as `YuesaQie`. AI assistance was used for development, testing, editing and documentation. The project conversations and scored research runs reported here used DeepSeek or HKGAI. An earlier, separate development branch used 18 GPT calls on synthetic diagnostics. Those prompts, responses and settings were excluded from the main line and the course results. Runtime-generated release commits carry a separate bot identity.
 
 ### Git history
 
-The four landscape pages in the PDF show 138 commits across ten dates from November 15 to December 17. The latest image shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). [The contribution log](docs/contributions.md) also identifies the later interface and documentation changes. The screenshot itself was committed afterwards.
+The four landscape pages in the PDF show 138 commits across ten dates from November 15 to December 17. The last of those four images shows the branch and its remote-tracking reference together. It includes the replay protocol at `a9b06c1`, the resulting record at `97b1aee` and the comparison at [df7827f](https://github.com/handsomeboy233/5202nlp/commit/df7827f6ed9372a425e4996817f3ad6bf57864af). [The contribution log](docs/contributions.md) also identifies the later interface and documentation changes. The ZIP adds `GIT_HEAD.png` and `GIT_HISTORY.txt` to show subsequent work through the submitted revision.
 
 ![Terminal showing project commits 108 through 138 with dates and author](docs/git-history/print-108-138.png)
 

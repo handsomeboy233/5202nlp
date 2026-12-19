@@ -1,6 +1,15 @@
 # ARIN5202 / MAIE5221 项目与课堂展示要求
 
-**2026 年 12 月 17 日核对**　[延期公告](https://canvas.ust.hk/courses/73253/discussion_topics/663768)写明香港时间 **12 月 20 日 23:59** 截止。[Canvas 上传页](https://canvas.ust.hk/courses/73253/assignments/466125)当天仍显示 **12 月 19 日 23:59**，应提前完成上传并保留回执。页面关闭时间另列，不能用作截止时间。
+**12 月 20 日核对**　[Canvas 作业页](https://canvas.ust.hk/courses/73253/assignments/466125)与[延期公告](https://canvas.ust.hk/courses/73253/discussion_topics/663768)均列明香港时间 **12 月 20 日 23:59** 截止。按[分组说明](https://canvas.ust.hk/courses/73253/discussion_topics/664014)，每组由一名成员提交一个 ZIP。Go8Team 为单人组。
+
+按[最终材料说明](https://canvas.ust.hk/courses/73253/discussion_topics/663964)，教师可直接在 ZIP 根目录打开以下文件。
+
+| 材料 | 在提交包中查看 |
+| --- | --- |
+| 最终演示文稿 | `FINAL_PRESENTATION.pptx` 包含课堂第 4 号题的具体输出和后来的测试附录。 |
+| 最终源代码 | [系统入口](../README.md)、[运行时](../src/nlp_agents/team.py)、[测试和复现](verification.md)及 `GIT_HISTORY.txt`。 |
+| 本组指定题的结果 | `artifacts/classroom/01-classroom/` 中的原稿、回复及 `evaluation/classroom-04/dialogue.json` 中的对话。 |
+| 额外评测 | [十题数据集](https://drive.google.com/drive/folders/1lvQ6wbufW-P9-nSQL7vS7VwX12oHaQSJ)中的第 4 题与课堂题逐字节一致，其余九题可选，老师可能酌情计入评分。结果、限制和复测见 `evaluation/README.md`。 |
 
 文件名按 `GroupName-StudentName-StudentID-finalproj.zip` 排列。以分组表中的 Go8Team 和校方登记姓名填写，学号只放在交付包中。直接上传 ZIP，超出文件大小限制时才用 OneDrive 并提交一份含下载链接的文档，确保评阅人有下载权限。
 
@@ -24,7 +33,7 @@
 | 2.3 Git 工具 | 支持将代码提交到 Git 并推送到 GitHub。 |
 | 2.4 输出格式 | 通用文档交付使用 Markdown 或纯文本。项目不需要实现 PDF、Word 或 PowerPoint 解析或生成。中期基金场景第二题明确指定浏览器可播放的 HTML slides，按该题的单独要求处理。 |
 | 2.5 界面 | 简洁、可操作。CLI、简单机器人或基础文本界面均可。评分侧重后端 AI 和协作编排。 |
-| 2.6 模型 | 项目与课堂测试使用 DeepSeek 或 HKGAI API。课程运行不允许 OpenAI 或 Anthropic API。HKGAI 使用 12 月 17 日更正的地址、模型和 12 月 16 日更新的密钥。详见[配置示例](../.env.example)。 |
+| 2.6 模型 | 项目与课堂测试使用 DeepSeek 或 HKGAI API。课程运行不允许 OpenAI 或 Anthropic API。HKGAI 使用 12 月 18 日的模型 ID、12 月 17 日更正的地址和 12 月 16 日更新的密钥。详见[配置示例](../.env.example)。 |
 
 工具条款要求系统具备网页搜索与抓取能力。课堂测试题无需网页搜索。11 月 21 日的说明提到可按需使用 Serp API，属于可选方案。 [API 公告](https://canvas.ust.hk/courses/73253/discussion_topics/651390) · [Canvas API 配置页](https://canvas.ust.hk/courses/73253/pages/api-information) · [11 月 21 日说明](https://canvas.ust.hk/courses/73253/discussion_topics/658936) · [11 月 22 日更新](https://canvas.ust.hk/courses/73253/discussion_topics/659120)
 
@@ -35,7 +44,7 @@
 - 本组的**期末测试**为 Student Hall Housing Fact-Check。题包包含四个角色、一项任务，要求仅凭四份模拟材料撰写 400–500 词的英文核查稿和不超过 120 词的回复。课堂首次运行和复测使用相同题目，按一次发题计算。
 - **代码和提交记录**。提交 GitHub 仓库链接，在最终文档中附真实 Git 提交历史截图，证明实际成员在开发周期中的实质贡献。提交记录应反映真实开发过程。
 - **架构文档**。说明 Agent 路由与任务编排、记忆与演化、隔离沙箱实现。
-- **正式性能报告**。提交中期和期末测试的完成率、执行时间、失败模式和记忆如何演化的分析。课程要求第 13 周课堂展示。最终提交请使用上方项目上传页，并核对两个截止时间。
+- **正式性能报告**。提交中期和期末测试的完成率、执行时间、失败模式和记忆如何演化的分析。课程要求第 13 周课堂展示。平台的输出格式要求与提交文稿分开，最终提交仍须附上 PPT。
 
 [项目规格](https://canvas.ust.hk/courses/73253/discussion_topics/648693) · [中期测试公告](https://canvas.ust.hk/courses/73253/discussion_topics/657348) · [官方中期测试包](https://canvas.ust.hk/courses/73253/modules/items/1916529) · [截止日期更新](https://canvas.ust.hk/courses/73253/discussion_topics/663768) · [Canvas 上传页](https://canvas.ust.hk/courses/73253/assignments/466125)
 
@@ -69,3 +78,7 @@
 | 12 月 16 日 | [New API Key for Final Project](https://canvas.ust.hk/courses/73253/discussion_topics/663616) | 更新 HKGAI 授权。密钥只在本地配置。 |
 | 12 月 17 日 | [Final Project Submission Guidelines and Deadline Extension](https://canvas.ust.hk/courses/73253/discussion_topics/663768) | 延至 20 日 23:59，公布文件命名和大文件交付方法。 |
 | 12 月 17 日 | [API URL Correction and Usage Example](https://canvas.ust.hk/courses/73253/discussion_topics/663770) | 更新 HKGAI 地址和调用示例。 |
+| 12 月 18 日 | [API Model ID Update](https://canvas.ust.hk/courses/73253/discussion_topics/663942) | 课程网关的模型 ID 改为 `t2_deepseek-v4-1-flash-1017_fp8_1m`。 |
+| 12 月 18 日 | [Final Project Evaluation Dataset](https://canvas.ust.hk/courses/73253/discussion_topics/663962) | 发布十个独立任务，每题独立组建四角色团队。 |
+| 12 月 18 日 | [Submission and Optional Evaluation Questions](https://canvas.ust.hk/courses/73253/discussion_topics/663964) | 指定题结果、最终 PPT、最终源码必须提交。其他题为可选。 |
+| 12 月 19 日 | [Group Submission](https://canvas.ust.hk/courses/73253/discussion_topics/664014) | 每组交一份，使用提交人的姓名和学号。 |
