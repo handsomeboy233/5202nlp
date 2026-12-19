@@ -98,3 +98,69 @@ def test_http_error_is_logged_with_no_completion_or_assumed_token_usage():
     error["total_tokens"] = 0
     with pytest.raises(ValueError, match="gateway failure"):
         CHECK["check_calls"](records, row, "standard", protocol)
+
+
+def test_retry_only_increases_output_space_after_failure():
+    row = {"case": "03", "calls": 2, "verified_responses": 2, "tokens": 14}
+    protocol = {
+        "output_cap": 8192,
+        "earlier_output_cap": 6144,
+        "continued_after_calls": 1,
+        "thinking": "disabled",
+    }
+    records = [
+        {**request(1), "max_tokens": 6144},
+        response(1),
+        {**request(2), "max_tokens": 8192},
+        response(2),
+    ]
+    CHECK["check_calls"](records, row, "retry", protocol)
+    records[0]["max_tokens"] = 8192
+    with pytest.raises(ValueError, match="output allowance"):
+        CHECK["check_calls"](records, row, "retry", protocol)
+
+
+@pytest.mark.parametrize("change", ["none", "metrics", "calls", "event", "role", "message"])
+def test_continuation_keeps_the_original_stop_intact(tmp_path, change):
+    import json
+
+    src = tmp_path / "recheck/01"
+    dst = tmp_path / "repair/01"
+    src.mkdir(parents=True)
+    dst.mkdir(parents=True)
+    baseline = b'{"status":"RUNNING"}'
+    (src / "metrics.json").write_bytes(baseline)
+    (dst / "at-request-01.json").write_bytes(b"{}" if change == "metrics" else baseline)
+    (src / "calls.jsonl").write_bytes(b'{"id":1}\n')
+    (dst / "calls.jsonl").write_bytes((b"" if change == "calls" else b'{"id":1}\n') + b'{"id":2}\n')
+    protocol = {
+        "continued_from": "recheck/01",
+        "continued_after_calls": 1,
+        "continued_after_tokens": 7,
+    }
+    (dst / "protocol.json").write_text(json.dumps(protocol), encoding="utf-8")
+    lead = {"initial_role_prompt": "Lead", "messages": ["Task"]}
+    history = {"events": ["queued"], "roles": {"lead": lead}}
+    (src / "dialogue.json").write_text(json.dumps(history), encoding="utf-8")
+    history["events"].append("resume")
+    lead["messages"].append("reply")
+    if change == "event":
+        history["events"][0] = "dropped"
+    if change == "role":
+        lead["initial_role_prompt"] = "Reviewer"
+    if change == "message":
+        lead["messages"][0] = "New task"
+    (dst / "dialogue.json").write_text(json.dumps(history), encoding="utf-8")
+    prior = {
+        "case": "01",
+        "calls": 1,
+        "tokens": 7,
+        "delivered": False,
+        "sha256": CHECK["inventory"](src),
+    }
+    later = {"case": "01", "calls": 2, "tokens": 14}
+    if change == "none":
+        CHECK["check_continuation"](tmp_path, "repair", later, prior)
+        return
+    with pytest.raises(ValueError):
+        CHECK["check_continuation"](tmp_path, "repair", later, prior)

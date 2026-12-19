@@ -54,12 +54,11 @@ def check_index(group, label):
     check(group["model"] == MODEL, f"{label} model")
     check(re.fullmatch("[a-f0-9]{40}", group["runner_commit"]), f"{label} revision")
     check(cases and sorted(set(cases)) == cases and set(cases) <= set(CASES), f"{label} cases")
-    if label == "standard":
+    if label in {"standard", "recheck"}:
         check(cases == CASES, "ten distinct packages")
     if label == "pilot":
         check(cases == ["01", "03", "04", "09", "10"], "pilot cases")
-    if label != "pilot" or "totals" in group:
-        check(group["totals"] == totals(rows), f"{label} totals")
+    check(group["totals"] == totals(rows), f"{label} totals")
     for row in rows:
         case = row["case"]
         check(row["human_acceptances"] == row["prior_lessons"] == 0, f"{case} initial conditions")
@@ -103,7 +102,10 @@ def check_calls(records, row, label, protocol):
         if event["phase"] == "request":
             check(n not in sent and event["model"] == MODEL and event["requester_exact"], "request")
             if label != "pilot":
-                check(event["max_tokens"] == protocol["output_cap"], "output allowance")
+                cap = protocol["output_cap"]
+                if label == "retry" and n <= protocol["continued_after_calls"]:
+                    cap = protocol["earlier_output_cap"]
+                check(event["max_tokens"] == cap, "output allowance")
                 check(event["thinking"] == protocol["thinking"] == "disabled", "thinking")
             sent[n] = event
         else:
@@ -212,6 +214,51 @@ def verify_run(root, row, label, revision, hashes):
             check(rule.get("min_words", 0) <= words <= rule.get("max_words", 16384), name)
 
 
+def check_continuation(root, label, row, prior):
+    """Operator branches start at the exact recorded stop. Count only the suffix as new."""
+    n = row["case"]
+    check(not prior["delivered"] and prior["case"] == n, f"{n} recovery source")
+    check(row["calls"] > prior["calls"] and row["tokens"] >= prior["tokens"], f"{n} extension")
+    if root is None:
+        return
+    src, dst = root / "recheck" / n, root / label / n
+    protocol = read(dst / "protocol.json")
+    check(protocol["continued_from"] == f"recheck/{n}", f"{n} branch")
+    check(protocol["continued_after_calls"] == prior["calls"], f"{n} earlier calls")
+    check(protocol["continued_after_tokens"] == prior["tokens"], f"{n} earlier usage")
+    checkpoint = dst / f"at-request-{prior['calls']:02d}.json"
+    check(digest(checkpoint) == prior["sha256"]["metrics.json"], f"{n} original metrics")
+    if "second_stop" in protocol:
+        extra = protocol["second_stop"]
+        count = extra["after_calls"]
+        check(prior["calls"] < count < row["calls"], f"{n} second stop")
+        check(
+            extra["earlier_token_stop"] <= extra["used"] < protocol["token_stop"], f"{n} threshold"
+        )
+        report = read(dst / f"at-request-{count:02d}.json")
+        check(report["aggregate"]["requests_used"] == count, f"{n} second call count")
+        check(report["aggregate"]["usage"]["total_tokens"] == extra["used"], f"{n} second usage")
+        check(not report["tasks"][0]["delivered"], f"{n} already delivered at stop")
+    if label == "confirm":
+        policy = root / "checks/finish_rules.py"
+        check(
+            not policy.is_symlink() and digest(policy) == protocol["continuation_policy_sha256"],
+            f"{n} handoff policy",
+        )
+    check(
+        (dst / "calls.jsonl").read_bytes().startswith((src / "calls.jsonl").read_bytes()),
+        f"{n} prior network observations",
+    )
+    first, second = read(src / "dialogue.json"), read(dst / "dialogue.json")
+    check(first["events"] == second["events"][: len(first["events"])], f"{n} prior event order")
+    for who, entry in first["roles"].items():
+        later = second["roles"][who]
+        check(later["initial_role_prompt"] == entry["initial_role_prompt"], f"{n} role")
+        check(
+            later["messages"][: len(entry["messages"])] == entry["messages"], f"{n} {who} history"
+        )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence", type=Path, help="The evaluation directory in the course ZIP")
@@ -228,7 +275,7 @@ def main():
         check(inventory(root / "classroom-04") == expected, "classroom conversation")
     groups = {"standard": data, "pilot": data["pilot"], **data.get("followups", {})}
     for label, group in groups.items():
-        check(label in {"standard", "pilot", "recheck", "confirm", "repair"}, "batch")
+        check(label in {"standard", "pilot", "recheck", "confirm", "repair", "retry"}, "batch")
         rows = check_index(group, label)
         if root is not None:
             folder = root if label == "standard" else root / label
@@ -237,6 +284,17 @@ def main():
                 case = row["case"]
                 verify_run(folder / case, row, label, group["runner_commit"], inputs[case])
         total = totals(rows)
+        if label in {"repair", "confirm", "retry"}:
+            baseline = {r["case"]: r for r in groups["recheck"]["runs"]}
+            for row in rows:
+                check_continuation(root, label, row, baseline[row["case"]])
+            added = sum(r["calls"] - baseline[r["case"]]["calls"] for r in rows)
+            usage = sum(r["tokens"] - baseline[r["case"]]["tokens"] for r in rows)
+            print(
+                f"{label}  {total['delivered']}/{len(rows)} resumed tasks delivered, "
+                f"{added} extra calls, {usage:,} extra known tokens"
+            )
+            continue
         print(
             f"{label}  {total['delivered']}/{len(rows)} delivered, "
             f"{total['verified_responses']}/{total['calls']} matched responses, "
