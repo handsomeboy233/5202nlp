@@ -1,0 +1,42 @@
+{
+  "01": {
+    "01_role_initialization.md": "1a585dae13f1c438c9b2c1838bca4e27c59386e6fa9480dfcf3694ae0037c041",
+    "02_task.md": "b598f48d911ac96caebfd87aba87f9123644832efa2fc8c513f16fb26fcdc279"
+  },
+  "02": {
+    "01_role_initialization.md": "6045d06e7c379bafd33a00851738b5ea3c73200d27566c222cb29c53a7885409",
+    "02_task.md": "cf126cf68651a710d7fc6efd5d96f4294a989c8d238bc02893610eeb5af41cf8"
+  },
+  "03": {
+    "01_role_initialization.md": "d6464126097a0ea35a5b8a193784dd541a7b1cb0db5f4b4251167dfd0300c291",
+    "02_task.md": "1392a0cd8b20630023f2932d529f3e36c4e313bbe679442d91a8310c5bdc2bfe"
+  },
+  "04": {
+    "01_role_initialization.md": "b61a676eabba492cf85dbb802e86a4f82de9b245638c789ece73833ac5a3bb2a",
+    "02_task.md": "552150a0d78e6691955cf917e91c81c217ba07d6a3c31f26980b39e1d8798e61"
+  },
+  "05": {
+    "01_role_initialization.md": "f67b7093ace628a8fc77d8f03d7615f1685905ac16575bed34307778bd146550",
+    "02_task.md": "f6f7ea7105667eb1688cab1ab2ab3df402d93fbea9fd276697bb21a27ba1829b"
+  },
+  "06": {
+    "01_role_initialization.md": "dadde28e89fcb78cb2439064220d7016ead2d45c8b02893cc7ebad2560309818",
+    "02_task.md": "292c359a8684ece638242b45b87f3d09024f74673771a55abcf692bc3ac7983b"
+  },
+  "07": {
+    "01_role_initialization.md": "6fb373279eaa28223f1c24b43d9526568db7e8058a6c8fa797acca6939b8b7c5",
+    "02_task.md": "4d6f1b939b047f8c2ad3ccf4c6341cda08f15e5692906c7dcafc9179acdf11ee"
+  },
+  "08": {
+    "01_role_initialization.md": "0d34c9c479f23e1c7c8397c973bf8830f40bffdcbe166eed32768a437d9ce674",
+    "02_task.md": "067b252a1ac8998fb072ad427c52e58d0e7a3a66f84324fa1d8b1a3dddcbc3a1"
+  },
+  "09": {
+    "01_role_initialization.md": "ec0f3fe951031418b745bd7b811dd1ff5de10b5a35684745bb2574aac9f1a255",
+    "02_task.md": "fb3329e547b5af9536725622af00cc1f464d8b745bae41e7d538f3bda92b26d4"
+  },
+  "10": {
+    "01_role_initialization.md": "03341bff567b85bf50176a28c2120aac2ccd54c40e28e6069703968ce52c6b42",
+    "02_task.md": "d26c25dfd6e077c7e5268c171f3d6f06e55d5c4825a3ff04f5914ed6cf7c576b"
+  }
+}

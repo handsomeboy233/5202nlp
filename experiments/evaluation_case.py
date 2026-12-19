@@ -1,0 +1,207 @@
+"""Run one December evaluation package in a fresh, isolated team.
+
+The default only verifies the two files and constructs a one-task suite.
+--allow-live sends one team's requests through the course gateway. No retries,
+acceptance decisions, requester answers or permanent memory imports are scripted.
+"""
+
+import argparse
+import hashlib
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+from nlp_agents import evaluation
+from nlp_agents.providers import COURSE_HKGAI_HOST, COURSE_HKGAI_MODEL, SchoolProvider
+from nlp_agents.scenario import load_scenario
+from nlp_agents.team import TeamRuntime
+from nlp_agents.team_web import MAX_AUTO_PARALLEL, NONTERMINAL_STEP_STATUSES
+
+INDEX = Path(__file__).resolve().parents[1] / "docs/results/evaluation-inputs.json"
+ROLE = "01_role_initialization.md"
+TASK = "02_task.md"
+SCENARIO = "scenario_1_team"
+SESSION = "trial/session.json"
+SOFTWARE = {"01", "02", "07", "08"}
+FUND = {"05", "06"}
+ARTICLE = {"min_words": 400, "max_words": 500, "required_phrase": "mock"}
+SOCIAL = {"min_words": 80, "max_words": 120, "required_phrase": "mock"}
+FILES = {
+    "03": {"article.md": ARTICLE, "social.md": SOCIAL},
+    "04": {
+        "factcheck_claim.md": ARTICLE,
+        "reader_reply.md": {"max_words": 120, "required_phrase": "mock"},
+    },
+    "09": {"factcheck.md": ARTICLE, "comparison.md": {}, "social.md": SOCIAL},
+    "10": {"briefing.md": ARTICLE, "fees.md": {}, "social.md": SOCIAL},
+}
+# Check before scheduling a new wave. A running wave can cross either limit.
+TIME_LIMIT = 600
+TOKEN_STOP = 350_000
+
+
+def policy(case):
+    if case in SOFTWARE:
+        return 40, [], {}
+    if case in FUND:
+        files = {"proposal.md": {"max_words": 500}, "tables.md": {}}
+        return 32, ["research", "risk"], {"1": files}
+    return 24, ["fact_checker", "editor"], {"1": FILES[case]}
+
+
+def save(path, obj):
+    with path.open("x", encoding="utf-8") as f:
+        json.dump(obj, f, ensure_ascii=False, indent=2, allow_nan=False)
+        f.write("\n")
+
+
+def prepare(case, source, output):
+    """Check original bytes, then change only metadata outside the prompt blocks."""
+    hashes = json.loads(INDEX.read_bytes())[case]
+    inputs = {}
+    for name in (ROLE, TASK):
+        path = source / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size > 65536:
+            raise ValueError(f"Expected the original {name}")
+        data = path.read_bytes()
+        if hashlib.sha256(data).hexdigest() != hashes[name]:
+            raise ValueError(f"Digest mismatch for {name}")
+        inputs[name] = data
+    if not inputs[TASK].startswith(f"# Task {int(case)}:".encode()):
+        raise ValueError("Wrong package number")
+    output.mkdir(mode=0o700, exist_ok=False, parents=True)
+    root = output / "suite"
+    folder = root / SCENARIO
+    folder.mkdir(parents=True)
+    for name, heading in [(ROLE, b"# Team"), (TASK, b"# Task 1: Assignment")]:
+        (folder / name).write_bytes(heading + b"\n" + inputs[name].split(b"\n", 1)[1])
+    save(root / "evaluation_suite.json", {"name": "One team", "scenarios": {SCENARIO: [TASK]}})
+    block = inputs[TASK].decode().split("```text\n", 1)[1].split("\n```", 1)[0]
+    spec = load_scenario(root, SCENARIO)
+    if len(spec.roles) != 4 or len(spec.tasks) != 1 or spec.tasks[0].text != block:
+        raise ValueError("Wrong roster or modified request")
+    cap, peers, files = policy(case)
+    if not set(peers).issubset({r.agent_id for r in spec.roles[1:]}):
+        raise ValueError("Reviewers absent from this package")
+    initial = evaluation._summary_metrics(evaluation.evaluate(root))
+    if initial["counts"]["NOT_RUN"] != 1 or len(initial["tasks"]) != 1:
+        raise ValueError("Expected one unstarted assignment")
+    save(output / "initial.json", initial)
+    save(
+        output / "protocol.json",
+        {
+            "case": case,
+            "hashes": hashes,
+            "max_calls": cap,
+            "reviewers": peers,
+            "rules": files,
+            "model": COURSE_HKGAI_MODEL,
+            "time_limit_seconds": TIME_LIMIT,
+            "token_stop": TOKEN_STOP,
+        },
+    )
+    return spec.tasks[0].text
+
+
+def requester_message(messages, request):
+    """Keep internal routing labels in the event log, outside the requester message."""
+    envelope = "[Group task 1 from human]\n" + request
+    return [
+        {**m, "content": request} if m.get("role") == "user" and m.get("content") == envelope else m
+        for m in messages
+    ]
+
+
+class EvaluationProvider(SchoolProvider):
+    def __init__(self, budget, key, request):
+        self.request = request
+        super().__init__(
+            budget,
+            settings={
+                "SCHOOL_API_BASE_URL": f"https://{COURSE_HKGAI_HOST}/v1",
+                "SCHOOL_API_KEY": key,
+                "SCHOOL_MODEL": COURSE_HKGAI_MODEL,
+                "SCHOOL_AUTH_MODE": "bearer",
+            },
+        )
+
+    def respond(self, messages, tools):
+        return super().respond(requester_message(messages, self.request), tools)
+
+
+def run_team(case, output, request, key):
+    cap, reviewers, rules = policy(case)
+    run = TeamRuntime.create(
+        output / SESSION,
+        output / "suite",
+        SCENARIO,
+        provider_name="school",
+        provider_factory=lambda agent, state, budget: EvaluationProvider(budget, key, request),
+        allow_live=True,
+        allow_web=False,
+        allow_git=False,
+        require_execution_approval=False,
+        max_requests=cap,
+        max_steps=192,
+        max_output_tokens=6144,
+        timeout=90.0,
+        max_hops=12,
+        max_depth=4,
+        max_history_messages=128,
+        max_tool_calls=8,
+        reviewers=reviewers,
+        review_rules=rules,
+    )
+    run.collaborative_mode = True
+    start = time.monotonic()
+    run.start_task("1")
+    return advance(run, output, start)
+
+
+def advance(run, output, start):
+    while time.monotonic() - start < TIME_LIMIT:
+        if (run.state["budget"]["usage"]["total_tokens"] or 0) >= TOKEN_STOP:
+            break
+        wave = run.step_wave(max_parallel=MAX_AUTO_PARALLEL)
+        budget = run.state["budget"]
+        print(
+            budget["requests_used"],
+            budget["usage"]["total_tokens"],
+            [r["status"] for r in wave],
+            flush=True,
+        )
+        if not wave or any(r["status"] not in NONTERMINAL_STEP_STATUSES for r in wave):
+            break
+    report = evaluation._summary_metrics(evaluation.evaluate(output / "suite", [output / SESSION]))
+    save(output / "metrics.json", report)
+    print("Delivery status", report["tasks"][0]["status"])
+    return report["tasks"][0]["delivered"]
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("case", choices=sorted(json.loads(INDEX.read_bytes())))
+    parser.add_argument("source", type=Path, help="One numbered Drive package")
+    parser.add_argument("output", type=Path, help="New private directory")
+    parser.add_argument(
+        "--allow-live", action="store_true", help="Use the course DeepSeek deployment"
+    )
+    args = parser.parse_args()
+    key = os.environ.get("SCHOOL_API_KEY")
+    if args.allow_live and not key:
+        parser.error("Live execution requires SCHOOL_API_KEY")
+    try:
+        request = prepare(args.case, args.source, args.output)
+        print("Verified both source files and prepared a new four-role team")
+        if args.allow_live and not run_team(args.case, args.output, request, key):
+            return 1
+    except (OSError, ValueError) as error:
+        print("Cannot complete the trial.", type(error).__name__, file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
